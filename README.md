@@ -91,20 +91,10 @@ Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo
 
 ### No seu computador
 
-1. Baixe o projeto e instale as dependências:
+1. Instale o plugin no Claude Code, direto do GitHub. As dependências vêm junto:
 
    ```bash
-   git clone https://github.com/AdanEinstein/whatsapp-claude-plugin.git
-   ```
-
-   ```bash
-   cd whatsapp-claude-plugin && npm ci
-   ```
-
-2. Instale o plugin no Claude Code:
-
-   ```bash
-   claude plugin marketplace add .
+   claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin
    ```
 
    ```bash
@@ -114,17 +104,17 @@ Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo
    No **Claude Desktop**: aba Code, numa sessão local, botão **+** para instalar plugins, e
    escolha `whatsapp`.
 
-3. Na instalação o Claude pergunta três coisas:
+2. Na instalação o Claude pergunta três coisas:
    - **Destinatários permitidos**: os números para os quais ele pode enviar, com DDI
      (`5511999998888`). Vazio, ele só lê.
    - **Modo autônomo**: escreva `on` para ligar o atendente automático.
    - **Chave da Claude API**: opcional.
 
-4. Abra o Claude e chame `/whatsapp:whatsapp-reply`, ou peça "conecta meu WhatsApp". Ele mostra
+3. Abra o Claude e chame `/whatsapp:whatsapp-reply`, ou peça "conecta meu WhatsApp". Ele mostra
    um QR code: no celular, abra **WhatsApp > Dispositivos conectados > Conectar dispositivo** e
    escaneie. É uma vez só.
 
-Para testar sem instalar, rode `claude --plugin-dir .` dentro da pasta do projeto.
+Para mexer no código, clone o projeto, rode `npm ci` e abra com `claude --plugin-dir .`.
 
 ### Ligado 24 horas
 
@@ -137,31 +127,69 @@ que fique ligada (um VPS, por exemplo):
    openssl rand -hex 32
    ```
 
-2. Suba o servidor, trocando `SUA_SENHA` pela senha gerada:
+2. Numa pasta vazia, baixe o `compose.yaml` e guarde a senha num arquivo `.env`, trocando
+   `SUA_SENHA` pela senha gerada:
 
    ```bash
-   docker run -d --name whatsapp --init --restart unless-stopped -p 127.0.0.1:8080:8080 -v whatsapp-data:/data -e WHATSAPP_MCP_TOKEN=SUA_SENHA -e TZ=America/Sao_Paulo ghcr.io/adaneinstein/whatsapp-claude-plugin:latest
+   curl -fsSLO https://raw.githubusercontent.com/AdanEinstein/whatsapp-claude-plugin/main/compose.yaml
    ```
 
-   Para o atendente automático, acrescente antes do nome da imagem `-e WHATSAPP_AGENT=on` e
-   `-e ANTHROPIC_API_KEY=sua-chave`. Para liberar envios feitos pelo Claude, acrescente
-   `-e WHATSAPP_ALLOWLIST=5511999998888`.
+   ```bash
+   echo "WHATSAPP_MCP_TOKEN=SUA_SENHA" > .env
+   ```
 
-3. Dê um endereço seguro (HTTPS) ao servidor. A porta só abre dentro da própria máquina, de
+   Deixe o arquivo legível só para você:
+
+   ```bash
+   chmod 600 .env
+   ```
+
+   Para o atendente automático, acrescente ao `.env` as linhas `WHATSAPP_AGENT=on` e
+   `ANTHROPIC_API_KEY=sua-chave`. Para liberar envios feitos pelo Claude, acrescente
+   `WHATSAPP_ALLOWLIST=5511999998888`.
+
+3. Suba o servidor:
+
+   ```bash
+   docker compose pull && docker compose up -d
+   ```
+
+4. Dê um endereço seguro (HTTPS) ao servidor. A porta só abre dentro da própria máquina, de
    propósito: a senha trafega em texto, então nunca exponha a porta direto. Um túnel resolve sem
    abrir porta (Cloudflare Tunnel, Tailscale Funnel), ou um proxy reverso (Caddy).
 
-4. Conecte o Claude a esse servidor:
+5. Conecte o Claude a esse servidor:
 
    ```bash
    claude mcp add --transport http --scope user whatsapp https://seu-endereco/mcp --header "Authorization: Bearer SUA_SENHA"
    ```
 
-5. Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code, como no modo local.
+6. Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code, como no modo local.
 
 Quem tem a senha lê as suas mensagens e envia para os destinatários permitidos: trate-a como a
 senha do seu WhatsApp. Para construir a imagem você mesmo, em vez de baixar a pronta, clone o
-projeto e rode `WHATSAPP_MCP_TOKEN=SUA_SENHA docker compose up -d --build`.
+projeto e rode `docker compose up -d --build`.
+
+## Atualizar
+
+**No seu computador:**
+
+```bash
+claude plugin update whatsapp@whatsapp-claude-plugin
+```
+
+Reinicie o Claude em seguida. Para não precisar do comando: `/plugin` > **Marketplaces** >
+`whatsapp-claude-plugin` > ligue a atualização automática.
+
+**Ligado 24 horas**, na pasta do `compose.yaml`:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+O pareamento fica no volume `whatsapp-data`: não precisa escanear o QR de novo. Quem subiu com
+`docker run` numa versão anterior migra criando a pasta com `compose.yaml` e `.env` (passos 2 e
+3), depois `docker rm -f whatsapp` antes do `up`; o volume é o mesmo.
 
 ## Atendente automático
 
@@ -219,7 +247,7 @@ em seguida. O que sai para o Claude é o texto.
 **Posso usar minha assinatura do Claude em vez da chave de API?** Tecnicamente sim, mas leia o
 aviso em [Motores](#motores): atender terceiros o dia todo fica fora do que a assinatura cobre.
 
-**O `docker run` respondeu `denied`.** A imagem é pública; isso costuma ser um login antigo do
+**O `docker compose pull` respondeu `denied`.** A imagem é pública; isso costuma ser um login antigo do
 Docker no GitHub. Rode `docker logout ghcr.io` e tente de novo.
 
 **Como desconecto?** No celular, em **Dispositivos conectados**, remova o dispositivo.

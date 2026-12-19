@@ -1,5 +1,8 @@
 services:
   whatsapp:
+    # Imagem pronta: `docker compose pull && docker compose up -d` instala e atualiza.
+    # Para construir a sua (CLAUDE_CLI, WHISPER_MODEL): `docker compose up -d --build`.
+    image: ghcr.io/adaneinstein/whatsapp-claude-plugin:latest
     build:
       context: .
       args:
@@ -30,3 +33,4 @@ services:
 
 volumes:
   whatsapp-data:
+    name: whatsapp-data # nome fixo: o mesmo volume de quem subiu com `docker run`, sem novo QR
