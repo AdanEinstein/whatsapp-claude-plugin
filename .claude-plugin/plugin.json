@@ -9,6 +9,7 @@
   },
   "homepage": "https://github.com/AdanEinstein/whatsapp-claude-plugin#readme",
   "repository": "https://github.com/AdanEinstein/whatsapp-claude-plugin",
+  "license": "MIT",
   "keywords": [
     "whatsapp",
     "mcp",

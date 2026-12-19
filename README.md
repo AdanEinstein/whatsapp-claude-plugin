@@ -77,7 +77,7 @@ Outras coisas que vale saber antes:
 - **Suas conversas ficam com você.** Mensagens e sessão ficam na sua máquina ou no seu servidor.
   O texto das conversas é enviado ao Claude para ele escrever as respostas.
 - **Projeto pessoal, sem garantia nem suporte**, e sem vínculo com o WhatsApp, a Meta ou a
-  Anthropic.
+  Anthropic. Código aberto, sob a [licença MIT](LICENSE).
 
 ## Começar
 
@@ -524,3 +524,9 @@ git push origin v0.2.0
 Também dá para disparar à mão na aba Actions. O repositório pode ficar privado: a imagem nasce
 privada e você a torna pública em Packages > o pacote > Package settings > Change visibility.
 `.env`, `data/` e `.git` nunca entram na imagem (`.dockerignore`).
+
+## Licença
+
+[MIT](LICENSE). Você pode usar, modificar e distribuir, inclusive comercialmente, mantendo o aviso
+de direitos autorais. O software é fornecido sem garantia. As marcas WhatsApp e Claude pertencem
+aos seus donos e não são cobertas por esta licença.
