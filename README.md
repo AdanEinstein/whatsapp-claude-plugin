@@ -154,13 +154,21 @@ agente desliga todos
 
 O servidor responde ali, com o prefixo 🤖. Depois da primeira mensagem a conversa segue por 10
 minutos sem repetir a palavra. O que não começa por `agente` é anotação sua: não é lido pelo
-Claude nem respondido. A palavra muda em `WHATSAPP_AGENT_WAKE_WORD`.
+Claude nem respondido.
+
+**Dê um nome ao assistente.** Peça `agente, quero te chamar de Bia` e ele passa a atender por
+`Bia` e a se apresentar assim. O nome tem de ser uma palavra só, fica guardado entre reinícios e
+pode ser trocado de novo do mesmo jeito. `agente` continua valendo, para quem esquecer o nome; essa
+palavra padrão muda em `WHATSAPP_AGENT_WAKE_WORD`.
+
+Em áudio, o começo da transcrição é comparado ao nome com tolerância de uma letra ("Via" vale por
+"Bia"), porque o transcritor erra nomes próprios. Nomes curtos e incomuns funcionam melhor.
 
 - Só mensagem enviada pela própria conta, no chat dela consigo mesma, é aceita. Quem tem um
   aparelho vinculado à conta configura os agentes.
-- O Claude desse chat só tem três ações: listar, salvar e apagar agente. Não lê conversas nem envia
-  mensagem a terceiros.
-- Cada mensagem ali é uma chamada à Claude API.
+- O Claude desse chat só tem quatro ações: listar, salvar e apagar agente, e trocar o próprio nome.
+  Não lê conversas nem envia mensagem a terceiros.
+- Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
 
 ## Áudios
 

@@ -1,9 +1,12 @@
 // Testes de unidade: sem rede, sem disco. `npm test`.
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { inHours, makeAgentRunner, pickAgent, type Deps } from '../src/agent.ts'
-import { agentTools, BOT_PREFIX, fixSpokenWake, makeConfigChat, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { makeRateLimit, makeSendGuard, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -250,7 +253,7 @@ function configHarness(over: Partial<ConfigDeps> = {}) {
       return 'feito'
     },
     send: async (to, text) => void sent.push({ chat: to, text }),
-    wakeWord: 'agente',
+    wakeWords: () => ['agente'],
     sessionMs: 600_000,
     now: () => now,
     ...over,
@@ -306,7 +309,7 @@ test('config: comando velho é ignorado, erro do Claude vira aviso e o fusível 
 
 test('config: as tools do Claude criam, listam e apagam agentes no store', async () => {
   const s = openStore(':memory:')
-  const [list, set, del] = agentTools(s)
+  const [list, set, , del] = agentTools(s)
   const novo = { nome: 'loja', instrucoes: 'Atenda.', ativo: true, contatos: '', horario: '8-18' }
   assert.match(String(await set!.run(novo as never)), /salvo, ativo/)
   assert.deepEqual(JSON.parse(String(await list!.run({} as never))), [{ ...novo, ativo: 1 }])
@@ -462,11 +465,11 @@ test('voz: erro do servidor de voz vira exceção com o status', async (t) => {
 })
 
 test('config: em áudio, "a gente"/"gente" no começo vale como a palavra de chamada', () => {
-  assert.equal(fixSpokenWake('a gente pode listar os agentes?', 'agente'), 'agente pode listar os agentes?')
-  assert.equal(fixSpokenWake('Gente, listos de agentes', 'agente'), 'agente, listos de agentes')
-  assert.equal(fixSpokenWake('a gentepode', 'agente'), 'a gentepode')
-  assert.equal(fixSpokenWake('comprar pão para a gente', 'agente'), 'comprar pão para a gente')
-  assert.equal(fixSpokenWake('a gente pode', 'robô'), 'a gente pode', 'só vale para a palavra padrão')
+  assert.equal(fixSpokenWake('a gente pode listar os agentes?', ['agente']), 'agente pode listar os agentes?')
+  assert.equal(fixSpokenWake('Gente, listos de agentes', ['agente']), 'agente, listos de agentes')
+  assert.equal(fixSpokenWake('a gentepode', ['agente']), 'a gentepode')
+  assert.equal(fixSpokenWake('comprar pão para a gente', ['agente']), 'comprar pão para a gente')
+  assert.equal(fixSpokenWake('a gente pode', ['robô']), 'a gente pode', 'só vale para a palavra padrão')
 })
 
 test('claude -p: a conversa vira texto e o cliente não consegue fechar a tag', () => {
@@ -476,7 +479,14 @@ test('claude -p: a conversa vira texto e o cliente não consegue fechar a tag', 
 
 test('claude -p: applyConfig salva, apaga e recusa saída fora do esquema', () => {
   const saved: Agent[] = []
-  const store = { agents: () => saved, setAgent: (a: Agent) => void saved.push(a), deleteAgent: (n: string) => n === 'velho' }
+  const settings: Record<string, string> = {}
+  const store = {
+    agents: () => saved,
+    setAgent: (a: Agent) => void saved.push(a),
+    deleteAgent: (n: string) => n === 'velho',
+    setting: (k: string) => settings[k],
+    setSetting: (k: string, v: string) => void (settings[k] = v),
+  }
   const reply = applyConfig(
     { resposta: 'Feito.', salvar: [{ nome: 'padaria', instrucoes: 'atende', ativo: true }], apagar: ['velho', 'sumiu'] },
     store,
@@ -485,4 +495,37 @@ test('claude -p: applyConfig salva, apaga e recusa saída fora do esquema', () =
   assert.deepEqual(saved, [{ nome: 'padaria', instrucoes: 'atende', ativo: 1, contatos: '', horario: '' }])
   assert.equal(applyConfig({ resposta: 'x', salvar: [{ nome: 'a', instrucoes: 'b', horario: '99-1' }] }, store), undefined)
   assert.equal(saved.length, 1, 'saída inválida não aplica nada')
+  assert.equal(applyConfig({ resposta: 'Agora sou a Bia.', nome_assistente: 'Bia' }, store), 'Agora sou a Bia.')
+  assert.equal(settings.assistantName, 'Bia')
+  assert.equal(applyConfig({ resposta: 'x', nome_assistente: 'duas palavras' }, store), undefined, 'nome tem de ser uma palavra')
+})
+
+test('nome: fica guardado entre reinícios e acorda o chat junto com a palavra padrão', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-nome-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'm.db')
+  let s = openStore(path)
+  assert.equal(assistantName(s), 'agente')
+  const [, , rename] = agentTools(s)
+  assert.match(String(await rename!.run({ nome: 'Bia' } as never)), /Bia/)
+  s = openStore(path) // reinício
+  assert.equal(assistantName(s), 'Bia')
+  assert.deepEqual(wakeWords(s), ['Bia', 'agente'])
+
+  const h = configHarness({ wakeWords: () => wakeWords(s) })
+  await h.say('bia, lista os agentes')
+  assert.deepEqual(h.asked.at(-1), [{ role: 'user', content: 'lista os agentes' }])
+  h.advance(700_000)
+  await h.say('biblioteca fecha às 18h') // começa parecido, mas não é o nome
+  assert.equal(h.asked.length, 1)
+  await h.say('agente oi')
+  assert.equal(h.asked.length, 2, 'a palavra padrão continua valendo')
+})
+
+test('nome: em áudio, o nome ouvido com uma letra trocada ainda acorda o assistente', () => {
+  assert.equal(fixSpokenWake('Via, lista os agentes', ['Bia', 'agente']), 'Bia, lista os agentes')
+  assert.equal(fixSpokenWake('bía liga o atendente', ['Bia']), 'Bia liga o atendente')
+  assert.equal(fixSpokenWake('Jarvis, oi', ['Jarbas']), 'Jarvis, oi', 'duas letras só valem em nome longo')
+  assert.equal(fixSpokenWake('Comprar leite amanhã', ['Bia', 'agente']), 'Comprar leite amanhã')
+  assert.equal(fixSpokenWake('Gerente ligou cedo', ['agente']), 'Gerente ligou cedo')
 })

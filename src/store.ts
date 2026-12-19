@@ -68,6 +68,9 @@ export function openStore(path: string) {
      instructions = excluded.instructions, enabled = excluded.enabled,
      contacts = excluded.contacts, hours = excluded.hours`,
   )
+  db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?')
+  const putSetting = db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
   const allAgents = db.prepare(
@@ -107,6 +110,9 @@ export function openStore(path: string) {
       upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario)
     },
     deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
+    /** Preferências que sobrevivem a reinício (ex.: nome do assistente). */
+    setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
+    setSetting: (key: string, value: string): void => void putSetting.run(key, value),
     close: (): void => db.close(),
   }
 }

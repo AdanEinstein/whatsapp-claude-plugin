@@ -4,7 +4,14 @@
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
-import { agentShape, SYSTEM, type AgentStore, type Turn } from './config-chat.ts'
+import {
+  agentShape,
+  assistantName,
+  assistantNameShape,
+  systemPrompt,
+  type AgentStore,
+  type Turn,
+} from './config-chat.ts'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import type { StoredMessage } from './store.ts'
@@ -65,11 +72,11 @@ const configOutput = z.object({
   resposta: z.string().describe('O que dizer ao dono'),
   salvar: z.array(z.object(agentShape)).default([]).describe('Agentes a criar ou substituir por inteiro'),
   apagar: z.array(z.string()).default([]).describe('Nomes de agentes a apagar'),
+  nome_assistente: assistantNameShape.nullable().default(null).describe('Seu novo nome, só se o dono pediu para trocar'),
 })
 
-const CONFIG_SYSTEM = `${SYSTEM}
-
-Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.`
+const CLI_RULES = `
+Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.`
 
 /** Aplica o que o Claude pediu; devolve a resposta ao dono, com aviso do que não deu para aplicar. */
 export function applyConfig(output: unknown, store: AgentStore): string | undefined {
@@ -78,7 +85,8 @@ export function applyConfig(output: unknown, store: AgentStore): string | undefi
     logger.warn({ issues: parsed.error.issues }, 'chat de configuração: saída inválida do claude -p')
     return undefined
   }
-  const { resposta, salvar, apagar } = parsed.data
+  const { resposta, salvar, apagar, nome_assistente } = parsed.data
+  if (nome_assistente) store.setSetting('assistantName', nome_assistente)
   for (const a of salvar) store.setAgent({ ...a, ativo: +a.ativo })
   const missing = apagar.filter((nome) => !store.deleteAgent(nome))
   return missing.length ? `${resposta}\n\n(Não existe agente: ${missing.join(', ')}.)` : resposta
@@ -91,5 +99,5 @@ export const cliConfig =
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
     const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`
     const { $schema: _, ...schema } = z.toJSONSchema(configOutput) // o `claude` não resolve a URL do rascunho
-    return applyConfig(await runClaude(CONFIG_SYSTEM, prompt, schema), store)
+    return applyConfig(await runClaude(`${systemPrompt(assistantName(store))}\n${CLI_RULES}`, prompt, schema), store)
   }

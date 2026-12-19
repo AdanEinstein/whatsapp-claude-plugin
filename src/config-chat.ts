@@ -28,28 +28,73 @@ export const agentShape = {
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
-export type AgentStore = { agents(): Agent[]; setAgent(a: Agent): void; deleteAgent(nome: string): boolean }
+export type AgentStore = {
+  agents(): Agent[]
+  setAgent(a: Agent): void
+  deleteAgent(nome: string): boolean
+  setting(key: string): string | undefined
+  setSetting(key: string, value: string): void
+}
+
+/** Nome do assistente: uma palavra só, porque é ela que acorda o chat. */
+export const assistantNameShape = z
+  .string()
+  .regex(/^[\p{L}\p{N}]{2,20}$/u, 'Uma palavra só, de 2 a 20 letras ou números')
+/** O nome que o dono deu, ou a palavra de chamada padrão. */
+export const assistantName = (store: Pick<AgentStore, 'setting'>): string =>
+  store.setting('assistantName') || config.agentWakeWord
+/** Tudo que acorda o chat: o nome dado e, para quem esquecer dele, a palavra padrão. */
+export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
+  ...new Set([assistantName(store), config.agentWakeWord]),
+]
 
 export type ConfigDeps = {
   ask: (turns: Turn[]) => Promise<string | undefined>
   send: (chat: string, text: string) => Promise<unknown>
-  /** Primeira palavra que acorda o chat; sem ela a mensagem é uma anotação e fica intocada. */
-  wakeWord: string
+  /** Primeiras palavras que acordam o chat; sem uma delas a mensagem é uma anotação e fica intocada. */
+  wakeWords: () => string[]
   /** Depois de acordado, quanto tempo a conversa segue sem repetir a palavra. */
   sessionMs: number
   now?: () => number
 }
 
+const plain = (w: string) => w.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** Distância de edição (Levenshtein), para nomes curtos. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]!
+}
+
 /**
- * Em áudio, "agente" e "a gente" soam igual e o whisper escolhe qualquer um. Só para transcrições:
- * troca "a gente"/"gente" no começo pela palavra de chamada. Texto digitado não passa por aqui.
+ * Só para transcrições: o whisper erra a palavra de chamada. "agente" e "a gente" soam igual, e um
+ * nome próprio sai com uma letra trocada ("Bia" vira "Via"). Conserta a primeira palavra quando
+ * ela está a uma letra de um dos nomes (duas, em nomes de 8 letras ou mais). Texto digitado não
+ * passa por aqui.
  */
-export const fixSpokenWake = (text: string, wakeWord: string): string =>
-  wakeWord.toLowerCase() === 'agente' ? text.replace(/^\s*(a\s+)?gente(?![\p{L}\p{N}])/iu, wakeWord) : text
+export function fixSpokenWake(text: string, words: string[]): string {
+  if (words.some((w) => plain(w) === 'agente')) text = text.replace(/^\s*(a\s+)?gente(?![\p{L}\p{N}])/iu, 'agente')
+  const first = /^\s*([\p{L}\p{N}]+)/u.exec(text)
+  if (!first) return text
+  const heard = plain(first[1]!)
+  const name = words.find((w) => distance(heard, plain(w)) <= (w.length >= 8 ? 2 : 1))
+  return name ? text.replace(first[0], name) : text
+}
 
 export function makeConfigChat(d: ConfigDeps) {
   const now = d.now ?? Date.now
-  const wake = new RegExp(`^\\s*${d.wakeWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])[\\s,:;.!-]*`, 'iu')
+  // Montada a cada mensagem: o dono pode trocar o nome no meio da conversa.
+  const wakeRe = () =>
+    new RegExp(
+      `^\\s*(${d.wakeWords().map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])[\\s,:;.!-]*`,
+      'iu',
+    )
   const fuse = makeRateLimit(20, 60_000, now) // fusível contra loop de resposta
   let turns: Turn[] = []
   let activeUntil = 0
@@ -75,6 +120,7 @@ export function makeConfigChat(d: ConfigDeps) {
     /** Só chame com mensagem `fromMe` do chat do dono consigo mesmo. `ts` em milissegundos. */
     onMessage(chat: string, text: string, ts: number): void {
       if (text.startsWith(BOT_PREFIX) || now() - ts > MAX_AGE_MS) return
+      const wake = wakeRe()
       const awake = activeUntil > now()
       const called = wake.test(text)
       if (!awake && !called) return
@@ -109,6 +155,15 @@ export const agentTools = (store: AgentStore) => [
     },
   }),
   betaZodTool({
+    name: 'set_assistant_name',
+    description: 'Troca o seu próprio nome, que é a palavra com que o dono chama você neste chat.',
+    inputSchema: z.object({ nome: assistantNameShape }),
+    run: async ({ nome }) => {
+      store.setSetting('assistantName', nome)
+      return `Agora atendo por "${nome}".`
+    },
+  }),
+  betaZodTool({
     name: 'delete_agent',
     description: 'Apaga um agente pelo nome.',
     inputSchema: z.object({ nome: z.string() }),
@@ -116,7 +171,7 @@ export const agentTools = (store: AgentStore) => [
   }),
 ]
 
-export const SYSTEM = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
+const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
@@ -125,7 +180,12 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
+- O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
 - Você só cuida da configuração dos agentes. Qualquer outro pedido: diga que não faz parte.`
+
+/** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
+export const systemPrompt = (name: string): string =>
+  `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}`
 
 let client: Anthropic | undefined
 
@@ -138,7 +198,7 @@ export const claudeConfig = (store: AgentStore) => {
       model: config.agentModel,
       max_tokens: 16000,
       max_iterations: 8,
-      system: SYSTEM,
+      system: systemPrompt(assistantName(store)),
       tools,
       messages: turns,
     })
