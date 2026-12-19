@@ -64,6 +64,27 @@ claude mcp add --transport http --scope user whatsapp https://seu-endereco/mcp -
 
 O pareamento por QR funciona igual pelo servidor remoto: peça ao Claude para conectar o WhatsApp.
 
+### Publicar a imagem
+
+A imagem leva o código empacotado e minificado num arquivo só (`npm run build`, com esbuild), sem
+o fonte TypeScript. Isso dificulta a leitura por quem baixar a imagem, não impede: nomes de
+funções somem, mas os textos (prompts, mensagens) continuam legíveis e a lógica pode ser
+reconstruída. Não trate como proteção de código.
+
+O workflow `.github/workflows/docker.yml` roda os testes e publica em `ghcr.io/<dono>/<repo>`:
+
+```bash
+git tag v0.1.0
+```
+
+```bash
+git push origin v0.1.0
+```
+
+Também dá para disparar à mão na aba Actions. O repositório pode ficar privado: a imagem nasce
+privada e você a torna pública em Packages > o pacote > Package settings > Change visibility.
+`.env`, `data/` e `.git` nunca entram na imagem (`.dockerignore`).
+
 ## Configuração
 
 | Variável | Padrão | Função |
