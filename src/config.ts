@@ -26,6 +26,9 @@ export const config = {
   /** Modo autônomo: só liga com WHATSAPP_AGENT=on. Qualquer outro valor = desligado. */
   agentEnabled: env.WHATSAPP_AGENT === 'on',
   agentModel: env.WHATSAPP_AGENT_MODEL || 'claude-opus-5-5',
+  /** Quem gera as respostas: 'api' (Claude API, com chave) ou 'claude' (`claude -p`, login do Claude Code). */
+  agentEngine: env.WHATSAPP_AGENT_ENGINE || (env.ANTHROPIC_API_KEY ? 'api' : 'claude'),
+  claudeBin: env.WHATSAPP_CLAUDE_BIN || 'claude',
   agentPerChatHour: positiveInt('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10),
   agentPerDay: positiveInt('WHATSAPP_AGENT_MAX_PER_DAY', 200),
   /** Horas em silêncio num chat depois que o dono responde nele. */

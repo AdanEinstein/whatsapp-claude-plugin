@@ -25,6 +25,9 @@ COPY package.json package-lock.json ./
 # /data criado com dono `node` para o volume nomeado herdar a permissão.
 RUN npm ci --omit=dev --ignore-scripts && mkdir /data && chown node:node /data
 COPY src ./src
+# Motor `claude -p` (sem chave de API): só entra na imagem com --build-arg CLAUDE_CLI=1.
+ARG CLAUDE_CLI=
+RUN if [ -n "$CLAUDE_CLI" ]; then npm install -g @anthropic-ai/claude-code && npm cache clean --force; fi
 USER node
 VOLUME /data
 EXPOSE 8080

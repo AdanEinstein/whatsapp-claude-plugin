@@ -28,7 +28,7 @@ export const agentShape = {
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
-type AgentStore = { agents(): Agent[]; setAgent(a: Agent): void; deleteAgent(nome: string): boolean }
+export type AgentStore = { agents(): Agent[]; setAgent(a: Agent): void; deleteAgent(nome: string): boolean }
 
 export type ConfigDeps = {
   ask: (turns: Turn[]) => Promise<string | undefined>
@@ -116,7 +116,7 @@ export const agentTools = (store: AgentStore) => [
   }),
 ]
 
-const SYSTEM = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
+export const SYSTEM = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.

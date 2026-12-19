@@ -7,15 +7,30 @@
       "type": "string",
       "title": "Destinatários permitidos",
       "description": "Números com DDI ou JIDs para os quais o Claude pode enviar, separados por vírgula. Vazio = nenhum envio."
+    },
+    "agente": {
+      "type": "string",
+      "title": "Modo autônomo",
+      "description": "Escreva on para os agentes responderem sozinhos enquanto o Claude estiver aberto. Vazio = desligado."
+    },
+    "anthropic_api_key": {
+      "type": "string",
+      "title": "Chave da Claude API (opcional)",
+      "description": "Com a chave, o modo autônomo usa a Claude API. Vazio = usa o Claude Code instalado (claude -p), com o seu login.",
+      "sensitive": true
     }
   },
   "mcpServers": {
     "whatsapp": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/server.ts"
+      ],
       "env": {
         "WHATSAPP_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
-        "WHATSAPP_ALLOWLIST": "${user_config.allowlist}"
+        "WHATSAPP_ALLOWLIST": "${user_config.allowlist}",
+        "WHATSAPP_AGENT": "${user_config.agente}",
+        "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}"
       }
     }
   }

@@ -1,0 +1,11 @@
+{
+  "name": "whatsapp-claude-plugin",
+  "owner": { "name": "AdanEinstein" },
+  "plugins": [
+    {
+      "name": "whatsapp",
+      "source": "./",
+      "description": "Lê e responde mensagens do WhatsApp, com agentes autônomos opcionais."
+    }
+  ]
+}

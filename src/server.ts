@@ -6,6 +6,7 @@ import { startHttp } from './http.ts'
 import { logger } from './logger.ts'
 import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
+import { cliConfig, cliReply } from './claude-cli.ts'
 import { claudeConfig, fixSpokenWake, makeConfigChat } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { synthesize } from './voice.ts'
@@ -20,10 +21,11 @@ if (config.port === undefined) {
 }
 
 if (config.agentEnabled) {
+  const viaCli = config.agentEngine === 'claude'
   const runner = makeAgentRunner({
     agents: store.agents,
     history: (chat) => store.read(chat, 20),
-    ask: claudeReply,
+    ask: viaCli ? cliReply : claudeReply,
     send: sendText,
     debounceMs: 8_000,
     pauseMs: config.agentPauseHours * 3_600_000,
@@ -40,7 +42,7 @@ if (config.agentEnabled) {
         : undefined,
   })
   const configChat = makeConfigChat({
-    ask: claudeConfig(store),
+    ask: viaCli ? cliConfig(store) : claudeConfig(store),
     send: (chat, text) => sendText(chat, text, 'config'),
     wakeWord: config.agentWakeWord,
     sessionMs: 10 * 60_000,
@@ -56,7 +58,7 @@ if (config.agentEnabled) {
       } else runner.onMessage(m, live)
     }
   })
-  logger.warn(`modo autônomo ligado (modelo ${config.agentModel})`)
+  logger.warn(`modo autônomo ligado (motor ${viaCli ? 'claude -p' : 'Claude API'}, modelo ${config.agentModel})`)
 }
 
 // Sessão já pareada: reconecta sozinho ao subir. Sem sessão, espera o pedido de QR.

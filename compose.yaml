@@ -1,6 +1,9 @@
 services:
   whatsapp:
-    build: .
+    build:
+      context: .
+      args:
+        CLAUDE_CLI: ${CLAUDE_CLI:-}
     init: true
     restart: unless-stopped
     # Só em localhost: o token trafega em texto. Publique por um proxy com TLS, nunca direto.
@@ -11,6 +14,9 @@ services:
       # Modo autônomo (README): só liga com WHATSAPP_AGENT=on e uma chave da Claude API.
       WHATSAPP_AGENT: ${WHATSAPP_AGENT:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Sem chave de API: CLAUDE_CLI=1 no build e o token de `claude setup-token` aqui (README).
+      WHATSAPP_AGENT_ENGINE: ${WHATSAPP_AGENT_ENGINE:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       # Respostas em voz (README): servidor de fala com GPU, ex. VoiceStudio.
       WHATSAPP_TTS_URL: ${WHATSAPP_TTS_URL:-}
       WHATSAPP_TTS_VOICE: ${WHATSAPP_TTS_VOICE:-}

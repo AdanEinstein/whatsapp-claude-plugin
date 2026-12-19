@@ -18,13 +18,31 @@ login por QR code; uma skill conduz o fluxo ler → rascunhar → enviar com apr
 
 ## Uso local (plugin)
 
+Três formas de conectar; em todas, rode `npm ci` na pasta do plugin antes.
+
+**Claude Code no terminal, instalação permanente:**
+
 ```bash
-npm ci
+claude plugin marketplace add /caminho/para/whatsapp-claude-plugin
+claude plugin install whatsapp@whatsapp-claude-plugin
+```
+
+**Claude Code no terminal, só nesta sessão:**
+
+```bash
 claude --plugin-dir .
 ```
 
-Na sessão, chame `/whatsapp:whatsapp-reply`. No primeiro uso o Claude mostra um QR; escaneie em
-WhatsApp > Dispositivos conectados > Conectar dispositivo.
+**Claude Desktop:** na aba Code, numa sessão local, use o botão **+** para instalar plugins e
+escolha `whatsapp`. Para conectar o Desktop a um servidor que já roda em nuvem, veja a seção
+seguinte.
+
+Ao instalar, o Claude pede a allowlist, se o modo autônomo fica ligado e, opcionalmente, a chave
+da Claude API. Na sessão, chame `/whatsapp:whatsapp-reply`. No primeiro uso o Claude mostra um QR;
+escaneie em WhatsApp > Dispositivos conectados > Conectar dispositivo.
+
+Instalado assim, o servidor só existe enquanto houver uma sessão do Claude aberta. Para o agente
+ficar ativo o dia todo, use o modo nuvem.
 
 ## Uso em nuvem (HTTP)
 
@@ -35,6 +53,16 @@ WHATSAPP_MCP_TOKEN=$(openssl rand -hex 32) docker compose up -d --build
 O endpoint MCP fica em `POST /mcp` com `Authorization: Bearer <token>`; `GET /health` é aberto.
 A porta só abre em `127.0.0.1`: publique por um proxy com TLS, nunca direto, pois o token
 trafega em texto. Quem tem o token lê as mensagens e envia para a allowlist.
+
+Roda em qualquer máquina com Docker que fique ligada (um VPS, por exemplo). Para dar TLS sem
+abrir porta, um túnel resolve (Cloudflare Tunnel, Tailscale Funnel) ou um proxy reverso (Caddy).
+Depois, conecte o Claude Code ou o Claude Desktop (aba Code) a esse servidor:
+
+```bash
+claude mcp add --transport http --scope user whatsapp https://seu-endereco/mcp --header "Authorization: Bearer SEU_TOKEN"
+```
+
+O pareamento por QR funciona igual pelo servidor remoto: peça ao Claude para conectar o WhatsApp.
 
 ## Configuração
 
@@ -52,20 +80,23 @@ No plugin, a allowlist é preenchida na configuração `allowlist` do próprio p
 
 ## Modo autônomo
 
-Um agente responde sozinho às mensagens que chegam, sem sessão do Claude aberta e sem aprovação
-por envio. Só faz sentido no modo nuvem, que fica ligado o tempo todo. Desligado por padrão.
+Um agente responde sozinho às mensagens que chegam, sem aprovação por envio. No modo nuvem fica
+ativo o tempo todo; como plugin local, só enquanto houver sessão do Claude aberta. Desligado por
+padrão.
 
 > **Risco maior**: resposta automática a desconhecidos é o padrão de uso que o WhatsApp pune com
 > banimento. Os limites abaixo reduzem o risco, não eliminam. Comece com `contatos` restrito.
 
-1. Suba com `WHATSAPP_AGENT=on` e `ANTHROPIC_API_KEY` (chave da Claude API, cobrada por uso).
+1. Suba com `WHATSAPP_AGENT=on` e escolha o motor (abaixo).
 2. Numa sessão do Claude, peça para criar o agente: a tool `set_agent` recebe nome, instruções,
    contatos (vazio = todos), horário (ex. `8-18`, no fuso do servidor: defina `TZ`) e `ativo`.
 
 | Variável | Padrão | Função |
 |---|---|---|
 | `WHATSAPP_AGENT` | ausente | `on` liga o modo autônomo; qualquer outro valor desliga tudo. |
-| `ANTHROPIC_API_KEY` | — | Credencial da Claude API usada pelo agente. |
+| `ANTHROPIC_API_KEY` | — | Credencial da Claude API. Definida = motor `api`. |
+| `WHATSAPP_AGENT_ENGINE` | automático | `api` ou `claude`. Sem valor: `api` se houver chave, senão `claude`. |
+| `WHATSAPP_CLAUDE_BIN` | `claude` | Caminho do Claude Code usado pelo motor `claude`. |
 | `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo que escreve as respostas. |
 | `WHATSAPP_AGENT_MAX_PER_CHAT_HOUR` | `10` | Respostas por conversa, por hora. |
 | `WHATSAPP_AGENT_MAX_PER_DAY` | `200` | Teto de respostas por dia (e de custo). |
@@ -80,6 +111,35 @@ por envio. Só faz sentido no modo nuvem, que fica ligado o tempo todo. Desligad
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio).
 - O agente pode errar ou ser induzido a dizer bobagem. Escreva nas instruções o que ele **não**
   pode prometer; nenhuma trava técnica cobre isso.
+
+### Motores
+
+Quem escreve as respostas do agente e do chat de configuração:
+
+| Motor | Credencial | Observações |
+|---|---|---|
+| `api` | `ANTHROPIC_API_KEY`, cobrada por uso | Caminho que a Anthropic documenta para serviços automáticos. |
+| `claude` | Login do Claude Code instalado (`claude -p`) | Sem chave. Consome o limite do seu plano. |
+
+> **Antes de usar o motor `claude` com clientes**: a documentação do Claude Code diz que os planos
+> por assinatura cobrem uso individual e pede chave de API para produtos e serviços automáticos.
+> Um agente respondendo terceiros o dia todo com a sua assinatura fica fora do que ela cobre
+> explicitamente. Leia os termos do seu plano; na dúvida, use o motor `api`.
+
+No motor `claude`, cada resposta é um processo `claude -p` novo, sem tools, sem servidores MCP,
+sem settings e sem sessão gravada. Por isso ele não enxerga conectores do claude.ai.
+
+Em nuvem, o motor `claude` precisa do Claude Code dentro da imagem e de um token:
+
+```bash
+claude setup-token
+```
+
+Rode isso numa máquina com navegador, copie o token (vale um ano) e suba com:
+
+```bash
+CLAUDE_CLI=1 CLAUDE_CODE_OAUTH_TOKEN=o-token WHATSAPP_AGENT=on WHATSAPP_MCP_TOKEN=$(openssl rand -hex 32) docker compose up -d --build
+```
 
 ### Chat de configuração
 
@@ -195,6 +255,7 @@ src/
   guard.ts     allowlist e limite de envio
   agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites
   config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente
+  claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
   voice.ts        texto para mensagem de voz, via servidor de fala externo
 test/          unit.test.ts, smoke.test.ts
