@@ -8,7 +8,11 @@
       "name": "whatsapp",
       "source": "./",
       "description": "Lê e responde mensagens do WhatsApp, com agentes autônomos opcionais.",
-      "displayName": "WhatsApp Claude Plugin"
+      "displayName": "WhatsApp Claude Plugin",
+      "author": {
+        "name": "AdanEinstein",
+        "url": "https://github.com/AdanEinstein"
+      }
     }
   ]
 }
