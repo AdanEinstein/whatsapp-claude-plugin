@@ -90,5 +90,6 @@ src/
   guard.ts     allowlist e limite de envio
 test/          unit.test.ts, smoke.test.ts
 skills/        skill whatsapp-reply
+assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)
 docs/          plano e histórico de decisões
 ```

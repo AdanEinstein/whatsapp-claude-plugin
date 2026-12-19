@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Conceito E — resposta em laço</title>
+  <!-- Uma seta de "responder" que dá a volta e desenha o contorno de um balão; a ponta é o rabicho. -->
+  <path fill="none" stroke="#000" stroke-width="28" stroke-linejoin="round" d="M100 188H168A36 36 0 0 0 204 152V88A36 36 0 0 0 168 52H88A36 36 0 0 0 52 88V128"/>
+  <path fill="#000" d="M40 188L104 142V234Z"/>
+</svg>

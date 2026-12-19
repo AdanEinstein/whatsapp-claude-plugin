@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Conceito D — aspas de dois balões</title>
+  <!-- Aspas formadas por dois balões: o cheio é a mensagem recebida, o vazado é a resposta em rascunho. -->
+  <path fill="#000" d="M54 64H98A22 22 0 0 1 120 86V130A22 22 0 0 1 98 152H92L48 196V151.2A22 22 0 0 1 32 130V86A22 22 0 0 1 54 64Z"/>
+  <path fill="#000" fill-rule="evenodd" d="M158 64H202A22 22 0 0 1 224 86V130A22 22 0 0 1 202 152H196L152 196V151.2A22 22 0 0 1 136 130V86A22 22 0 0 1 158 64ZM168 86A10 10 0 0 0 158 96V120A10 10 0 0 0 168 130H192A10 10 0 0 0 202 120V96A10 10 0 0 0 192 86Z"/>
+</svg>

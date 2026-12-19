@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>WhatsApp Claude plugin — símbolo, corte pequeno</title>
+  <!-- Corte para 16–32 px: anel mais grosso e núcleo menor, para o vão não fechar. -->
+  <path fill="#000" fill-rule="evenodd" d="M84 28H172A44 44 0 0 1 216 72V160A44 44 0 0 1 172 204H132L84 244V204A44 44 0 0 1 40 160V72A44 44 0 0 1 84 28ZM88 60A16 16 0 0 0 72 76V156A16 16 0 0 0 88 172H168A16 16 0 0 0 184 156V76A16 16 0 0 0 168 60Z"/>
+  <rect fill="#000" x="98" y="86" width="60" height="60" rx="10"/>
+</svg>
