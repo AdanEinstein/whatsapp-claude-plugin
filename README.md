@@ -74,9 +74,22 @@ O pareamento por QR funciona igual pelo servidor remoto: peça ao Claude para co
 | `PORT` | ausente | Definida = modo HTTP; ausente = stdio. |
 | `HOST` | `127.0.0.1` | Interface do modo HTTP. |
 | `WHATSAPP_MCP_TOKEN` | — | Obrigatório no modo HTTP, mínimo 32 caracteres. |
+| `WHATSAPP_MEDIA_DIR` | ver abaixo | Pasta de onde `send_image` pode ler arquivos. |
 | `LOG_LEVEL` | `warn` | Nível do log (stderr). |
 
 No plugin, a allowlist é preenchida na configuração `allowlist` do próprio plugin.
+
+### Imagens
+
+`send_image` envia JPEG, PNG ou WebP de até 5 MB, de um arquivo no servidor (`path`) ou do conteúdo
+em base64. O tipo é conferido pelo conteúdo do arquivo, não pela extensão: outro arquivo renomeado
+para `.png` é recusado.
+
+- Como plugin local, `path` aceita qualquer arquivo da sua máquina.
+- No modo nuvem, só arquivos dentro de `WHATSAPP_MEDIA_DIR` (padrão: `media/` na pasta de dados),
+  com links simbólicos resolvidos. Coloque ali as imagens que podem ser enviadas.
+- Por enquanto só o Claude numa sessão envia imagens, com a sua aprovação. O agente autônomo
+  ainda responde só com texto (e voz).
 
 ## Modo autônomo
 
@@ -226,6 +239,7 @@ com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em tex
 | `list_unread_chats` | Conversas com mensagens não lidas. |
 | `read_messages` | Últimas mensagens de uma conversa. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |
+| `send_image` | Envia imagem com legenda; mesmas travas do texto. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 

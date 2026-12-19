@@ -41,6 +41,8 @@ export const config = {
   whisperLang: env.WHATSAPP_WHISPER_LANG || 'pt',
   /** Áudio mais longo que isto não é transcrito. */
   audioMaxSeconds: positiveInt('WHATSAPP_AUDIO_MAX_SECONDS', 120),
+  /** Pasta de onde `send_image` pode ler arquivos. Vazia = qualquer caminho (só faz sentido local). */
+  mediaDir: env.WHATSAPP_MEDIA_DIR ?? (env.PORT ? join(env.WHATSAPP_DATA_DIR || 'data', 'media') : ''),
   /** Servidor de fala compatível com OpenAI (ex.: http://gpu:3900 do VoiceStudio). Vazio = só texto. */
   ttsUrl: env.WHATSAPP_TTS_URL ?? '',
   /** Nome ou id da voz salva nesse servidor. */

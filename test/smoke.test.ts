@@ -11,7 +11,16 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const SERVER = join(import.meta.dirname, '..', 'src', 'server.ts')
-const TOOLS = ['list_unread_chats', 'read_messages', 'send_message', 'whatsapp_login_qr', 'whatsapp_status']
+const TOOLS = [
+  'list_agents',
+  'list_unread_chats',
+  'read_messages',
+  'send_image',
+  'send_message',
+  'set_agent',
+  'whatsapp_login_qr',
+  'whatsapp_status',
+]
 
 type Content = { type: string; text?: string; data?: string; mimeType?: string }
 type ToolResult = { isError?: boolean; content: Content[] }
@@ -41,6 +50,7 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
     assert.match(firstText(await call(client, 'list_unread_chats')), /^ATENÇÃO: .*\n\[\]$/s)
     assert.ok((await call(client, 'read_messages', { chat: 'x', limit: 0 })).isError, 'limit fora da faixa')
     assert.ok((await call(client, 'send_message', { chat: '5511900000000', text: 'x' })).isError, 'sem sessão')
+    assert.ok((await call(client, 'send_image', { chat: '5511900000000', base64: 'eA==' })).isError, 'sem sessão')
 
     const login = await call(client, 'whatsapp_login_qr')
     assert.ok(!login.isError, firstText(login))

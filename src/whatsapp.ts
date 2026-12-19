@@ -116,6 +116,17 @@ export async function connect(): Promise<void> {
 
 export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })
 
+/** Envia uma imagem com legenda opcional. No store e no log fica `[imagem] legenda`. */
+export async function sendImage(jid: string, image: Buffer, mimetype: string, caption = '', via = 'mcp'): Promise<string | undefined> {
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const sent = await sock.sendMessage(jid, { image, mimetype, caption })
+  const text = `[imagem] ${caption}`.trim()
+  if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via, image: true }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
+}
+
 /** Envia `ogg` como mensagem de voz. `text` é o que foi falado: é ele que vai para o store e o log. */
 export async function sendVoice(jid: string, ogg: Buffer, text: string, via: string): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')

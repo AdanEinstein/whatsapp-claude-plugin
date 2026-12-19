@@ -1,13 +1,13 @@
 // Testes de unidade: sem rede, sem disco. `npm test`.
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { inHours, makeAgentRunner, pickAgent, type Deps } from '../src/agent.ts'
 import { agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
-import { makeRateLimit, makeSendGuard, toJid } from '../src/guard.ts'
+import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, transcript } from '../src/claude-cli.ts'
@@ -528,4 +528,41 @@ test('nome: em áudio, o nome ouvido com uma letra trocada ainda acorda o assist
   assert.equal(fixSpokenWake('Jarvis, oi', ['Jarbas']), 'Jarvis, oi', 'duas letras só valem em nome longo')
   assert.equal(fixSpokenWake('Comprar leite amanhã', ['Bia', 'agente']), 'Comprar leite amanhã')
   assert.equal(fixSpokenWake('Gerente ligou cedo', ['agente']), 'Gerente ligou cedo')
+})
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+
+test('imagem: o tipo vem do conteúdo, não da extensão', () => {
+  assert.equal(imageMime(PNG), 'image/png')
+  assert.equal(imageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0])), 'image/jpeg')
+  assert.equal(imageMime(Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'latin1')), 'image/webp')
+  assert.equal(imageMime(Buffer.from('SQLite format 3\0')), undefined)
+  assert.equal(imageMime(Buffer.alloc(0)), undefined)
+})
+
+test('imagem: loadImage aceita arquivo ou base64 e recusa o que não deve sair', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-img-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const media = join(dir, 'media')
+  mkdirSync(media)
+  writeFileSync(join(media, 'ok.png'), PNG)
+  writeFileSync(join(media, 'falso.png'), 'SQLite format 3')
+  writeFileSync(join(dir, 'fora.png'), PNG)
+  symlinkSync(join(dir, 'fora.png'), join(media, 'link.png'))
+  const error = async (src: Parameters<typeof loadImage>[0], d?: string) => {
+    const r = await loadImage(src, d)
+    return 'error' in r ? r.error : ''
+  }
+
+  assert.deepEqual(await loadImage({ path: join(media, 'ok.png') }, media), { image: PNG, mime: 'image/png' })
+  assert.deepEqual(await loadImage({ base64: PNG.toString('base64') }), { image: PNG, mime: 'image/png' })
+  assert.ok(!('error' in (await loadImage({ path: join(dir, 'fora.png') }))), 'sem pasta definida, qualquer caminho')
+  assert.match(await error({ path: join(dir, 'fora.png') }, media), /dentro de/)
+  assert.match(await error({ path: join(media, 'link.png') }, media), /dentro de/, 'link simbólico não fura a pasta')
+  assert.match(await error({ path: join(media, '..', 'fora.png') }, media), /dentro de/)
+  assert.match(await error({ path: join(media, 'falso.png') }, media), /não é uma imagem/)
+  assert.match(await error({ path: join(media, 'nao-existe.png') }, media), /Não consegui ler/)
+  assert.match(await error({}), /exatamente um/)
+  assert.match(await error({ path: 'a', base64: 'b' }), /exatamente um/)
+  assert.match(await error({ base64: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64') }), /5 MB/)
 })

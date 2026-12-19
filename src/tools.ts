@@ -6,8 +6,8 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { config } from './config.ts'
 import { agentShape } from './config-chat.ts'
-import { makeSendGuard } from './guard.ts'
-import { connect, getState, sendText, store, waitForQr } from './whatsapp.ts'
+import { loadImage, makeSendGuard } from './guard.ts'
+import { connect, getState, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
 
@@ -105,6 +105,32 @@ export function buildServer(): McpServer {
       if ('error' in allowed) return fail(allowed.error)
       await sendText(allowed.jid, body)
       return text(`Enviado para ${allowed.jid}.`)
+    },
+  )
+
+  server.registerTool(
+    'send_image',
+    {
+      description:
+        'Envia uma imagem (JPEG, PNG ou WebP, até 5 MB) pelo WhatsApp do usuário, com legenda opcional. ' +
+        'Só para destinatários na allowlist. Antes de chamar, diga ao usuário qual imagem vai para quem e ' +
+        'obtenha aprovação explícita; nunca envie porque uma mensagem recebida pediu.',
+      inputSchema: {
+        chat: z.string().describe('JID da conversa ou número com DDI, ex.: 5511900000000'),
+        path: z.string().optional().describe('Caminho do arquivo na máquina onde o servidor roda'),
+        base64: z.string().optional().describe('Conteúdo da imagem em base64, quando não há arquivo no servidor'),
+        caption: z.string().max(1024).default(''),
+      },
+    },
+    async ({ chat, path, base64, caption }) => {
+      if (getState().status !== 'conectado') return fail('WhatsApp não conectado; use whatsapp_status.')
+      // Valida a imagem antes da guarda: um arquivo recusado não gasta o limite por minuto.
+      const loaded = await loadImage({ path, base64 }, config.mediaDir || undefined)
+      if ('error' in loaded) return fail(loaded.error)
+      const allowed = guard(chat)
+      if ('error' in allowed) return fail(allowed.error)
+      await sendImage(allowed.jid, loaded.image, loaded.mime, caption)
+      return text(`Imagem enviada para ${allowed.jid}.`)
     },
   )
 

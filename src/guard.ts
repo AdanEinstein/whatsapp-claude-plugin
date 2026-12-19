@@ -1,4 +1,6 @@
-// Travas de envio: allowlist de destinatários e limite por minuto.
+// Travas de envio: allowlist de destinatários, limite por minuto e validação de imagens.
+import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
+import { sep } from 'node:path'
 
 /** Aceita JID completo ou número de telefone (qualquer formatação) e devolve o JID. */
 export const toJid = (chat: string): string =>
@@ -32,4 +34,41 @@ export function makeSendGuard(allowlist: string[], maxPerMinute: number, now: ()
       return { error: `Limite de ${maxPerMinute} envios por minuto atingido. Tente de novo em instantes.` }
     return { jid }
   }
+}
+
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+/** Tipo pela assinatura do conteúdo, nunca pela extensão: é o que impede mandar outro arquivo como "imagem". */
+export function imageMime(b: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | undefined {
+  if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg'
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  return undefined
+}
+
+/**
+ * Carrega a imagem a enviar, de um arquivo ou de base64. Com `dir`, o arquivo tem de estar dentro
+ * dela (links simbólicos resolvidos). Devolve erro em texto, pronto para mostrar ao Claude.
+ */
+export async function loadImage(
+  src: { path?: string; base64?: string },
+  dir?: string,
+): Promise<{ image: Buffer; mime: string } | { error: string }> {
+  if (!src.path === !src.base64) return { error: 'Informe exatamente um: path ou base64.' }
+  let image: Buffer
+  if (src.path) {
+    try {
+      if (dir) await mkdir(dir, { recursive: true }) // pasta ainda não criada não pode virar "arquivo ilegível"
+      const real = await realpath(src.path)
+      if (dir && !real.startsWith((await realpath(dir)) + sep))
+        return { error: `Só arquivos dentro de ${dir} podem ser enviados (WHATSAPP_MEDIA_DIR).` }
+      if ((await stat(real)).size > MAX_IMAGE_BYTES) return { error: 'Imagem maior que 5 MB.' }
+      image = await readFile(real)
+    } catch {
+      return { error: `Não consegui ler o arquivo ${src.path}.` }
+    }
+  } else image = Buffer.from(src.base64!, 'base64')
+  if (image.length > MAX_IMAGE_BYTES) return { error: 'Imagem maior que 5 MB.' }
+  const mime = imageMime(image)
+  return mime ? { image, mime } : { error: 'O conteúdo não é uma imagem JPEG, PNG ou WebP.' }
 }
