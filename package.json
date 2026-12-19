@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-claude-plugin",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Plugin do Claude Code e servidor MCP para WhatsApp: o Claude lê e responde mensagens, com atendente automático com IA, áudio e imagens.",
   "license": "MIT",
   "keywords": [

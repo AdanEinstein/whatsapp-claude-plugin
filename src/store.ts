@@ -55,6 +55,15 @@ export function timestampSeconds(t: WAMessage['messageTimestamp']): number {
   return typeof t === 'number' ? t : Number(t.toString()) // Long do protobuf
 }
 
+/** `nome`: como o dono salvou na agenda. `apelido`: o nome que o próprio contato escolheu. */
+export type StoredContact = { jid: string; nome: string | null; apelido: string | null; alt: string | null }
+/** O que o Baileys entrega em `contacts.upsert`, `contacts.update` e no histórico. */
+export type ContactInput = { id?: string; lid?: string; phoneNumber?: string; name?: string; notify?: string }
+
+const INDIVIDUAL = /@(s\.whatsapp\.net|lid)$/
+/** Sem acento e em minúsculas: "vó" acha "Vo Ana". */
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
 export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
 export function openStore(path: string) {
@@ -91,6 +100,13 @@ export function openStore(path: string) {
   db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?')
   const putSetting = db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  // `alt`: a outra identidade do mesmo contato (LID de um número, ou número de um LID).
+  db.exec('CREATE TABLE IF NOT EXISTS contacts(jid TEXT PRIMARY KEY, name TEXT, notify TEXT, alt TEXT)')
+  const putContact = db.prepare(
+    `INSERT INTO contacts VALUES (?,?,?,?) ON CONFLICT(jid) DO UPDATE SET
+     name = COALESCE(excluded.name, name), notify = COALESCE(excluded.notify, notify), alt = COALESCE(excluded.alt, alt)`,
+  )
+  const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name, notify')
   const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
@@ -113,6 +129,8 @@ export function openStore(path: string) {
       const fromMe = !!m.key.fromMe
       const sender = m.key.participant ?? chat
       insert.run(chat, id, +fromMe, sender, m.pushName ?? null, timestampSeconds(m.messageTimestamp), text, +(live && !fromMe))
+      // Quem escreveu e não está na agenda ainda pode ser achado pelo nome que se deu.
+      if (!fromMe && m.pushName && INDIVIDUAL.test(chat)) putContact.run(chat, null, m.pushName, m.key.remoteJidAlt ?? null)
       if (fromMe) markRead.run(chat) // respondi pelo celular: conversa deixa de estar pendente
     },
     markRead(chat: string): void {
@@ -125,6 +143,26 @@ export function openStore(path: string) {
       const rows = latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse()
       markRead.run(chat)
       return rows
+    },
+    /** Guarda ou completa um contato individual; campo ausente não apaga o que já havia. */
+    saveContact(c: ContactInput): void {
+      if (!c.id || !INDIVIDUAL.test(c.id) || !(c.name || c.notify)) return
+      putContact.run(c.id, c.name ?? null, c.notify ?? null, (c.id.endsWith('@lid') ? c.phoneNumber : c.lid) ?? null)
+    },
+    /** Contatos cujo nome, apelido ou número contém `busca`, sem diferenciar acento nem maiúscula. */
+    findContacts(busca: string, limit = 20): StoredContact[] {
+      const q = fold(busca.trim())
+      const digits = busca.replace(/\D/g, '')
+      // ponytail: varre a agenda inteira em memória; trocar por FTS se passar de dezenas de milhares.
+      return allContacts
+        .all()
+        .map((r) => ({ ...r }) as StoredContact)
+        .filter(
+          (c) =>
+            fold(`${c.nome ?? ''} ${c.apelido ?? ''}`).includes(q) ||
+            (digits.length >= 4 && `${c.jid} ${c.alt ?? ''}`.includes(digits)),
+        )
+        .slice(0, limit)
     },
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {

@@ -107,6 +107,24 @@ test('store: agentes são criados, substituídos pelo nome e listados na ordem d
   s.close()
 })
 
+test('contatos: agenda e apelido são guardados e achados sem acento, por nome ou número', () => {
+  const s = openStore(':memory:')
+  s.saveContact({ id: '5511911111111@s.whatsapp.net', name: 'Vó Ana', lid: '111@lid' })
+  s.saveContact({ id: '222@lid', notify: 'Alan', phoneNumber: '5511922222222@s.whatsapp.net' })
+  s.saveContact({ id: '5511911111111@s.whatsapp.net', notify: 'Ana M.' }) // completa, não apaga o nome
+  s.saveContact({ id: '123@g.us', name: 'Família' }) // grupo não é contato
+  s.saveContact({ id: '5511933333333@s.whatsapp.net' }) // sem nome não serve para busca
+  s.save(msg('c1', 1, 'oi', false, '5511944444444@s.whatsapp.net'), true) // pushName "Fulano"
+  assert.deepEqual(s.findContacts('vo ana'), [
+    { jid: '5511911111111@s.whatsapp.net', nome: 'Vó Ana', apelido: 'Ana M.', alt: '111@lid' },
+  ])
+  assert.deepEqual(s.findContacts('ALAN').map((c) => [c.jid, c.alt]), [['222@lid', '5511922222222@s.whatsapp.net']])
+  assert.equal(s.findContacts('9222')[0]?.apelido, 'Alan')
+  assert.equal(s.findContacts('fulano')[0]?.jid, '5511944444444@s.whatsapp.net')
+  assert.deepEqual(s.findContacts('família'), [])
+  s.close()
+})
+
 test('agente: ligar e desligar pelo nome não mexe nos outros campos', () => {
   const s = openStore(':memory:')
   s.setAgent({ ...AGENT, contatos: '5511900000000', horario: '8-18' })

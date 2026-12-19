@@ -13,6 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 const SERVER = join(import.meta.dirname, '..', 'src', 'server.ts')
 const TOOLS = [
   'delete_image',
+  'find_contacts',
   'list_agents',
   'list_images',
   'list_unread_chats',

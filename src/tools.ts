@@ -188,6 +188,23 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'find_contacts',
+    {
+      description:
+        'Procura contatos pelo nome ou por parte do número e devolve os JIDs de cada um. "nome" é como o usuário ' +
+        'salvou na agenda; "apelido" é o nome que o próprio contato escolheu e pode ser qualquer coisa: nunca ' +
+        'identifique alguém só pelo apelido. Confirme o número com o usuário antes de usar num agente ou envio.',
+      inputSchema: { busca: z.string().min(2).max(60).describe('Parte do nome, ou ao menos 4 dígitos do número') },
+    },
+    async ({ busca }) =>
+      text(
+        JSON.stringify(
+          store.findContacts(busca).map(({ jid, nome, apelido, alt }) => ({ nome, apelido, jids: alt ? [jid, alt] : [jid] })),
+        ),
+      ),
+  )
+
+  server.registerTool(
     'list_agents',
     {
       description:

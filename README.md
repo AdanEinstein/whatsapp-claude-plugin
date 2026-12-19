@@ -458,6 +458,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | O quê | Limite |
 |---|---|
 | `messages.db` (texto das conversas) | Mensagens com mais de `WHATSAPP_RETENTION_DAYS` dias (padrão 30) são apagadas. |
+| `messages.db` (agenda de contatos) | Nome e número de cada contato sincronizado, para `find_contacts`. Não é apagada pela retenção; some ao apagar o arquivo. |
 | `sent.log` | Acima de 1 MB, fica só a metade mais nova. |
 | `media/` (catálogo de imagens) | Até `WHATSAPP_MAX_IMAGES` imagens (padrão 50) de 5 MB. Arquivo ali fora do catálogo sai depois de um dia. |
 | `auth.db` (sessão do WhatsApp) | Cresce com o número de contatos, não com o de mensagens. O `-wal` ao lado estaciona perto de 4 MB. |
@@ -485,6 +486,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `save_image` | Guarda uma imagem, com descrição, no catálogo dos agentes. |
 | `list_images` | Lista o catálogo. |
 | `delete_image` | Tira uma imagem do catálogo. |
+| `find_contacts` | Procura contatos pelo nome ou número e devolve os JIDs. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |

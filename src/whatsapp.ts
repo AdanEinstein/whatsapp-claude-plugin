@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
-import { openStore } from './store.ts'
+import { openStore, type ContactInput } from './store.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -76,7 +76,20 @@ export async function connect(): Promise<void> {
       logger.error(e)
     }
   })
-  s.ev.on('messaging-history.set', ({ messages }) => saveAll(messages, false))
+  // A agenda chega no pareamento (histórico) e depois em pedaços, quando um contato muda.
+  const saveContacts = (contacts: ContactInput[]) => {
+    try {
+      for (const c of contacts) store.saveContact(c)
+    } catch (e) {
+      logger.error(e)
+    }
+  }
+  s.ev.on('messaging-history.set', ({ messages, contacts }) => {
+    saveAll(messages, false)
+    saveContacts(contacts)
+  })
+  s.ev.on('contacts.upsert', saveContacts)
+  s.ev.on('contacts.update', saveContacts)
   s.ev.on('chats.update', (updates) => {
     for (const u of updates) if (u.id && u.unreadCount === 0) store.markRead(u.id) // li no celular
   })
