@@ -23,4 +23,13 @@ export const config = {
   port: env.PORT ? positiveInt('PORT', 0) : undefined,
   host: env.HOST || '127.0.0.1',
   httpToken: env.WHATSAPP_MCP_TOKEN ?? '',
+  /** Modo autônomo: só liga com WHATSAPP_AGENT=on. Qualquer outro valor = desligado. */
+  agentEnabled: env.WHATSAPP_AGENT === 'on',
+  agentModel: env.WHATSAPP_AGENT_MODEL || 'claude-opus-5-5',
+  agentPerChatHour: positiveInt('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10),
+  agentPerDay: positiveInt('WHATSAPP_AGENT_MAX_PER_DAY', 200),
+  /** Horas em silêncio num chat depois que o dono responde nele. */
+  agentPauseHours: positiveInt('WHATSAPP_AGENT_PAUSE_HOURS', 2),
+  /** Primeira palavra que acorda o chat de configuração (o chat do dono consigo mesmo). */
+  agentWakeWord: env.WHATSAPP_AGENT_WAKE_WORD || 'agente',
 } as const

@@ -5,7 +5,10 @@ import { config } from './config.ts'
 import { startHttp } from './http.ts'
 import { logger } from './logger.ts'
 import { buildServer } from './tools.ts'
-import { connect, hasSession } from './whatsapp.ts'
+import { claudeReply, makeAgentRunner } from './agent.ts'
+import { claudeConfig, makeConfigChat } from './config-chat.ts'
+import { messageText, timestampSeconds } from './store.ts'
+import { connect, hasSession, isSelfChat, sendText, setUpsertHook, store } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -13,6 +16,37 @@ if (config.port === undefined) {
   await buildServer().connect(new StdioServerTransport())
 } else {
   startHttp({ port: config.port, host: config.host, token: config.httpToken, buildServer })
+}
+
+if (config.agentEnabled) {
+  const runner = makeAgentRunner({
+    agents: store.agents,
+    history: (chat) => store.read(chat, 20),
+    ask: claudeReply,
+    send: sendText,
+    debounceMs: 8_000,
+    pauseMs: config.agentPauseHours * 3_600_000,
+    perChatHour: config.agentPerChatHour,
+    perMinute: config.maxPerMinute,
+    perDay: config.agentPerDay,
+  })
+  const configChat = makeConfigChat({
+    ask: claudeConfig(store),
+    send: (chat, text) => sendText(chat, text, 'config'),
+    wakeWord: config.agentWakeWord,
+    sessionMs: 10 * 60_000,
+  })
+  setUpsertHook((messages, live) => {
+    for (const m of messages) {
+      const chat = m.key?.remoteJid
+      // Mensagem minha no chat comigo mesmo: é o dono configurando, nunca um cliente.
+      if (m.key?.fromMe && chat && isSelfChat(chat)) {
+        const text = messageText(m)
+        if (text) configChat.onMessage(chat, text, timestampSeconds(m.messageTimestamp) * 1000)
+      } else runner.onMessage(m, live)
+    }
+  })
+  logger.warn(`modo autônomo ligado (modelo ${config.agentModel})`)
 }
 
 // Sessão já pareada: reconecta sozinho ao subir. Sem sessão, espera o pedido de QR.

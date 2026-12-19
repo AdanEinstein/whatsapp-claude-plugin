@@ -1,7 +1,7 @@
 // Conexão com o WhatsApp via Baileys: uma conta, um socket, estado em memória + SQLite.
-import { chmod, mkdir, rm } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import makeWASocket, { DisconnectReason, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { openStore } from './store.ts'
@@ -37,6 +37,13 @@ function saveAll(messages: WAMessage[], live: boolean): void {
   }
 }
 
+type UpsertHook = (messages: WAMessage[], live: boolean) => void
+let upsertHook: UpsertHook | undefined
+/** Observador das mensagens que chegam, chamado depois de salvas no store (modo autônomo). */
+export const setUpsertHook = (hook: UpsertHook): void => {
+  upsertHook = hook
+}
+
 const reconnect = () => connect().catch((e) => logger.error(e))
 
 export async function connect(): Promise<void> {
@@ -45,7 +52,14 @@ export async function connect(): Promise<void> {
   const s = makeWASocket({ auth: auth.state, logger })
   sock = s
   s.ev.on('creds.update', auth.saveCreds)
-  s.ev.on('messages.upsert', ({ messages, type }) => saveAll(messages, type === 'notify'))
+  s.ev.on('messages.upsert', ({ messages, type }) => {
+    saveAll(messages, type === 'notify')
+    try {
+      upsertHook?.(messages, type === 'notify')
+    } catch (e) {
+      logger.error(e)
+    }
+  })
   s.ev.on('messaging-history.set', ({ messages }) => saveAll(messages, false))
   s.ev.on('chats.update', (updates) => {
     for (const u of updates) if (u.id && u.unreadCount === 0) store.markRead(u.id) // li no celular
@@ -86,6 +100,10 @@ export async function connect(): Promise<void> {
 
 export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })
 
+/** O chat é o do dono consigo mesmo? Vale para o JID de telefone e para o LID da conta. */
+export const isSelfChat = (jid: string | null | undefined): boolean =>
+  !!jid && !!sock?.user && (areJidsSameUser(jid, sock.user.id) || areJidsSameUser(jid, sock.user.lid))
+
 /** Há uma sessão pareada em disco? */
 export const hasSession = (): boolean => !!auth.state.creds.me
 
@@ -96,7 +114,12 @@ export async function waitForQr(timeoutMs: number) {
   return getState()
 }
 
-export async function sendText(jid: string, text: string): Promise<void> {
+/** Envia, guarda no store e registra em sent.log. `via`: "mcp" ou o nome do agente. Devolve o id. */
+export async function sendText(jid: string, text: string, via = 'mcp'): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
-  await sock.sendMessage(jid, { text })
+  const sent = await sock.sendMessage(jid, { text })
+  if (sent) saveAll([sent], false) // o eco do evento nem sempre vem; o histórico precisa da resposta
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
 }

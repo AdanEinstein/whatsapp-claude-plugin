@@ -1,10 +1,11 @@
 // Tools MCP expostas ao Claude. Sem estado próprio: tudo vem de whatsapp.ts e do store.
-import { appendFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { config } from './config.ts'
+import { agentShape } from './config-chat.ts'
 import { makeSendGuard } from './guard.ts'
 import { connect, getState, sendText, store, waitForQr } from './whatsapp.ts'
 
@@ -103,9 +104,32 @@ export function buildServer(): McpServer {
       const allowed = guard(chat)
       if ('error' in allowed) return fail(allowed.error)
       await sendText(allowed.jid, body)
-      const entry = { ts: new Date().toISOString(), chat: allowed.jid, text: body }
-      await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
       return text(`Enviado para ${allowed.jid}.`)
+    },
+  )
+
+  server.registerTool(
+    'list_agents',
+    {
+      description:
+        'Agentes autônomos cadastrados e se o modo autônomo está ligado neste servidor (WHATSAPP_AGENT=on). ' +
+        'Um agente ativo responde sozinho, sem aprovação, às conversas individuais do seu escopo.',
+    },
+    async () => text(JSON.stringify({ modoAutonomoLigado: config.agentEnabled, agentes: store.agents() })),
+  )
+
+  server.registerTool(
+    'set_agent',
+    {
+      description:
+        'Cria ou substitui um agente autônomo pelo nome. Com ativo=true ele passa a enviar mensagens sem ' +
+        'aprovação humana: só ative a pedido explícito do usuário e depois de mostrar as instruções a ele.',
+      inputSchema: agentShape,
+    },
+    async (a) => {
+      store.setAgent({ ...a, ativo: +a.ativo })
+      const off = a.ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''
+      return text(`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.${off}`)
     },
   )
 

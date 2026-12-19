@@ -32,7 +32,10 @@ export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
   return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
 }
 
-function timestampSeconds(t: WAMessage['messageTimestamp']): number {
+/** Perfil de agente autônomo. `contatos` vazio = todos; `horario` vazio = sempre, senão "8-18". */
+export type Agent = { nome: string; instrucoes: string; ativo: number; contatos: string; horario: string }
+
+export function timestampSeconds(t: WAMessage['messageTimestamp']): number {
   if (t === null || t === undefined) return 0
   return typeof t === 'number' ? t : Number(t.toString()) // Long do protobuf
 }
@@ -49,6 +52,20 @@ export function openStore(path: string) {
   const unread = db.prepare(
     `SELECT chat, COUNT(*) AS naoLidas, MAX(ts) AS ts, name AS nome, text AS ultima
      FROM messages WHERE unread = 1 GROUP BY chat ORDER BY ts DESC`,
+  )
+  db.exec(`CREATE TABLE IF NOT EXISTS agents(
+    name TEXT PRIMARY KEY, instructions TEXT NOT NULL, enabled INTEGER NOT NULL,
+    contacts TEXT NOT NULL, hours TEXT NOT NULL)`)
+  const upsertAgent = db.prepare(
+    `INSERT INTO agents VALUES (?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+     instructions = excluded.instructions, enabled = excluded.enabled,
+     contacts = excluded.contacts, hours = excluded.hours`,
+  )
+  const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
+  // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
+  const allAgents = db.prepare(
+    `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario
+     FROM agents ORDER BY rowid`,
   )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
@@ -78,6 +95,11 @@ export function openStore(path: string) {
       markRead.run(chat)
       return rows
     },
+    agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
+    setAgent(a: Agent): void {
+      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario)
+    },
+    deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
     close: (): void => db.close(),
   }
 }
