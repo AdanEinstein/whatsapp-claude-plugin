@@ -16,7 +16,7 @@ export const config = {
   /** Pasta com a sessão (auth.db), mensagens (messages.db) e log de envios. Padrão: ./data na raiz. */
   dataDir: env.WHATSAPP_DATA_DIR || join(import.meta.dirname, '..', 'data'),
   logLevel: env.LOG_LEVEL || 'warn',
-  /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio. */
+  /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio pelas tools; o agente autônomo só é limitado quando ela está preenchida. */
   allowlist: (env.WHATSAPP_ALLOWLIST ?? '').split(','),
   maxPerMinute: positiveInt('WHATSAPP_MAX_PER_MINUTE', 5),
   /** Definido = modo HTTP; ausente = stdio. */

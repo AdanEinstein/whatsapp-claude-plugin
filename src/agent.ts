@@ -16,6 +16,8 @@ const MAX_REPLY_CHARS = 4000
 // ponytail: mensagem antiga (servidor ficou fora do ar) não é respondida; quem escreveu há mais
 // de 10 min fica para o dono. Trocar por uma fila de pendências se isso virar problema.
 const MAX_AGE_MS = 10 * 60_000
+// A presença "digitando" expira em ~10 s no WhatsApp: renova antes disso enquanto o LLM pensa.
+const TYPING_REFRESH_MS = 8_000
 
 export type Deps = {
   agents: () => Agent[]
@@ -29,6 +31,10 @@ export type Deps = {
   perChatHour: number
   perMinute: number
   perDay: number
+  /** WHATSAPP_ALLOWLIST. Preenchida = o agente só responde a quem está nela; vazia = não limita. */
+  allowlist?: string[]
+  /** Presente = o cliente vê "digitando…" enquanto a resposta é gerada. Não pode rejeitar. */
+  typing?: (chat: string, on: boolean) => void
   /** Presente = áudio do cliente é respondido com mensagem de voz; falhou, vai em texto. */
   voice?: {
     wasAudio: (messageId: string) => boolean
@@ -100,7 +106,9 @@ export function makeAgentRunner(d: Deps) {
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
 
-  const agentFor = (chat: string) => pickAgent(d.agents(), chat, new Date(now()).getHours())
+  const allowed = new Set((d.allowlist ?? []).map((s) => s.trim()).filter(Boolean).map(toJid))
+  const agentFor = (chat: string) =>
+    !allowed.size || allowed.has(chat) ? pickAgent(d.agents(), chat, new Date(now()).getHours()) : undefined
   const paused = (chat: string) => (pausedUntil.get(chat) ?? 0) > now()
 
   function schedule(chat: string): void {
@@ -114,12 +122,17 @@ export function makeAgentRunner(d: Deps) {
     const agent = agentFor(chat)
     if (!agent || paused(chat)) return
     busy.add(chat)
+    let typing: NodeJS.Timeout | undefined
     try {
       const history = d.history(chat)
       if (history.at(-1)?.deMim !== 0) return // vazio, ou a última palavra já é do dono/agente
       if (!perChat(chat) || !perMinute() || !perDay()) {
         logger.warn({ chat, agent: agent.nome }, 'agente: limite de envio atingido, sem resposta')
         return
+      }
+      if (d.typing) {
+        d.typing(chat, true)
+        typing = setInterval(() => d.typing!(chat, true), TYPING_REFRESH_MS)
       }
       const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
       const { text, image } = splitImage((await d.ask(systemPrompt(agent, catalog), history)) ?? '', catalog)
@@ -159,6 +172,10 @@ export function makeAgentRunner(d: Deps) {
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
     } finally {
+      if (typing) {
+        clearInterval(typing)
+        d.typing!(chat, false) // também cobre o caso em que nada foi enviado
+      }
       busy.delete(chat)
     }
   }

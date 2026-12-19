@@ -262,7 +262,7 @@ Daqui para baixo é material de consulta: todas as opções, limites e detalhes 
 
 | Variável | Padrão | Função |
 |---|---|---|
-| `WHATSAPP_ALLOWLIST` | vazia | Números com DDI ou JIDs que podem receber envios, separados por vírgula. Vazia = nenhum envio. |
+| `WHATSAPP_ALLOWLIST` | vazia | Números com DDI ou JIDs que podem receber envios, separados por vírgula. Vazia = nenhum envio pelas tools. Preenchida, limita também o agente autônomo. |
 | `WHATSAPP_MAX_PER_MINUTE` | `5` | Limite de envios por minuto. |
 | `WHATSAPP_DATA_DIR` | `./data` | Pasta da sessão e das mensagens. No plugin: `${CLAUDE_PLUGIN_DATA}`. |
 | `PORT` | ausente | Definida = modo HTTP; ausente = stdio. |
@@ -335,10 +335,13 @@ padrão.
 
 `WHATSAPP_MAX_PER_MINUTE` também vale para o agente. O que protege no lugar da aprovação:
 
+- Allowlist preenchida: o agente só responde a quem está nela. Vazia: responde a qualquer contato do
+  seu escopo (é o que permite um atendente aberto ao público).
 - A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem tools.
 - Só conversa individual, mensagem de texto, recebida há menos de 10 minutos. Grupos ficam de fora.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio).
+- Enquanto a resposta é gerada, o cliente vê "digitando…"; dura o tempo que o modelo levar.
 - O agente pode errar ou ser induzido a dizer bobagem. Escreva nas instruções o que ele **não**
   pode prometer; nenhuma trava técnica cobre isso.
 

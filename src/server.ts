@@ -12,7 +12,7 @@ import { claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { synthesize } from './voice.ts'
-import { connect, hasSession, isSelfChat, sendImage, sendText, sendVoice, setUpsertHook, store, wasAudio } from './whatsapp.ts'
+import { connect, hasSession, isSelfChat, sendImage, sendText, sendVoice, setTyping, setUpsertHook, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -34,6 +34,8 @@ if (config.agentEnabled) {
     perChatHour: config.agentPerChatHour,
     perMinute: config.maxPerMinute,
     perDay: config.agentPerDay,
+    allowlist: config.allowlist,
+    typing: setTyping,
     images: {
       list: store.images,
       send: async (chat, nome, caption, via) => {

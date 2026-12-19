@@ -156,6 +156,10 @@ export async function waitForQr(timeoutMs: number) {
   return getState()
 }
 
+/** Liga ou desliga o "digitando…" num chat. Enfeite: falha vai para o log e não interrompe nada. */
+export const setTyping = (jid: string, on: boolean): void =>
+  void sock?.sendPresenceUpdate(on ? 'composing' : 'paused', jid).catch((e) => logger.debug(e))
+
 /** Envia, guarda no store e registra em sent.log. `via`: "mcp" ou o nome do agente. Devolve o id. */
 export async function sendText(jid: string, text: string, via = 'mcp'): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')

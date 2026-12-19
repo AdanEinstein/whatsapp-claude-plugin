@@ -162,6 +162,31 @@ function harness(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null =
   }
 }
 
+test('agente: mostra "digitando" enquanto responde e desliga ao fim; sem resposta, nem liga', async (t) => {
+  const typing: [string, boolean][] = []
+  const h = harness(t, { typing: (chat, on) => void typing.push([chat, on]) })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(typing, [[CHAT, true], [CHAT, false]])
+  h.receive({ fromMe: true }) // dono respondeu: agente pausado, nada de "digitando"
+  h.receive({})
+  await h.settle()
+  assert.equal(typing.length, 2)
+})
+
+test('agente: allowlist preenchida limita quem recebe resposta; vazia não limita', async (t) => {
+  const h = harness(t, { allowlist: ['', ' +55 11 90000-0000 '] })
+  h.receive({ chat: 'fora@s.whatsapp.net' })
+  h.receive({ chat: '5511900000000@s.whatsapp.net' })
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.chat), ['5511900000000@s.whatsapp.net'])
+  t.mock.timers.reset()
+  const vazia = harness(t, { allowlist: [''] })
+  vazia.receive({ chat: 'fora@s.whatsapp.net' })
+  await vazia.settle()
+  assert.deepEqual(vazia.sent.map((m) => m.chat), ['fora@s.whatsapp.net'])
+})
+
 test('agente: grupo, mensagem minha, histórico, mídia e mensagem velha não geram resposta', async (t) => {
   const h = harness(t)
   h.receive({ chat: '123@g.us' })
