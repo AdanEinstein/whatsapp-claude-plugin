@@ -6,7 +6,7 @@ import { startHttp } from './http.ts'
 import { logger } from './logger.ts'
 import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
-import { claudeConfig, makeConfigChat } from './config-chat.ts'
+import { claudeConfig, fixSpokenWake, makeConfigChat } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { synthesize } from './voice.ts'
 import { connect, hasSession, isSelfChat, sendText, sendVoice, setUpsertHook, store, wasAudio } from './whatsapp.ts'
@@ -50,7 +50,8 @@ if (config.agentEnabled) {
       const chat = m.key?.remoteJid
       // Mensagem minha no chat comigo mesmo: é o dono configurando, nunca um cliente.
       if (m.key?.fromMe && chat && isSelfChat(chat)) {
-        const text = messageText(m)
+        const raw = messageText(m)
+        const text = raw && wasAudio(m.key.id ?? '') ? fixSpokenWake(raw, config.agentWakeWord) : raw
         if (text) configChat.onMessage(chat, text, timestampSeconds(m.messageTimestamp) * 1000)
       } else runner.onMessage(m, live)
     }

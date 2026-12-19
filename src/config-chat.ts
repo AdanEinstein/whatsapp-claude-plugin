@@ -40,6 +40,13 @@ export type ConfigDeps = {
   now?: () => number
 }
 
+/**
+ * Em áudio, "agente" e "a gente" soam igual e o whisper escolhe qualquer um. Só para transcrições:
+ * troca "a gente"/"gente" no começo pela palavra de chamada. Texto digitado não passa por aqui.
+ */
+export const fixSpokenWake = (text: string, wakeWord: string): string =>
+  wakeWord.toLowerCase() === 'agente' ? text.replace(/^\s*(a\s+)?gente(?![\p{L}\p{N}])/iu, wakeWord) : text
+
 export function makeConfigChat(d: ConfigDeps) {
   const now = d.now ?? Date.now
   const wake = new RegExp(`^\\s*${d.wakeWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])[\\s,:;.!-]*`, 'iu')
@@ -117,6 +124,7 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - set_agent substitui o agente inteiro: para mudar um campo, liste antes e reenvie os demais iguais.
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
+- O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
 - Você só cuida da configuração dos agentes. Qualquer outro pedido: diga que não faz parte.`
 
 let client: Anthropic | undefined

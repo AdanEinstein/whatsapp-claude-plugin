@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { WAMessage } from 'baileys'
 import { inHours, makeAgentRunner, pickAgent, type Deps } from '../src/agent.ts'
-import { agentTools, BOT_PREFIX, makeConfigChat, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentTools, BOT_PREFIX, fixSpokenWake, makeConfigChat, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { makeRateLimit, makeSendGuard, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -458,4 +458,12 @@ test('voz: erro do servidor de voz vira exceção com o status', async (t) => {
   t.after(() => Object.assign(config, { ttsUrl: '', ttsVoice: '' }))
   t.mock.method(globalThis, 'fetch', async () => new Response('voz não existe', { status: 404 }))
   await assert.rejects(synthesize('oi'), /404: voz não existe/)
+})
+
+test('config: em áudio, "a gente"/"gente" no começo vale como a palavra de chamada', () => {
+  assert.equal(fixSpokenWake('a gente pode listar os agentes?', 'agente'), 'agente pode listar os agentes?')
+  assert.equal(fixSpokenWake('Gente, listos de agentes', 'agente'), 'agente, listos de agentes')
+  assert.equal(fixSpokenWake('a gentepode', 'agente'), 'a gentepode')
+  assert.equal(fixSpokenWake('comprar pão para a gente', 'agente'), 'comprar pão para a gente')
+  assert.equal(fixSpokenWake('a gente pode', 'robô'), 'a gente pode', 'só vale para a palavra padrão')
 })

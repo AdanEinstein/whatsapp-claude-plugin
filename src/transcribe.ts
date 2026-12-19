@@ -33,7 +33,10 @@ export async function whisperTranscribe(audio: Buffer): Promise<string> {
       ['-m', config.whisperModel, '-f', wav, '-l', config.whisperLang, '-nt', '-np'],
       { timeout: 5 * 60_000, maxBuffer: 1024 * 1024 },
     )
-    return cleanTranscript(stdout)
+    const text = cleanTranscript(stdout)
+    // Só tamanhos, nunca o conteúdo: dá para ver onde um áudio "sumiu" sem expor a conversa.
+    logger.info({ bytes: audio.length, rawChars: stdout.length, chars: text.length }, 'áudio transcrito')
+    return text
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -62,8 +65,11 @@ export function makeAudioTranscriber(d: AudioDeps) {
     const audio = innerContent(m)?.audioMessage
     const chat = m.key?.remoteJid
     if (!audio || !chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return m
-    if (now() - timestampSeconds(m.messageTimestamp) * 1000 > MAX_AGE_MS) return m
-    if ((audio.seconds ?? 0) > d.maxSeconds) return m // longo demais: segue como `[audio]`
+    const ageMs = now() - timestampSeconds(m.messageTimestamp) * 1000
+    if (ageMs > MAX_AGE_MS || (audio.seconds ?? 0) > d.maxSeconds) {
+      logger.info({ ageMs, seconds: audio.seconds }, 'áudio antigo ou longo demais: não transcrito')
+      return m // segue como `[audio]`
+    }
     const job = queue.then(async () => d.transcribe(await d.download(m)))
     queue = job.catch(() => {})
     try {
