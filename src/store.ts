@@ -40,12 +40,22 @@ export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
 }
 
 /** Perfil de agente autônomo. `contatos` vazio = todos; `horario` vazio = sempre, senão "8-18". */
-export type Agent = { nome: string; instrucoes: string; ativo: number; contatos: string; horario: string }
+export type Agent = {
+  nome: string
+  instrucoes: string
+  ativo: number
+  contatos: string
+  horario: string
+  /** 1 = pode enviar imagens do catálogo. */
+  imagens?: number
+}
 
 export function timestampSeconds(t: WAMessage['messageTimestamp']): number {
   if (t === null || t === undefined) return 0
   return typeof t === 'number' ? t : Number(t.toString()) // Long do protobuf
 }
+
+export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
@@ -63,19 +73,30 @@ export function openStore(path: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS agents(
     name TEXT PRIMARY KEY, instructions TEXT NOT NULL, enabled INTEGER NOT NULL,
     contacts TEXT NOT NULL, hours TEXT NOT NULL)`)
+  try {
+    db.exec('ALTER TABLE agents ADD COLUMN images INTEGER NOT NULL DEFAULT 0') // bancos de antes do catálogo
+  } catch {
+    // coluna já existe
+  }
   const upsertAgent = db.prepare(
-    `INSERT INTO agents VALUES (?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+    `INSERT INTO agents VALUES (?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
      instructions = excluded.instructions, enabled = excluded.enabled,
-     contacts = excluded.contacts, hours = excluded.hours`,
+     contacts = excluded.contacts, hours = excluded.hours, images = excluded.images`,
   )
+  db.exec('CREATE TABLE IF NOT EXISTS images(name TEXT PRIMARY KEY, description TEXT NOT NULL, file TEXT NOT NULL)')
+  const putImage = db.prepare(
+    'INSERT INTO images VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET description = excluded.description, file = excluded.file',
+  )
+  const allImages = db.prepare('SELECT name AS nome, description AS descricao, file AS arquivo FROM images ORDER BY name')
+  const dropImage = db.prepare('DELETE FROM images WHERE name = ?')
   db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?')
   const putSetting = db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
   const allAgents = db.prepare(
-    `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario
-     FROM agents ORDER BY rowid`,
+    `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario,
+     images AS imagens FROM agents ORDER BY rowid`,
   )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
@@ -107,9 +128,13 @@ export function openStore(path: string) {
     },
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {
-      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario)
+      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens)
     },
     deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
+    /** Catálogo de imagens que os agentes podem enviar. */
+    images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
+    setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),
+    deleteImage: (nome: string): boolean => Number(dropImage.run(nome).changes) > 0,
     /** Preferências que sobrevivem a reinício (ex.: nome do assistente). */
     setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
     setSetting: (key: string, value: string): void => void putSetting.run(key, value),

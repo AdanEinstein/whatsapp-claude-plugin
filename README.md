@@ -88,8 +88,29 @@ para `.png` é recusado.
 - Como plugin local, `path` aceita qualquer arquivo da sua máquina.
 - No modo nuvem, só arquivos dentro de `WHATSAPP_MEDIA_DIR` (padrão: `media/` na pasta de dados),
   com links simbólicos resolvidos. Coloque ali as imagens que podem ser enviadas.
-- Por enquanto só o Claude numa sessão envia imagens, com a sua aprovação. O agente autônomo
-  ainda responde só com texto (e voz).
+
+### Catálogo de imagens para os agentes
+
+O agente autônomo pode mandar imagens, mas só as que você pôs no catálogo. Numa sessão do Claude:
+
+1. Peça para guardar a imagem: o Claude olha, escreve uma descrição e chama `save_image`.
+2. Ligue as imagens no agente: campo `imagens` em `set_agent`, ou pelo chat de configuração
+   ("liga as imagens do atendente"). Desligado por padrão.
+
+Na hora de responder, o agente recebe a lista "nome: descrição" e pode pedir uma imagem por
+resposta. O texto vai como legenda.
+
+**Do Google Drive.** Com o conector do Drive ligado no Claude e o plugin instalado localmente,
+peça "guarda no catálogo as imagens da pasta Cardápio do meu Drive". O Claude baixa cada uma pelo
+conector, olha e guarda. Só funciona com o plugin local: o conector grava o arquivo no seu
+computador, onde um servidor em nuvem não alcança. Para a nuvem, copie as imagens para a pasta
+`media/` do servidor e peça ao Claude para guardá-las de lá.
+
+- O agente escolhe pelo nome, entre os nomes do catálogo. Não tem como mandar outro arquivo.
+- Ele decide pela descrição, não vê a imagem. Descrição errada, imagem errada: revise com
+  `list_images` e tire o que estiver velho com `delete_image`.
+- Tudo que entra no catálogo pode sair para qualquer cliente no escopo do agente, sem aprovação.
+  Não guarde documento nem foto pessoal.
 
 ## Modo autônomo
 
@@ -240,6 +261,9 @@ com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em tex
 | `read_messages` | Últimas mensagens de uma conversa. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |
 | `send_image` | Envia imagem com legenda; mesmas travas do texto. |
+| `save_image` | Guarda uma imagem, com descrição, no catálogo dos agentes. |
+| `list_images` | Lista o catálogo. |
+| `delete_image` | Tira uma imagem do catálogo. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 

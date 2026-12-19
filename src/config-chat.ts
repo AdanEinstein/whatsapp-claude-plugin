@@ -25,6 +25,7 @@ export const agentShape = {
     .regex(/^$|^([01]?\d|2[0-4])-([01]?\d|2[0-4])$/)
     .default('')
     .describe('Faixa de horas no fuso do servidor, ex. "8-18" ou "22-6"; vazio = sempre'),
+  imagens: z.boolean().default(false).describe('true = o agente pode enviar imagens do catálogo'),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -150,7 +151,7 @@ export const agentTools = (store: AgentStore) => [
     description: 'Cria um agente ou substitui por inteiro o que tem o mesmo nome. Ativo = responde sozinho.',
     inputSchema: z.object(agentShape),
     run: async (a) => {
-      store.setAgent({ ...a, ativo: +a.ativo })
+      store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
       return `Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`
     },
   }),
@@ -180,6 +181,7 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
+- imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
 - Você só cuida da configuração dos agentes. Qualquer outro pedido: diga que não faz parte.`
 

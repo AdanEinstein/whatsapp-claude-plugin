@@ -87,7 +87,7 @@ export function applyConfig(output: unknown, store: AgentStore): string | undefi
   }
   const { resposta, salvar, apagar, nome_assistente } = parsed.data
   if (nome_assistente) store.setSetting('assistantName', nome_assistente)
-  for (const a of salvar) store.setAgent({ ...a, ativo: +a.ativo })
+  for (const a of salvar) store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
   const missing = apagar.filter((nome) => !store.deleteAgent(nome))
   return missing.length ? `${resposta}\n\n(Não existe agente: ${missing.join(', ')}.)` : resposta
 }

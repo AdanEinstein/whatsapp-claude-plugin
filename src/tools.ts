@@ -1,5 +1,5 @@
 // Tools MCP expostas ao Claude. Sem estado próprio: tudo vem de whatsapp.ts e do store.
-import { writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import QRCode from 'qrcode'
@@ -135,6 +135,55 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'save_image',
+    {
+      description:
+        'Guarda uma imagem no catálogo que os agentes autônomos podem enviar a clientes. Olhe a imagem antes e ' +
+        'escreva uma descrição fiel: é só por ela que o agente escolhe. Só guarde imagens que o usuário pediu ' +
+        'para pôr no catálogo; tudo que entra aqui pode ser enviado a terceiros sem aprovação.',
+      inputSchema: {
+        nome: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).describe('Identificador curto, ex.: cardapio-almoco'),
+        descricao: z.string().min(1).max(300).describe('O que a imagem mostra e quando enviar'),
+        path: z.string().optional().describe('Caminho do arquivo na máquina onde o servidor roda'),
+        base64: z.string().optional().describe('Conteúdo da imagem em base64, quando não há arquivo no servidor'),
+      },
+    },
+    async ({ nome, descricao, path, base64 }) => {
+      const loaded = await loadImage({ path, base64 }, config.mediaDir || undefined)
+      if ('error' in loaded) return fail(loaded.error)
+      const dir = join(config.dataDir, 'media')
+      await mkdir(dir, { recursive: true })
+      const old = store.images().find((i) => i.nome === nome)?.arquivo
+      const arquivo = join(dir, `${nome}.${loaded.mime.split('/')[1]}`)
+      await writeFile(arquivo, loaded.image, { mode: 0o600 })
+      if (old && old !== arquivo) await rm(old, { force: true }) // mesma imagem, tipo novo
+      store.setImage({ nome, descricao, arquivo })
+      return text(`Imagem "${nome}" guardada no catálogo.`)
+    },
+  )
+
+  server.registerTool(
+    'list_images',
+    { description: 'Catálogo de imagens que os agentes autônomos podem enviar: nome, descrição e arquivo.' },
+    async () => text(JSON.stringify(store.images())),
+  )
+
+  server.registerTool(
+    'delete_image',
+    {
+      description: 'Tira uma imagem do catálogo e apaga o arquivo dela.',
+      inputSchema: { nome: z.string() },
+    },
+    async ({ nome }) => {
+      const image = store.images().find((i) => i.nome === nome)
+      if (!image) return fail(`Não existe imagem "${nome}" no catálogo.`)
+      store.deleteImage(nome)
+      await rm(image.arquivo, { force: true })
+      return text(`Imagem "${nome}" removida.`)
+    },
+  )
+
+  server.registerTool(
     'list_agents',
     {
       description:
@@ -153,7 +202,7 @@ export function buildServer(): McpServer {
       inputSchema: agentShape,
     },
     async (a) => {
-      store.setAgent({ ...a, ativo: +a.ativo })
+      store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
       const off = a.ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''
       return text(`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.${off}`)
     },

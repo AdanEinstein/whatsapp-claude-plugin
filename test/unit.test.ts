@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { inHours, makeAgentRunner, pickAgent, type Deps } from '../src/agent.ts'
+import { inHours, makeAgentRunner, pickAgent, splitImage, systemPrompt, type Deps } from '../src/agent.ts'
 import { agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
@@ -312,7 +312,7 @@ test('config: as tools do Claude criam, listam e apagam agentes no store', async
   const [list, set, , del] = agentTools(s)
   const novo = { nome: 'loja', instrucoes: 'Atenda.', ativo: true, contatos: '', horario: '8-18' }
   assert.match(String(await set!.run(novo as never)), /salvo, ativo/)
-  assert.deepEqual(JSON.parse(String(await list!.run({} as never))), [{ ...novo, ativo: 1 }])
+  assert.deepEqual(JSON.parse(String(await list!.run({} as never))), [{ ...novo, ativo: 1, imagens: 0 }])
   assert.match(String(await del!.run({ nome: 'loja' } as never)), /apagado/)
   assert.match(String(await del!.run({ nome: 'loja' } as never)), /Não existe/)
   assert.deepEqual(s.agents(), [])
@@ -492,7 +492,7 @@ test('claude -p: applyConfig salva, apaga e recusa saída fora do esquema', () =
     store,
   )
   assert.equal(reply, 'Feito.\n\n(Não existe agente: sumiu.)')
-  assert.deepEqual(saved, [{ nome: 'padaria', instrucoes: 'atende', ativo: 1, contatos: '', horario: '' }])
+  assert.deepEqual(saved, [{ nome: 'padaria', instrucoes: 'atende', ativo: 1, contatos: '', horario: '', imagens: 0 }])
   assert.equal(applyConfig({ resposta: 'x', salvar: [{ nome: 'a', instrucoes: 'b', horario: '99-1' }] }, store), undefined)
   assert.equal(saved.length, 1, 'saída inválida não aplica nada')
   assert.equal(applyConfig({ resposta: 'Agora sou a Bia.', nome_assistente: 'Bia' }, store), 'Agora sou a Bia.')
@@ -565,4 +565,78 @@ test('imagem: loadImage aceita arquivo ou base64 e recusa o que não deve sair',
   assert.match(await error({}), /exatamente um/)
   assert.match(await error({ path: 'a', base64: 'b' }), /exatamente um/)
   assert.match(await error({ base64: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64') }), /5 MB/)
+})
+
+const CATALOG = [
+  { nome: 'cardapio', descricao: 'Cardápio do almoço' },
+  { nome: 'fachada', descricao: 'Foto da frente da loja' },
+]
+
+test('catálogo: o agente só consegue pedir imagem que existe', () => {
+  assert.deepEqual(splitImage('Segue o cardápio.\n[imagem: cardapio]', CATALOG), { text: 'Segue o cardápio.', image: 'cardapio' })
+  assert.deepEqual(splitImage('Olha [imagem: /data/auth.db] aqui', CATALOG), { text: 'Olha  aqui', image: undefined })
+  assert.deepEqual(splitImage('[imagem: nada][IMAGEM:  fachada ]', CATALOG), { text: '', image: 'fachada' })
+  assert.deepEqual(splitImage('[imagem: cardapio]', []), { text: '', image: undefined }, 'sem catálogo, nada sai')
+  assert.match(systemPrompt(AGENT, CATALOG), /- cardapio: Cardápio do almoço/)
+  assert.doesNotMatch(systemPrompt(AGENT), /imagem/i)
+})
+
+// Agente com catálogo: `ask` devolve o que o teste mandar; `pictures` registra as imagens enviadas.
+function imageHarness(t: TestContext, reply: string, imagens = 1, over: Partial<NonNullable<Deps['images']>> = {}) {
+  const pictures: { nome: string; caption: string }[] = []
+  const systems: string[] = []
+  const h = harness(
+    t,
+    {
+      ask: async (system) => (systems.push(system), reply),
+      images: { list: () => CATALOG, send: async (_c, nome, caption) => (pictures.push({ nome, caption }), 'img1'), ...over },
+    },
+    { ...AGENT, imagens },
+  )
+  return { ...h, pictures, systems }
+}
+
+test('catálogo: a imagem escolhida sai com o texto como legenda, numa mensagem só', async (t) => {
+  const h = imageHarness(t, 'Segue o cardápio de hoje.\n[imagem: cardapio]')
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.pictures, [{ nome: 'cardapio', caption: 'Segue o cardápio de hoje.' }])
+  assert.deepEqual(h.sent, [])
+  assert.match(h.systems[0]!, /\[imagem: nome\]/)
+})
+
+test('catálogo: agente sem imagens ligadas não vê o catálogo nem envia imagem', async (t) => {
+  const h = imageHarness(t, 'Oi!\n[imagem: cardapio]', 0)
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.pictures, [])
+  assert.deepEqual(h.sent, [{ chat: CHAT, text: 'Oi!' }], 'o marcador não vaza para o cliente')
+  assert.doesNotMatch(h.systems[0]!, /cardapio/)
+})
+
+test('catálogo: envio da imagem falhou, o texto vai sozinho', async (t) => {
+  const h = imageHarness(t, 'Segue.\n[imagem: cardapio]', 1, { send: async () => Promise.reject(new Error('arquivo sumiu')) })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.sent, [{ chat: CHAT, text: 'Segue.' }])
+})
+
+test('catálogo: texto maior que a legenda vai numa mensagem separada', async (t) => {
+  const long = 'a'.repeat(1100)
+  const h = imageHarness(t, `${long}\n[imagem: fachada]`)
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.pictures, [{ nome: 'fachada', caption: '' }])
+  assert.deepEqual(h.sent, [{ chat: CHAT, text: long }])
+})
+
+test('catálogo: o store guarda, lista e apaga imagens, e o agente guarda o campo imagens', () => {
+  const s = openStore(':memory:')
+  s.setImage({ nome: 'cardapio', descricao: 'Almoço', arquivo: '/m/cardapio.png' })
+  s.setImage({ nome: 'cardapio', descricao: 'Almoço novo', arquivo: '/m/cardapio.jpeg' })
+  assert.deepEqual(s.images(), [{ nome: 'cardapio', descricao: 'Almoço novo', arquivo: '/m/cardapio.jpeg' }])
+  assert.ok(s.deleteImage('cardapio'))
+  assert.ok(!s.deleteImage('cardapio'))
+  s.setAgent({ ...AGENT, imagens: 1 })
+  assert.equal(s.agents()[0]!.imagens, 1)
 })

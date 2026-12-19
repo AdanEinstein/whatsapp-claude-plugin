@@ -61,7 +61,7 @@ export async function loadImage(
       if (dir) await mkdir(dir, { recursive: true }) // pasta ainda não criada não pode virar "arquivo ilegível"
       const real = await realpath(src.path)
       if (dir && !real.startsWith((await realpath(dir)) + sep))
-        return { error: `Só arquivos dentro de ${dir} podem ser enviados (WHATSAPP_MEDIA_DIR).` }
+        return { error: `Só arquivos dentro de ${dir} podem ser usados (WHATSAPP_MEDIA_DIR).` }
       if ((await stat(real)).size > MAX_IMAGE_BYTES) return { error: 'Imagem maior que 5 MB.' }
       image = await readFile(real)
     } catch {
