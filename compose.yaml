@@ -1,0 +1,14 @@
+services:
+  whatsapp:
+    build: .
+    init: true
+    restart: unless-stopped
+    # Só em localhost: o token trafega em texto. Publique por um proxy com TLS, nunca direto.
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      WHATSAPP_MCP_TOKEN: ${WHATSAPP_MCP_TOKEN:?defina WHATSAPP_MCP_TOKEN, ex. openssl rand -hex 32}
+      WHATSAPP_ALLOWLIST: ${WHATSAPP_ALLOWLIST:-}
+    volumes: [whatsapp-data:/data] # sessão pareada e mensagens: sobrevive a restart e rebuild
+
+volumes:
+  whatsapp-data:

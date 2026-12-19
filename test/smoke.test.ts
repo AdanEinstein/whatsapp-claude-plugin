@@ -1,0 +1,104 @@
+// Smoke test: sobe o servidor de verdade (stdio e HTTP) e pede um QR real ao WhatsApp.
+// Precisa de internet. Usa pastas temporárias; não toca na sessão pareada. `npm run check`.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+const SERVER = join(import.meta.dirname, '..', 'src', 'server.ts')
+const TOOLS = ['list_unread_chats', 'read_messages', 'send_message', 'whatsapp_login_qr', 'whatsapp_status']
+
+type Content = { type: string; text?: string; data?: string; mimeType?: string }
+type ToolResult = { isError?: boolean; content: Content[] }
+
+const call = (client: Client, name: string, args: Record<string, unknown> = {}) =>
+  client.callTool({ name, arguments: args }) as Promise<ToolResult>
+const firstText = (r: ToolResult) => r.content[0]?.text ?? ''
+const cleanEnv = (extra: Record<string, string>) =>
+  ({ ...process.env, WHATSAPP_ALLOWLIST: '', PORT: '', ...extra }) as Record<string, string>
+
+test('stdio: tools, validação de entrada, recusas e QR real', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wa-smoke-'))
+  const client = new Client({ name: 'smoke', version: '0.0.0' })
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [SERVER],
+        env: cleanEnv({ WHATSAPP_DATA_DIR: dir }),
+      }),
+    )
+    const names = (await client.listTools()).tools.map((t) => t.name).sort()
+    assert.deepEqual(names, TOOLS)
+
+    assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
+    // Store vazio, e a resposta vem com o rótulo de dado não confiável.
+    assert.match(firstText(await call(client, 'list_unread_chats')), /^ATENÇÃO: .*\n\[\]$/s)
+    assert.ok((await call(client, 'read_messages', { chat: 'x', limit: 0 })).isError, 'limit fora da faixa')
+    assert.ok((await call(client, 'send_message', { chat: '5511900000000', text: 'x' })).isError, 'sem sessão')
+
+    const login = await call(client, 'whatsapp_login_qr')
+    assert.ok(!login.isError, firstText(login))
+    const image = login.content.find((c) => c.type === 'image')
+    assert.equal(image?.mimeType, 'image/png')
+    assert.equal(Buffer.from(image?.data ?? '', 'base64').subarray(1, 4).toString(), 'PNG')
+    assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'aguardando_qr')
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('http: /health aberto, /mcp só com o token certo', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wa-smoke-http-'))
+  const token = 't'.repeat(32)
+  const port = 18765 // ponytail: porta fixa; trocar se colidir
+  const base = `http://127.0.0.1:${port}`
+  const child = spawn(process.execPath, [SERVER], {
+    env: cleanEnv({ PORT: String(port), WHATSAPP_MCP_TOKEN: token, WHATSAPP_DATA_DIR: dir }),
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 50 && !up; i++) {
+      up = await fetch(`${base}/health`).then((r) => r.ok, () => false)
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, '/health não respondeu')
+
+    const post = (authorization?: string) =>
+      fetch(`${base}/mcp`, { method: 'POST', headers: authorization ? { authorization } : {}, body: '{}' })
+    assert.equal((await post()).status, 401, 'sem token')
+    assert.equal((await post('Bearer errado')).status, 401, 'token errado')
+    assert.equal((await fetch(`${base}/outra`)).status, 404)
+
+    const client = new Client({ name: 'smoke-http', version: '0.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }),
+    )
+    assert.equal((await client.listTools()).tools.length, TOOLS.length)
+    assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
+    await client.close()
+  } finally {
+    child.kill()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('http: sem token de 32+ caracteres o servidor não sobe', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wa-smoke-notoken-'))
+  const child = spawn(process.execPath, [SERVER], {
+    env: cleanEnv({ PORT: '18766', WHATSAPP_MCP_TOKEN: 'curto', WHATSAPP_DATA_DIR: dir }),
+    stdio: 'ignore',
+  })
+  const code = await new Promise<number | null>((resolve) => child.on('exit', resolve))
+  await rm(dir, { recursive: true, force: true })
+  assert.notEqual(code, 0)
+})

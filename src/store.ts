@@ -1,0 +1,83 @@
+// Store local das mensagens. Baileys só entrega mensagens por evento, então guardamos o que chega.
+import { DatabaseSync } from 'node:sqlite'
+import type { WAMessage } from 'baileys'
+
+export type UnreadChat = { chat: string; naoLidas: number; ts: number; nome: string | null; ultima: string }
+export type StoredMessage = {
+  id: string
+  deMim: number
+  remetente: string
+  nome: string | null
+  ts: number
+  texto: string
+}
+
+/** Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. */
+export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
+  const content = m.message
+  if (!content) return undefined
+  const inner =
+    content.ephemeralMessage?.message ??
+    content.viewOnceMessage?.message ??
+    content.viewOnceMessageV2?.message ??
+    content
+  const text =
+    inner.conversation ??
+    inner.extendedTextMessage?.text ??
+    inner.imageMessage?.caption ??
+    inner.videoMessage?.caption ??
+    inner.documentMessage?.caption
+  if (text) return text
+  const kind = Object.keys(inner).find((k) => k.endsWith('Message') && k !== 'protocolMessage')
+  return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
+}
+
+function timestampSeconds(t: WAMessage['messageTimestamp']): number {
+  if (t === null || t === undefined) return 0
+  return typeof t === 'number' ? t : Number(t.toString()) // Long do protobuf
+}
+
+export function openStore(path: string) {
+  const db = new DatabaseSync(path)
+  // ponytail: tabela única e sem limpeza; adicionar retenção (DELETE por ts) se o arquivo crescer demais.
+  db.exec(`CREATE TABLE IF NOT EXISTS messages(
+    chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender TEXT, name TEXT,
+    ts INTEGER NOT NULL, text TEXT NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(chat, id))`)
+  const insert = db.prepare('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?)')
+  const markRead = db.prepare('UPDATE messages SET unread = 0 WHERE chat = ? AND unread = 1')
+  // Colunas soltas com MAX(): o SQLite devolve as da linha mais recente.
+  const unread = db.prepare(
+    `SELECT chat, COUNT(*) AS naoLidas, MAX(ts) AS ts, name AS nome, text AS ultima
+     FROM messages WHERE unread = 1 GROUP BY chat ORDER BY ts DESC`,
+  )
+  const latest = db.prepare(
+    `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
+     FROM messages WHERE chat = ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+  )
+
+  return {
+    /** `live`: mensagem recebida em tempo real (conta como não lida); histórico entra como lida. */
+    save(m: WAMessage, live: boolean): void {
+      const chat = m.key?.remoteJid
+      const id = m.key?.id
+      const text = messageText(m)
+      if (!chat || !id || chat === 'status@broadcast' || text === undefined) return
+      const fromMe = !!m.key.fromMe
+      const sender = m.key.participant ?? chat
+      insert.run(chat, id, +fromMe, sender, m.pushName ?? null, timestampSeconds(m.messageTimestamp), text, +(live && !fromMe))
+      if (fromMe) markRead.run(chat) // respondi pelo celular: conversa deixa de estar pendente
+    },
+    markRead(chat: string): void {
+      markRead.run(chat)
+    },
+    // node:sqlite devolve linhas sem protótipo; o spread as torna objetos comuns.
+    unreadChats: (): UnreadChat[] => unread.all().map((r) => ({ ...r }) as UnreadChat),
+    /** Últimas `limit` mensagens da conversa, da mais antiga para a mais nova; marca como lidas aqui. */
+    read(chat: string, limit: number): StoredMessage[] {
+      const rows = latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse()
+      markRead.run(chat)
+      return rows
+    },
+    close: (): void => db.close(),
+  }
+}

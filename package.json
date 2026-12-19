@@ -1,0 +1,27 @@
+{
+  "name": "whatsapp-claude-plugin",
+  "version": "0.1.0",
+  "scripts": {
+    "start": "node src/server.ts",
+    "check": "node --test test/smoke.test.ts",
+    "typecheck": "tsc",
+    "test": "node --test test/unit.test.ts"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "baileys": "7.2.4",
+    "pino": "10.4.0",
+    "qrcode": "1.5.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/qrcode": "1.5.6",
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

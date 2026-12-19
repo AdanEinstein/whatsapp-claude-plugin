@@ -1,0 +1,22 @@
+{
+  "name": "whatsapp",
+  "version": "0.1.0",
+  "description": "Lê e responde mensagens do WhatsApp do usuário (via Baileys, login por QR), com allowlist de destinatários.",
+  "userConfig": {
+    "allowlist": {
+      "type": "string",
+      "title": "Destinatários permitidos",
+      "description": "Números com DDI ou JIDs para os quais o Claude pode enviar, separados por vírgula. Vazio = nenhum envio."
+    }
+  },
+  "mcpServers": {
+    "whatsapp": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
+      "env": {
+        "WHATSAPP_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
+        "WHATSAPP_ALLOWLIST": "${user_config.allowlist}"
+      }
+    }
+  }
+}
