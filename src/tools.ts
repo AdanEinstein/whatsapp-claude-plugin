@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import QRCode from 'qrcode'
 import { z } from 'zod'
+import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { agentShape } from './config-chat.ts'
 import { loadImage, makeSendGuard } from './guard.ts'
@@ -27,7 +28,7 @@ const untrusted = (data: unknown) =>
 
 /** Em HTTP stateless cada requisição recebe um McpServer novo; por isso é uma fábrica. */
 export function buildServer(): McpServer {
-  const server = new McpServer({ name: 'whatsapp', version: '0.1.0' })
+  const server = new McpServer(serverInfo)
 
   server.registerTool(
     'whatsapp_status',

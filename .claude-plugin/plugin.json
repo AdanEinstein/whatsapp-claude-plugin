@@ -1,7 +1,21 @@
 {
   "name": "whatsapp",
-  "version": "0.1.0",
+  "displayName": "WhatsApp Claude Plugin",
+  "version": "0.1.1",
   "description": "Lê e responde mensagens do WhatsApp do usuário (via Baileys, login por QR), com allowlist de destinatários.",
+  "author": {
+    "name": "AdanEinstein",
+    "url": "https://github.com/AdanEinstein"
+  },
+  "homepage": "https://github.com/AdanEinstein/whatsapp-claude-plugin#readme",
+  "repository": "https://github.com/AdanEinstein/whatsapp-claude-plugin",
+  "keywords": [
+    "whatsapp",
+    "mcp",
+    "chatbot",
+    "atendimento"
+  ],
+  "icon": "./.claude-plugin/icon.png",
   "userConfig": {
     "allowlist": {
       "type": "string",
