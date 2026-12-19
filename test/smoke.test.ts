@@ -21,6 +21,7 @@ const TOOLS = [
   'send_image',
   'send_message',
   'set_agent',
+  'set_agent_active',
   'whatsapp_login_qr',
   'whatsapp_status',
 ]

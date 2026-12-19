@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { inHours, makeAgentRunner, pickAgent, splitImage, systemPrompt, type Deps } from '../src/agent.ts'
-import { agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, setAgentActive, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -107,6 +107,18 @@ test('store: agentes são criados, substituídos pelo nome e listados na ordem d
   s.close()
 })
 
+test('agente: ligar e desligar pelo nome não mexe nos outros campos', () => {
+  const s = openStore(':memory:')
+  s.setAgent({ ...AGENT, contatos: '5511900000000', horario: '8-18' })
+  assert.match(setAgentActive(s, AGENT.nome, false)!, /desligado/)
+  const { ativo, contatos, horario, instrucoes } = s.agents()[0]!
+  assert.deepEqual([ativo, contatos, horario, instrucoes], [0, '5511900000000', '8-18', AGENT.instrucoes])
+  assert.match(setAgentActive(s, AGENT.nome, true)!, /ligado/)
+  assert.equal(s.agents()[0]!.ativo, 1)
+  assert.equal(setAgentActive(s, 'não existe', true), undefined)
+  s.close()
+})
+
 test('agente: horário e escopo de contatos', () => {
   assert.ok(inHours('', 3))
   assert.ok(inHours('8-18', 8) && !inHours('8-18', 18))
@@ -114,6 +126,9 @@ test('agente: horário e escopo de contatos', () => {
   const so5511 = { ...AGENT, nome: 'vip', contatos: '+55 11 90000-0000' }
   assert.equal(pickAgent([so5511, AGENT], '5511900000000@s.whatsapp.net', 12)?.nome, 'vip')
   assert.equal(pickAgent([so5511, AGENT], CHAT, 12)?.nome, 'loja')
+  // O específico ganha do geral mesmo criado depois; fora do horário dele, o geral assume.
+  assert.equal(pickAgent([AGENT, so5511], '5511900000000@s.whatsapp.net', 12)?.nome, 'vip')
+  assert.equal(pickAgent([AGENT, { ...so5511, horario: '8-18' }], '5511900000000@s.whatsapp.net', 20)?.nome, 'loja')
   assert.equal(pickAgent([{ ...AGENT, ativo: 0 }], CHAT, 12), undefined)
   assert.equal(pickAgent([{ ...AGENT, horario: '8-18' }], CHAT, 20), undefined)
 })

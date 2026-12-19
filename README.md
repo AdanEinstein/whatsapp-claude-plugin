@@ -210,7 +210,8 @@ padrão.
 - **Pelo Claude**: peça "cria um atendente para a padaria" numa sessão com o plugin.
 
 Cada atendente tem nome, instruções, contatos que atende (vazio = todos), horário e se pode
-enviar imagens. Comece atendendo poucos contatos e amplie depois.
+enviar imagens. Um atendente que lista o contato ganha do atendente geral (sem contatos): dá para
+ter um geral para todo mundo e outro só para alguns números. Comece atendendo poucos contatos e amplie depois.
 
 **O que protege você**, no lugar da aprovação:
 
@@ -486,6 +487,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `delete_image` | Tira uma imagem do catálogo. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
+| `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
 
 ### Segurança
 

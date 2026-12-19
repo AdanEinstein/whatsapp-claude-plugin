@@ -6,7 +6,7 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { agentShape } from './config-chat.ts'
+import { activeShape, agentShape, setAgentActive } from './config-chat.ts'
 import { loadImage, makeSendGuard } from './guard.ts'
 import { connect, getState, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
 
@@ -209,6 +209,21 @@ export function buildServer(): McpServer {
       store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
       const off = a.ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''
       return text(`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.${off}`)
+    },
+  )
+
+  server.registerTool(
+    'set_agent_active',
+    {
+      description:
+        'Liga ou desliga um agente autônomo pelo nome, sem mexer nos outros campos. Ligado, ele envia mensagens ' +
+        'sem aprovação humana: só ligue a pedido explícito do usuário.',
+      inputSchema: activeShape,
+    },
+    async ({ nome, ativo }) => {
+      const done = setAgentActive(store, nome, ativo)
+      if (!done) return fail(`Não existe agente "${nome}".`)
+      return text(done + (ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''))
     },
   )
 

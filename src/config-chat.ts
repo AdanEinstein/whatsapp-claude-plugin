@@ -37,6 +37,15 @@ export type AgentStore = {
   setSetting(key: string, value: string): void
 }
 
+/** Liga ou desliga um agente sem tocar nos outros campos. `undefined` = não existe agente com esse nome. */
+export function setAgentActive(store: Pick<AgentStore, 'agents' | 'setAgent'>, nome: string, ativo: boolean) {
+  const agent = store.agents().find((a) => a.nome === nome)
+  if (!agent) return undefined
+  store.setAgent({ ...agent, ativo: +ativo })
+  return `Agente "${nome}" ${ativo ? 'ligado' : 'desligado'}.`
+}
+export const activeShape = { nome: z.string(), ativo: z.boolean().describe('true liga, false desliga') }
+
 /** Nome do assistente: uma palavra só, porque é ela que acorda o chat. */
 export const assistantNameShape = z
   .string()
@@ -170,6 +179,12 @@ export const agentTools = (store: AgentStore) => [
     inputSchema: z.object({ nome: z.string() }),
     run: async ({ nome }) => (store.deleteAgent(nome) ? `Agente "${nome}" apagado.` : `Não existe agente "${nome}".`),
   }),
+  betaZodTool({
+    name: 'set_agent_active',
+    description: 'Liga ou desliga um agente pelo nome, sem mexer nos outros campos.',
+    inputSchema: z.object(activeShape),
+    run: async ({ nome, ativo }) => setAgentActive(store, nome, ativo) ?? `Não existe agente "${nome}".`,
+  }),
 ]
 
 const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
@@ -177,6 +192,8 @@ const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
 - Antes de ligar um agente ou apagar um, diga o que vai fazer e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
+- Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
+- Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
 - set_agent substitui o agente inteiro: para mudar um campo, liste antes e reenvie os demais iguais.
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
@@ -191,7 +208,7 @@ export const systemPrompt = (name: string): string =>
 
 let client: Anthropic | undefined
 
-/** `ask` de produção: Claude com as três tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
+/** `ask` de produção: Claude com as tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
 export const claudeConfig = (store: AgentStore) => {
   const tools = agentTools(store)
   return async (turns: Turn[]): Promise<string | undefined> => {

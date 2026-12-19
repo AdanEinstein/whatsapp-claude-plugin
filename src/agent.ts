@@ -60,10 +60,16 @@ export function inHours(spec: string, hour: number): boolean {
   return from <= to ? hour >= from && hour < to : hour >= from || hour < to
 }
 
-export const pickAgent = (agents: Agent[], chat: string, hour: number): Agent | undefined =>
-  agents.find(
-    (a) => a.ativo && inHours(a.horario, hour) && (!a.contatos || a.contatos.split(',').map(toJid).includes(chat)),
+/**
+ * Quem responde a este chat agora. Agente que lista o contato em `contatos` ganha do agente geral
+ * (sem contatos), seja qual for a ordem de criação; empate dentro do mesmo grupo, vale o mais antigo.
+ */
+export function pickAgent(agents: Agent[], chat: string, hour: number): Agent | undefined {
+  const on = agents.filter((a) => a.ativo && inHours(a.horario, hour))
+  return (
+    on.find((a) => a.contatos && a.contatos.split(',').map(toJid).includes(chat)) ?? on.find((a) => !a.contatos)
   )
+}
 
 export const systemPrompt = (a: Agent, catalog: CatalogEntry[] = []): string =>
   `Você é "${a.nome}" e responde mensagens de WhatsApp em nome do dono desta conta.
