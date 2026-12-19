@@ -527,7 +527,7 @@ src/
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
   voice.ts        texto para mensagem de voz, via servidor de fala externo
 test/          unit.test.ts, smoke.test.ts
-skills/        skill whatsapp-reply
+skills/        skills whatsapp-reply e whatsapp-agents
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)
 docs/          plano e histórico de decisões
 ```
