@@ -1,6 +1,23 @@
 {
   "name": "whatsapp-claude-plugin",
   "version": "0.1.0",
+  "description": "Plugin do Claude Code e servidor MCP para WhatsApp: o Claude lê e responde mensagens, com atendente automático com IA, áudio e imagens.",
+  "keywords": [
+    "whatsapp",
+    "claude",
+    "claude-code",
+    "mcp",
+    "mcp-server",
+    "baileys",
+    "chatbot",
+    "whatsapp-bot",
+    "ai-agent"
+  ],
+  "homepage": "https://github.com/AdanEinstein/whatsapp-claude-plugin#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AdanEinstein/whatsapp-claude-plugin.git"
+  },
   "scripts": {
     "start": "node src/server.ts",
     "check": "node --test test/smoke.test.ts",

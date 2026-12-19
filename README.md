@@ -1,91 +1,236 @@
 <p align="center">
-  <img src="assets/logo/symbol-app-icon.svg" width="128" height="128" alt="Logo do whatsapp-claude-plugin: balão de fala em forma de localizador de QR code">
+  <img src="assets/logo/symbol-app-icon.svg" width="120" height="120" alt="Logo do WhatsApp + Claude, plugin do Claude Code para WhatsApp: balão de fala em forma de localizador de QR code">
 </p>
 
-# whatsapp-claude-plugin
+<h1 align="center">WhatsApp + Claude: plugin do Claude Code e servidor MCP</h1>
 
-Plugin do Claude Code que lê e responde mensagens do WhatsApp do usuário. Um servidor MCP
-conecta na conta via [Baileys](https://github.com/WhiskeySockets/Baileys) (sem navegador), com
-login por QR code; uma skill conduz o fluxo ler → rascunhar → enviar com aprovação.
+<p align="center">
+  <strong>O Claude lê e responde o seu WhatsApp.</strong><br>
+  Com a sua aprovação a cada mensagem, ou sozinho, como um atendente que você configura conversando.
+</p>
 
-> **Risco**: Baileys é automação não oficial e viola os termos do WhatsApp. O número pode ser
-> banido sem aviso. A via oficial é a WhatsApp Cloud API.
+<p align="center">
+  <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin/actions/workflows/docker.yml"><img src="https://github.com/AdanEinstein/whatsapp-claude-plugin/actions/workflows/docker.yml/badge.svg" alt="Publicação da imagem Docker"></a>
+  <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin/pkgs/container/whatsapp-claude-plugin"><img src="https://img.shields.io/badge/imagem-ghcr.io-0E5A63" alt="Imagem no GitHub Container Registry"></a>
+</p>
 
-## Requisitos
+<p align="center">
+  <a href="#o-que-ele-faz">O que faz</a> ·
+  <a href="#antes-de-começar">Antes de começar</a> ·
+  <a href="#começar">Começar</a> ·
+  <a href="#atendente-automático">Atendente automático</a> ·
+  <a href="#referência">Referência</a>
+</p>
 
-- Node.js >= 23.6 (roda TypeScript direto, sem build)
-- Docker, só para o modo nuvem
+---
 
-## Uso local (plugin)
+**WhatsApp + Claude** é um plugin do [Claude Code](https://claude.com/claude-code) e um servidor
+MCP (Model Context Protocol) que liga a inteligência artificial do Claude ao seu WhatsApp. Serve
+para responder mensagens com ajuda da IA e para montar um atendente automático, um chatbot de
+WhatsApp que atende clientes em texto, áudio e imagem. Roda no seu computador ou num servidor
+seu, com Docker.
 
-Três formas de conectar; em todas, rode `npm ci` na pasta do plugin antes.
+> **In English:** a Claude Code plugin and MCP server for WhatsApp. Claude reads and replies to
+> your WhatsApp messages with your approval, or runs as an autonomous AI agent that answers
+> customers 24/7, with local audio transcription (whisper.cpp) and image sending. Built on
+> Baileys; the documentation below is in Brazilian Portuguese.
 
-**Claude Code no terminal, instalação permanente:**
+## O que ele faz
 
-```bash
-claude plugin marketplace add /caminho/para/whatsapp-claude-plugin
-claude plugin install whatsapp@whatsapp-claude-plugin
+- **Lê e responde por você.** Peça ao Claude "vê o que chegou no meu WhatsApp": ele lista as
+  conversas não lidas, escreve um rascunho de resposta e só envia depois que você aprovar.
+- **Atende sozinho, se você quiser.** Crie um atendente com as suas instruções ("você atende a
+  padaria, abre das 7h às 19h, não dá desconto") e ele responde os clientes na hora, dia e noite.
+- **Configura pelo próprio WhatsApp.** Mande uma mensagem para você mesmo, em texto ou áudio:
+  "agente, cria um atendente para a loja". Não precisa abrir o computador.
+- **Entende áudio.** Áudios recebidos são transcritos na sua própria máquina, sem ir para
+  terceiros, e respondidos como qualquer mensagem.
+- **Manda imagens.** Cardápio, tabela de preços, foto da fachada: você guarda no catálogo e o
+  atendente envia a certa quando o cliente pede. Dá para puxar do seu Google Drive.
+- **Responde com a sua voz** (opcional, exige uma máquina com placa de vídeo).
+
+Um exemplo de como fica a configuração, no seu chat com você mesmo (as respostas variam):
+
+```
+Você:  agente, cria um atendente para a padaria. Horário das 7h às 19h,
+       não fecha encomenda nem dá desconto.
+🤖     Pronto. Criei o atendente "padaria", ativo das 7h às 19h, para todos
+       os contatos. Quer que eu ligue o envio de imagens para ele?
+Você:  quero te chamar de Bia
+🤖     Combinado, pode me chamar de Bia.
 ```
 
-**Claude Code no terminal, só nesta sessão:**
+## Antes de começar
 
-```bash
-claude --plugin-dir .
-```
+> **Seu número pode ser banido.** Esta ferramenta conecta ao WhatsApp por um caminho não oficial
+> (a biblioteca [Baileys](https://github.com/WhiskeySockets/Baileys)), o que vai contra os termos
+> do WhatsApp. O banimento pode vir sem aviso, e resposta automática a desconhecidos é o uso que
+> mais atrai punição. Não use num número que você não pode perder. O caminho oficial para empresas
+> é a WhatsApp Cloud API.
 
-**Claude Desktop:** na aba Code, numa sessão local, use o botão **+** para instalar plugins e
-escolha `whatsapp`. Para conectar o Desktop a um servidor que já roda em nuvem, veja a seção
-seguinte.
+Outras coisas que vale saber antes:
 
-Ao instalar, o Claude pede a allowlist, se o modo autônomo fica ligado e, opcionalmente, a chave
-da Claude API. Na sessão, chame `/whatsapp:whatsapp-reply`. No primeiro uso o Claude mostra um QR;
-escaneie em WhatsApp > Dispositivos conectados > Conectar dispositivo.
+- **O atendente pode errar.** Ele é um modelo de linguagem: pode entender mal ou ser levado a
+  dizer bobagem. Escreva nas instruções o que ele não pode prometer.
+- **Tem custo.** O atendente automático usa a Claude API, cobrada por uso, ou o limite do seu
+  plano do Claude. Veja [Motores](#motores).
+- **Suas conversas ficam com você.** Mensagens e sessão ficam na sua máquina ou no seu servidor.
+  O texto das conversas é enviado ao Claude para ele escrever as respostas.
+- **Projeto pessoal, sem garantia nem suporte**, e sem vínculo com o WhatsApp, a Meta ou a
+  Anthropic.
 
-Instalado assim, o servidor só existe enquanto houver uma sessão do Claude aberta. Para o agente
-ficar ativo o dia todo, use o modo nuvem.
+## Começar
 
-## Uso em nuvem (HTTP)
+Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo depois.
 
-```bash
-WHATSAPP_MCP_TOKEN=$(openssl rand -hex 32) docker compose up -d --build
-```
+| | No seu computador | Ligado 24 horas |
+|---|---|---|
+| Para quê | Ler e responder com o Claude ao seu lado | Atendente respondendo o dia todo |
+| Funciona enquanto | O Claude está aberto | O servidor está ligado |
+| Você precisa de | [Claude Code](https://claude.com/claude-code) ou Claude Desktop, e [Node.js](https://nodejs.org) 23.6+ | Uma máquina sempre ligada, com [Docker](https://docs.docker.com/get-docker/) |
 
-O endpoint MCP fica em `POST /mcp` com `Authorization: Bearer <token>`; `GET /health` é aberto.
-A porta só abre em `127.0.0.1`: publique por um proxy com TLS, nunca direto, pois o token
-trafega em texto. Quem tem o token lê as mensagens e envia para a allowlist.
+### No seu computador
 
-Roda em qualquer máquina com Docker que fique ligada (um VPS, por exemplo). Para dar TLS sem
-abrir porta, um túnel resolve (Cloudflare Tunnel, Tailscale Funnel) ou um proxy reverso (Caddy).
-Depois, conecte o Claude Code ou o Claude Desktop (aba Code) a esse servidor:
+1. Baixe o projeto e instale as dependências:
 
-```bash
-claude mcp add --transport http --scope user whatsapp https://seu-endereco/mcp --header "Authorization: Bearer SEU_TOKEN"
-```
+   ```bash
+   git clone https://github.com/AdanEinstein/whatsapp-claude-plugin.git
+   ```
 
-O pareamento por QR funciona igual pelo servidor remoto: peça ao Claude para conectar o WhatsApp.
+   ```bash
+   cd whatsapp-claude-plugin && npm ci
+   ```
 
-### Publicar a imagem
+2. Instale o plugin no Claude Code:
 
-A imagem leva o código empacotado e minificado num arquivo só (`npm run build`, com esbuild), sem
-o fonte TypeScript. Isso dificulta a leitura por quem baixar a imagem, não impede: nomes de
-funções somem, mas os textos (prompts, mensagens) continuam legíveis e a lógica pode ser
-reconstruída. Não trate como proteção de código.
+   ```bash
+   claude plugin marketplace add .
+   ```
 
-O workflow `.github/workflows/docker.yml` roda os testes e publica em `ghcr.io/<dono>/<repo>`:
+   ```bash
+   claude plugin install whatsapp@whatsapp-claude-plugin
+   ```
 
-```bash
-git tag v0.1.0
-```
+   No **Claude Desktop**: aba Code, numa sessão local, botão **+** para instalar plugins, e
+   escolha `whatsapp`.
 
-```bash
-git push origin v0.1.0
-```
+3. Na instalação o Claude pergunta três coisas:
+   - **Destinatários permitidos**: os números para os quais ele pode enviar, com DDI
+     (`5511999998888`). Vazio, ele só lê.
+   - **Modo autônomo**: escreva `on` para ligar o atendente automático.
+   - **Chave da Claude API**: opcional.
 
-Também dá para disparar à mão na aba Actions. O repositório pode ficar privado: a imagem nasce
-privada e você a torna pública em Packages > o pacote > Package settings > Change visibility.
-`.env`, `data/` e `.git` nunca entram na imagem (`.dockerignore`).
+4. Abra o Claude e chame `/whatsapp:whatsapp-reply`, ou peça "conecta meu WhatsApp". Ele mostra
+   um QR code: no celular, abra **WhatsApp > Dispositivos conectados > Conectar dispositivo** e
+   escaneie. É uma vez só.
 
-## Configuração
+Para testar sem instalar, rode `claude --plugin-dir .` dentro da pasta do projeto.
+
+### Ligado 24 horas
+
+A imagem pronta está em `ghcr.io/adaneinstein/whatsapp-claude-plugin`. Numa máquina com Docker
+que fique ligada (um VPS, por exemplo):
+
+1. Crie uma senha para o servidor e guarde:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Suba o servidor, trocando `SUA_SENHA` pela senha gerada:
+
+   ```bash
+   docker run -d --name whatsapp --init --restart unless-stopped -p 127.0.0.1:8080:8080 -v whatsapp-data:/data -e WHATSAPP_MCP_TOKEN=SUA_SENHA -e TZ=America/Sao_Paulo ghcr.io/adaneinstein/whatsapp-claude-plugin:latest
+   ```
+
+   Para o atendente automático, acrescente antes do nome da imagem `-e WHATSAPP_AGENT=on` e
+   `-e ANTHROPIC_API_KEY=sua-chave`. Para liberar envios feitos pelo Claude, acrescente
+   `-e WHATSAPP_ALLOWLIST=5511999998888`.
+
+3. Dê um endereço seguro (HTTPS) ao servidor. A porta só abre dentro da própria máquina, de
+   propósito: a senha trafega em texto, então nunca exponha a porta direto. Um túnel resolve sem
+   abrir porta (Cloudflare Tunnel, Tailscale Funnel), ou um proxy reverso (Caddy).
+
+4. Conecte o Claude a esse servidor:
+
+   ```bash
+   claude mcp add --transport http --scope user whatsapp https://seu-endereco/mcp --header "Authorization: Bearer SUA_SENHA"
+   ```
+
+5. Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code, como no modo local.
+
+Quem tem a senha lê as suas mensagens e envia para os destinatários permitidos: trate-a como a
+senha do seu WhatsApp. Para construir a imagem você mesmo, em vez de baixar a pronta, clone o
+projeto e rode `WHATSAPP_MCP_TOKEN=SUA_SENHA docker compose up -d --build`.
+
+## Atendente automático
+
+Um atendente responde sozinho às mensagens que chegam, sem aprovação por envio. Desligado por
+padrão.
+
+**Como ligar.** Suba com o modo autônomo ligado (`on` na instalação do plugin, ou
+`WHATSAPP_AGENT=on` no Docker) e crie um atendente, de um destes jeitos:
+
+- **Pelo WhatsApp**: no chat com você mesmo, escreva ou grave um áudio começando por `agente`.
+
+  ```
+  agente, cria um atendente para a padaria: horário 7h às 19h, não fecha encomenda nem dá desconto
+  agente lista o que tem
+  agente desliga todos
+  ```
+
+- **Pelo Claude**: peça "cria um atendente para a padaria" numa sessão com o plugin.
+
+Cada atendente tem nome, instruções, contatos que atende (vazio = todos), horário e se pode
+enviar imagens. Comece atendendo poucos contatos e amplie depois.
+
+**O que protege você**, no lugar da aprovação:
+
+- A resposta vai só para quem escreveu. O atendente não escolhe destinatário nem executa ações.
+- Só conversa individual, com mensagem recebida há menos de 10 minutos. Grupos ficam de fora.
+- Você respondeu pelo celular: o atendente sai daquela conversa por 2 horas.
+- Há limite de respostas por conversa (10 por hora) e por dia (200), que também limita o custo.
+- Várias mensagens seguidas viram uma resposta só.
+
+Detalhes e ajustes em [Modo autônomo](#modo-autônomo), na referência.
+
+## Perguntas comuns
+
+**O que é um servidor MCP?** É a ponte que deixa o Claude usar uma ferramenta de fora, neste caso
+o WhatsApp. Você não precisa entender o protocolo para usar: instalar o plugin já configura tudo.
+
+**Dá para usar como chatbot de atendimento no WhatsApp?** Sim, é o modo
+[atendente automático](#atendente-automático). Leia antes o aviso sobre banimento.
+
+**Preciso deixar o computador ligado?** No modo local, o servidor só existe enquanto o Claude
+está aberto. Para atender o dia todo, use o modo ligado 24 horas.
+
+**Ele vê mensagens antigas?** Não. Só enxerga o que chega com o servidor ligado, e guarda o texto
+por 30 dias.
+
+**Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo.
+
+**E fotos, vídeos e documentos que eu recebo?** Só texto e áudio são entendidos. O resto aparece
+como `[image]`, `[video]` e assim por diante.
+
+**Meus áudios vão para algum lugar?** Não. A transcrição roda na sua máquina e o áudio é apagado
+em seguida. O que sai para o Claude é o texto.
+
+**Posso usar minha assinatura do Claude em vez da chave de API?** Tecnicamente sim, mas leia o
+aviso em [Motores](#motores): atender terceiros o dia todo fica fora do que a assinatura cobre.
+
+**O `docker run` respondeu `denied`.** A imagem é pública; isso costuma ser um login antigo do
+Docker no GitHub. Rode `docker logout ghcr.io` e tente de novo.
+
+**Como desconecto?** No celular, em **Dispositivos conectados**, remova o dispositivo.
+
+---
+
+## Referência
+
+Daqui para baixo é material de consulta: todas as opções, limites e detalhes de funcionamento.
+
+### Configuração geral
 
 | Variável | Padrão | Função |
 |---|---|---|
@@ -102,7 +247,7 @@ privada e você a torna pública em Packages > o pacote > Package settings > Cha
 
 No plugin, a allowlist é preenchida na configuração `allowlist` do próprio plugin.
 
-### Imagens
+#### Imagens
 
 `send_image` envia JPEG, PNG ou WebP de até 5 MB, de um arquivo no servidor (`path`) ou do conteúdo
 em base64. O tipo é conferido pelo conteúdo do arquivo, não pela extensão: outro arquivo renomeado
@@ -112,7 +257,7 @@ para `.png` é recusado.
 - No modo nuvem, só arquivos dentro de `WHATSAPP_MEDIA_DIR` (padrão: `media/` na pasta de dados),
   com links simbólicos resolvidos. Coloque ali as imagens que podem ser enviadas.
 
-### Catálogo de imagens para os agentes
+#### Catálogo de imagens para os agentes
 
 O agente autônomo pode mandar imagens, mas só as que você pôs no catálogo. Numa sessão do Claude:
 
@@ -135,7 +280,7 @@ computador, onde um servidor em nuvem não alcança. Para a nuvem, copie as imag
 - Tudo que entra no catálogo pode sair para qualquer cliente no escopo do agente, sem aprovação.
   Não guarde documento nem foto pessoal.
 
-## Modo autônomo
+### Modo autônomo
 
 Um agente responde sozinho às mensagens que chegam, sem aprovação por envio. No modo nuvem fica
 ativo o tempo todo; como plugin local, só enquanto houver sessão do Claude aberta. Desligado por
@@ -169,7 +314,7 @@ padrão.
 - O agente pode errar ou ser induzido a dizer bobagem. Escreva nas instruções o que ele **não**
   pode prometer; nenhuma trava técnica cobre isso.
 
-### Motores
+#### Motores
 
 Quem escreve as respostas do agente e do chat de configuração:
 
@@ -198,7 +343,7 @@ Rode isso numa máquina com navegador, copie o token (vale um ano) e suba com:
 CLAUDE_CLI=1 CLAUDE_CODE_OAUTH_TOKEN=o-token WHATSAPP_AGENT=on WHATSAPP_MCP_TOKEN=$(openssl rand -hex 32) docker compose up -d --build
 ```
 
-### Chat de configuração
+#### Chat de configuração
 
 Com o modo autônomo ligado, você configura os agentes pelo próprio WhatsApp, sem abrir o Claude:
 escreva no chat **com você mesmo** começando por `agente`.
@@ -227,7 +372,7 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
   Não lê conversas nem envia mensagem a terceiros.
 - Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
 
-## Áudios
+### Áudios
 
 Áudio recebido é transcrito na própria máquina pelo [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 e entra como mensagem de texto: o agente responde a ele, o chat de configuração aceita comando
@@ -249,7 +394,7 @@ Só áudio de conversa individual, recebido há menos de 10 minutos. Uma transcr
 um áudio de 1 minuto pode levar dezenas de segundos. A transcrição erra, sobretudo nomes e números;
 o agente responde ao que foi entendido.
 
-### Respostas em voz
+#### Respostas em voz
 
 Quando o cliente manda áudio, o agente pode responder com mensagem de voz, na voz que você
 escolher. A fala é gerada por um servidor compatível com a API de fala da OpenAI
@@ -274,7 +419,7 @@ com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em tex
 - O cliente ouve uma voz sintética parecida com a sua. Faça o agente se apresentar como assistente
   automático, e confira se a licença da voz e do motor permite uso comercial.
 
-## Armazenamento
+### Armazenamento
 
 Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e uma vez por dia.
 
@@ -295,7 +440,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 - Fora do alcance do servidor: ao importar do Drive, o Claude Code guarda o arquivo baixado na pasta
   da sessão dele, em `~/.claude/projects/`. Quem limpa isso é o Claude Code, não este plugin.
 
-## Tools
+### Tools
 
 | Tool | Função |
 |---|---|
@@ -311,8 +456,10 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 
-## Segurança
+### Segurança
 
+- No modo 24 horas o Claude fala com o servidor em `POST /mcp`, com `Authorization: Bearer` e a
+  senha; `GET /health` é aberto e só diz se o servidor está de pé.
 - `data/auth.db` contém as chaves da conta: quem o lê assume o WhatsApp. Nunca versionar nem expor.
 - Texto de mensagem recebida é devolvido rotulado como dado de terceiros; a skill proíbe seguir
   instruções vindas dele.
@@ -320,13 +467,15 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   permissão do Claude a cada chamada: não coloque `send_message` em "sempre permitir".
 - Todo envio é registrado em `data/sent.log`.
 
-## Limitações
+### Limitações
 
 - Só enxerga mensagens que chegam com o servidor ligado.
 - Conversas com JID `@lid` exigem o próprio JID na allowlist; o número de telefone não casa.
 - Uma conta por instância; só texto e áudio transcrito (outras mídias aparecem como `[tipo]`).
 
 ## Desenvolvimento
+
+Precisa de Node.js 23.6 ou mais novo: o projeto roda TypeScript direto, sem etapa de build.
 
 ```bash
 npm run typecheck   # tsc estrito, sem emitir
@@ -354,3 +503,24 @@ skills/        skill whatsapp-reply
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)
 docs/          plano e histórico de decisões
 ```
+
+### Publicar uma versão nova da imagem
+
+A imagem leva o código empacotado e minificado num arquivo só (`npm run build`, com esbuild), sem
+o fonte TypeScript. Isso dificulta a leitura por quem baixar a imagem, não impede: nomes de
+funções somem, mas os textos (prompts, mensagens) continuam legíveis e a lógica pode ser
+reconstruída. Não trate como proteção de código.
+
+O workflow `.github/workflows/docker.yml` roda os testes e publica em `ghcr.io/adaneinstein/whatsapp-claude-plugin`:
+
+```bash
+git tag v0.2.0
+```
+
+```bash
+git push origin v0.2.0
+```
+
+Também dá para disparar à mão na aba Actions. O repositório pode ficar privado: a imagem nasce
+privada e você a torna pública em Packages > o pacote > Package settings > Change visibility.
+`.env`, `data/` e `.git` nunca entram na imagem (`.dockerignore`).
