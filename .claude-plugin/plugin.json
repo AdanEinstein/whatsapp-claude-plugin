@@ -1,7 +1,7 @@
 {
   "name": "whatsapp",
   "displayName": "WhatsApp Claude Plugin",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lê e responde mensagens do WhatsApp do usuário (via Baileys, login por QR), com allowlist de destinatários.",
   "author": {
     "name": "AdanEinstein",
@@ -35,7 +35,7 @@
     }
   },
   "mcpServers": {
-    "whatsapp": {
+    "WhatsApp Claude Plugin": {
       "command": "node",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/src/server.ts"

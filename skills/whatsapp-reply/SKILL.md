@@ -5,7 +5,7 @@ description: Lê as mensagens não lidas do WhatsApp do usuário e responde com 
 
 # Responder WhatsApp
 
-Use as tools do servidor MCP `whatsapp`, nesta ordem.
+Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta ordem.
 
 1. **Status**: chame `whatsapp_status`.
    - `conectado`: siga para o passo 3.

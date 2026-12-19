@@ -4,7 +4,7 @@
 export const serverInfo = {
   name: 'whatsapp',
   title: 'WhatsApp Claude Plugin',
-  version: '0.1.1',
+  version: '0.1.2',
   websiteUrl: 'https://github.com/AdanEinstein/whatsapp-claude-plugin',
   icons: [
     { src: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij4KICA8dGl0bGU+V2hhdHNBcHAgQ2xhdWRlIHBsdWdpbjwvdGl0bGU+CiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1NiIgZmlsbD0iIzBFNUE2MyIvPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDI4LjE2IDMyLjg0KSBzY2FsZSgwLjc4KSIgZmlsbD0iI2ZmZiI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNODQgMjhIMTcyQTQ0IDQ0IDAgMCAxIDIxNiA3MlYxNjBBNDQgNDQgMCAwIDEgMTcyIDIwNEgxMzJMODQgMjQ0VjIwNEE0NCA0NCAwIDAgMSA0MCAxNjBWNzJBNDQgNDQgMCAwIDEgODQgMjhaTTg4IDU2QTIwIDIwIDAgMCAwIDY4IDc2VjE1NkEyMCAyMCAwIDAgMCA4OCAxNzZIMTY4QTIwIDIwIDAgMCAwIDE4OCAxNTZWNzZBMjAgMjAgMCAwIDAgMTY4IDU2WiIvPjxyZWN0IHg9Ijk0IiB5PSI4MiIgd2lkdGg9IjY4IiBoZWlnaHQ9IjY4IiByeD0iMTIiLz48L2c+Cjwvc3ZnPgo=', mimeType: 'image/svg+xml', sizes: ['any'] },
