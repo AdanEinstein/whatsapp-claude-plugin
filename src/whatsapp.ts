@@ -90,6 +90,7 @@ export async function connect(): Promise<void> {
       qr = undefined
       lastError = undefined
       status = 'conectado'
+      void rm(join(config.dataDir, 'qr.png'), { force: true }) // QR já usado não fica em disco
     }
     if (u.connection === 'close') {
       const error = u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined

@@ -10,14 +10,14 @@ export const toJid = (chat: string): string =>
 export function makeRateLimit(max: number, windowMs: number, now: () => number = Date.now) {
   // NaN ou 0 desligariam o limite em silêncio; falha alto na subida.
   if (!Number.isInteger(max) || max < 1) throw new Error(`Limite de envio inválido: ${max}`)
-  // ponytail: janela em memória, zera no restart e guarda uma entrada por chave para sempre;
-  // persistir/limpar se o limite precisar valer entre reinícios ou houver milhões de chats.
+  // ponytail: janela em memória, zera no restart; persistir se o limite precisar valer entre reinícios.
   const used = new Map<string, number[]>()
   return (key = ''): boolean => {
     const recent = (used.get(key) ?? []).filter((t) => now() - t < windowMs)
     const ok = recent.length < max
     if (ok) recent.push(now())
-    used.set(key, recent)
+    if (recent.length) used.set(key, recent)
+    else used.delete(key) // chat que parou de escrever não ocupa memória para sempre
     return ok
   }
 }

@@ -59,7 +59,6 @@ export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
-  // ponytail: tabela única e sem limpeza; adicionar retenção (DELETE por ts) se o arquivo crescer demais.
   db.exec(`CREATE TABLE IF NOT EXISTS messages(
     chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender TEXT, name TEXT,
     ts INTEGER NOT NULL, text TEXT NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(chat, id))`)
@@ -92,6 +91,7 @@ export function openStore(path: string) {
   db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?')
   const putSetting = db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
   const allAgents = db.prepare(
@@ -131,6 +131,8 @@ export function openStore(path: string) {
       upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens)
     },
     deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
+    /** Apaga mensagens anteriores a `beforeSeconds`. O arquivo não encolhe, mas o espaço é reusado. */
+    prune: (beforeSeconds: number): number => Number(pruneOld.run(beforeSeconds).changes),
     /** Catálogo de imagens que os agentes podem enviar. */
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),

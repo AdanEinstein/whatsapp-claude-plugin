@@ -1,7 +1,7 @@
 // Testes de unidade: sem rede, sem disco. `npm test`.
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
@@ -11,6 +11,7 @@ import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, to
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, transcript } from '../src/claude-cli.ts'
+import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
 import { synthesize } from '../src/voice.ts'
 
@@ -639,4 +640,46 @@ test('catálogo: o store guarda, lista e apaga imagens, e o agente guarda o camp
   assert.ok(!s.deleteImage('cardapio'))
   s.setAgent({ ...AGENT, imagens: 1 })
   assert.equal(s.agents()[0]!.imagens, 1)
+})
+
+test('faxina: mensagens antigas saem do banco, as recentes ficam', () => {
+  const s = openStore(':memory:')
+  s.save(msg('velha', 1000, 'oi'), true)
+  s.save(msg('nova', 5000, 'olá'), true)
+  assert.equal(s.prune(3000), 1)
+  assert.deepEqual(s.read(CHAT, 10).map((m) => m.id), ['nova'])
+  assert.equal(s.prune(3000), 0)
+})
+
+test('faxina: o log de envios é cortado na metade mais nova, em linha inteira', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-faxina-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const log = join(dir, 'sent.log')
+  writeFileSync(log, Array.from({ length: 100 }, (_, i) => JSON.stringify({ n: i })).join('\n') + '\n')
+  await trimLog(log, 10_000) // menor que o teto: intocado
+  assert.equal(readFileSync(log, 'utf8').split('\n').length, 101)
+  await trimLog(log, 400)
+  const lines = readFileSync(log, 'utf8').trim().split('\n')
+  assert.ok(lines.length < 30)
+  assert.deepEqual(JSON.parse(lines.at(-1)!), { n: 99 })
+  assert.doesNotThrow(() => lines.map((l) => JSON.parse(l)), 'nenhuma linha cortada ao meio')
+  await trimLog(join(dir, 'nao-existe.log'), 400)
+})
+
+test('faxina: sweep só apaga o que foi nomeado e já é velho', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-faxina-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = (name: string, ageMs: number) => {
+    const path = join(dir, name)
+    writeFileSync(path, 'x')
+    const when = (Date.now() - ageMs) / 1000
+    utimesSync(path, when, when)
+    return path
+  }
+  const catalog = file('catalogo.png', 5 * 86_400_000)
+  const orphan = file('orfa.png', 2 * 86_400_000)
+  const fresh = file('recente.png', 60_000)
+  assert.equal(await sweep(dir, (path) => path !== catalog, 86_400_000), 1)
+  assert.deepEqual([catalog, orphan, fresh].map((p) => existsSync(p)), [true, false, true])
+  assert.equal(await sweep(join(dir, 'nao-existe'), () => true, 0), 0)
 })

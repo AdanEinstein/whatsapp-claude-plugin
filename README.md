@@ -75,6 +75,8 @@ O pareamento por QR funciona igual pelo servidor remoto: peça ao Claude para co
 | `HOST` | `127.0.0.1` | Interface do modo HTTP. |
 | `WHATSAPP_MCP_TOKEN` | — | Obrigatório no modo HTTP, mínimo 32 caracteres. |
 | `WHATSAPP_MEDIA_DIR` | ver abaixo | Pasta de onde `send_image` pode ler arquivos. |
+| `WHATSAPP_RETENTION_DAYS` | `30` | Dias que uma mensagem fica no banco. |
+| `WHATSAPP_MAX_IMAGES` | `50` | Teto do catálogo de imagens. |
 | `LOG_LEVEL` | `warn` | Nível do log (stderr). |
 
 No plugin, a allowlist é preenchida na configuração `allowlist` do próprio plugin.
@@ -251,6 +253,27 @@ com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em tex
 - O cliente ouve uma voz sintética parecida com a sua. Faça o agente se apresentar como assistente
   automático, e confira se a licença da voz e do motor permite uso comercial.
 
+## Armazenamento
+
+Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e uma vez por dia.
+
+| O quê | Limite |
+|---|---|
+| `messages.db` (texto das conversas) | Mensagens com mais de `WHATSAPP_RETENTION_DAYS` dias (padrão 30) são apagadas. |
+| `sent.log` | Acima de 1 MB, fica só a metade mais nova. |
+| `media/` (catálogo de imagens) | Até `WHATSAPP_MAX_IMAGES` imagens (padrão 50) de 5 MB. Arquivo ali fora do catálogo sai depois de um dia. |
+| `auth.db` (sessão do WhatsApp) | Cresce com o número de contatos, não com o de mensagens. O `-wal` ao lado estaciona perto de 4 MB. |
+| Log do contêiner | 3 arquivos de 10 MB (`compose.yaml`). |
+
+- **Áudios recebidos não são guardados.** O áudio fica numa pasta temporária só durante a
+  transcrição e é apagado em seguida; o que se guarda é o texto. Sobras de um processo interrompido
+  saem na faxina.
+- **Áudios e imagens enviados não são guardados**: o servidor guarda só o texto falado ou a legenda.
+- **O catálogo é uma cópia.** O agente responde sem acesso ao Drive, então a imagem precisa estar no
+  servidor. `delete_image` apaga o arquivo junto.
+- Fora do alcance do servidor: ao importar do Drive, o Claude Code guarda o arquivo baixado na pasta
+  da sessão dele, em `~/.claude/projects/`. Quem limpa isso é o Claude Code, não este plugin.
+
 ## Tools
 
 | Tool | Função |
@@ -302,6 +325,7 @@ src/
   agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites
   config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente
   claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
+  cleanup.ts      faxina diária: retenção de mensagens, corte de log, sobras
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
   voice.ts        texto para mensagem de voz, via servidor de fala externo
 test/          unit.test.ts, smoke.test.ts

@@ -7,6 +7,7 @@ import { logger } from './logger.ts'
 import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
+import { startCleanup } from './cleanup.ts'
 import { claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
@@ -71,4 +72,11 @@ if (config.agentEnabled) {
 }
 
 // Sessão já pareada: reconecta sozinho ao subir. Sem sessão, espera o pedido de QR.
+startCleanup({
+  dataDir: config.dataDir,
+  retentionDays: config.retentionDays,
+  pruneMessages: store.prune,
+  catalogFiles: () => store.images().map((i) => i.arquivo),
+})
+
 if (hasSession()) connect().catch((e) => logger.error(e))

@@ -153,7 +153,10 @@ export function buildServer(): McpServer {
       if ('error' in loaded) return fail(loaded.error)
       const dir = join(config.dataDir, 'media')
       await mkdir(dir, { recursive: true })
-      const old = store.images().find((i) => i.nome === nome)?.arquivo
+      const images = store.images()
+      const old = images.find((i) => i.nome === nome)?.arquivo
+      if (!old && images.length >= config.maxImages)
+        return fail(`Catálogo cheio (${config.maxImages} imagens, WHATSAPP_MAX_IMAGES). Apague alguma com delete_image.`)
       const arquivo = join(dir, `${nome}.${loaded.mime.split('/')[1]}`)
       await writeFile(arquivo, loaded.image, { mode: 0o600 })
       if (old && old !== arquivo) await rm(old, { force: true }) // mesma imagem, tipo novo

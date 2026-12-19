@@ -6,6 +6,10 @@ services:
         CLAUDE_CLI: ${CLAUDE_CLI:-}
     init: true
     restart: unless-stopped
+    # Sem isto o log do contêiner cresce para sempre.
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
     # Só em localhost: o token trafega em texto. Publique por um proxy com TLS, nunca direto.
     ports: ["127.0.0.1:8080:8080"]
     environment:
