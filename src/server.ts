@@ -8,7 +8,8 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { claudeConfig, makeConfigChat } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
-import { connect, hasSession, isSelfChat, sendText, setUpsertHook, store } from './whatsapp.ts'
+import { synthesize } from './voice.ts'
+import { connect, hasSession, isSelfChat, sendText, sendVoice, setUpsertHook, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -29,6 +30,14 @@ if (config.agentEnabled) {
     perChatHour: config.agentPerChatHour,
     perMinute: config.maxPerMinute,
     perDay: config.agentPerDay,
+    voice:
+      config.ttsUrl && config.ttsVoice
+        ? {
+            wasAudio,
+            send: async (chat, text, via) => sendVoice(chat, await synthesize(text), text, via),
+            maxChars: 500,
+          }
+        : undefined,
   })
   const configChat = makeConfigChat({
     ask: claudeConfig(store),

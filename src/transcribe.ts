@@ -55,8 +55,10 @@ export function makeAudioTranscriber(d: AudioDeps) {
   // ponytail: uma transcrição por vez, o whisper já usa todos os núcleos; trocar por um pool
   // se a fila de áudios crescer.
   let queue: Promise<unknown> = Promise.resolve()
+  // ponytail: ids dos áudios transcritos, em memória; zera no restart e a resposta volta a ser texto.
+  const audioIds = new Set<string>()
 
-  return async (m: WAMessage): Promise<WAMessage> => {
+  const withTranscript = async (m: WAMessage): Promise<WAMessage> => {
     const audio = innerContent(m)?.audioMessage
     const chat = m.key?.remoteJid
     if (!audio || !chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return m
@@ -67,10 +69,15 @@ export function makeAudioTranscriber(d: AudioDeps) {
     try {
       const text = await job
       // Vira texto comum: agente, chat de configuração e read_messages não precisam saber de áudio.
-      return text ? { ...m, message: { conversation: text } } : m
+      if (!text) return m
+      if (audioIds.size > 1000) audioIds.clear()
+      if (m.key.id) audioIds.add(m.key.id)
+      return { ...m, message: { conversation: text } }
     } catch (e) {
       logger.error(e) // sem whisper/ffmpeg, download falhou: a mensagem segue como `[audio]`
       return m
     }
   }
+  /** A mensagem com este id chegou como áudio? Serve para responder áudio com áudio. */
+  return Object.assign(withTranscript, { wasAudio: (id: string): boolean => audioIds.has(id) })
 }

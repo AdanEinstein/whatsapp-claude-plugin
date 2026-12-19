@@ -29,6 +29,13 @@ export type Deps = {
   perChatHour: number
   perMinute: number
   perDay: number
+  /** Presente = áudio do cliente é respondido com mensagem de voz; falhou, vai em texto. */
+  voice?: {
+    wasAudio: (messageId: string) => boolean
+    send: (chat: string, text: string, agent: string) => Promise<string | undefined>
+    /** Resposta mais longa que isto vai em texto: sintetizar demora. */
+    maxChars: number
+  }
   now?: () => number
 }
 
@@ -89,9 +96,21 @@ export function makeAgentRunner(d: Deps) {
       }
       const text = (await d.ask(systemPrompt(agent), history))?.trim()
       if (!text || paused(chat)) return // o dono respondeu enquanto o LLM pensava
+      const out = text.slice(0, MAX_REPLY_CHARS)
+      const lastId = history.at(-1)!.id
       sending.add(chat)
       try {
-        const id = await d.send(chat, text.slice(0, MAX_REPLY_CHARS), agent.nome)
+        let id: string | undefined
+        let spoken = false
+        if (d.voice && out.length <= d.voice.maxChars && d.voice.wasAudio(lastId)) {
+          try {
+            id = await d.voice.send(chat, out, agent.nome)
+            spoken = true
+          } catch (e) {
+            logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
+          }
+        }
+        if (!spoken) id = await d.send(chat, out, agent.nome)
         if (ownIds.size > 1000) ownIds.clear() // ponytail: ecos que nunca chegaram
         if (id) ownIds.add(id)
       } finally {

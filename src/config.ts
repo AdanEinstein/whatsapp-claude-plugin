@@ -38,4 +38,13 @@ export const config = {
   whisperLang: env.WHATSAPP_WHISPER_LANG || 'pt',
   /** Áudio mais longo que isto não é transcrito. */
   audioMaxSeconds: positiveInt('WHATSAPP_AUDIO_MAX_SECONDS', 120),
+  /** Servidor de fala compatível com OpenAI (ex.: http://gpu:3900 do VoiceStudio). Vazio = só texto. */
+  ttsUrl: env.WHATSAPP_TTS_URL ?? '',
+  /** Nome ou id da voz salva nesse servidor. */
+  ttsVoice: env.WHATSAPP_TTS_VOICE ?? '',
+  ttsApiKey: env.WHATSAPP_TTS_API_KEY ?? '',
+  ttsModel: env.WHATSAPP_TTS_MODEL ?? '',
+  ttsLang: env.WHATSAPP_TTS_LANG || 'pt',
+  /** Passou disso, a resposta vai em texto. */
+  ttsTimeoutSeconds: positiveInt('WHATSAPP_TTS_TIMEOUT_SECONDS', 120),
 } as const

@@ -11,6 +11,10 @@ services:
       # Modo autônomo (README): só liga com WHATSAPP_AGENT=on e uma chave da Claude API.
       WHATSAPP_AGENT: ${WHATSAPP_AGENT:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Respostas em voz (README): servidor de fala com GPU, ex. VoiceStudio.
+      WHATSAPP_TTS_URL: ${WHATSAPP_TTS_URL:-}
+      WHATSAPP_TTS_VOICE: ${WHATSAPP_TTS_VOICE:-}
+      WHATSAPP_TTS_API_KEY: ${WHATSAPP_TTS_API_KEY:-}
       TZ: ${TZ:-America/Sao_Paulo} # o horário dos agentes usa o fuso do servidor
     volumes: [whatsapp-data:/data] # sessão pareada e mensagens: sobrevive a restart e rebuild
 

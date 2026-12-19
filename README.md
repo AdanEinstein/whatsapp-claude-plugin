@@ -124,6 +124,31 @@ Só áudio de conversa individual, recebido há menos de 10 minutos. Uma transcr
 um áudio de 1 minuto pode levar dezenas de segundos. A transcrição erra, sobretudo nomes e números;
 o agente responde ao que foi entendido.
 
+### Respostas em voz
+
+Quando o cliente manda áudio, o agente pode responder com mensagem de voz, na voz que você
+escolher. A fala é gerada por um servidor compatível com a API de fala da OpenAI
+(`POST /v1/audio/speech`), como o [VoiceStudio](https://github.com/VoiceStudio-Labs/VoiceStudio)
+com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em texto.
+
+| Variável | Padrão | Função |
+|---|---|---|
+| `WHATSAPP_TTS_URL` | ausente | Endereço do servidor de voz, ex. `http://minha-gpu:3900`. |
+| `WHATSAPP_TTS_VOICE` | ausente | Nome ou id da voz salva nesse servidor. |
+| `WHATSAPP_TTS_API_KEY` | ausente | Chave do servidor, enviada como `Authorization: Bearer`. |
+| `WHATSAPP_TTS_MODEL` | ausente | Motor de fala, se o servidor tiver mais de um. |
+| `WHATSAPP_TTS_LANG` | `pt` | Idioma da fala. |
+| `WHATSAPP_TTS_TIMEOUT_SECONDS` | `120` | Passou disso, a resposta vai em texto. |
+
+- **Precisa de GPU no servidor de voz.** Em CPU, a clonagem com qualidade leva minutos por frase.
+  No VoiceStudio: importe o `.ovsvoice` na máquina com GPU e libere o acesso em
+  `voicestudio sharing`.
+- Só responde em voz a quem mandou áudio, e só respostas de até 500 caracteres. Texto recebe texto.
+- Servidor de voz fora do ar ou lento: a resposta sai em texto, nunca fica sem resposta.
+- Requer a transcrição de áudios ligada (é ela que sabe que a mensagem era áudio).
+- O cliente ouve uma voz sintética parecida com a sua. Faça o agente se apresentar como assistente
+  automático, e confira se a licença da voz e do motor permite uso comercial.
+
 ## Tools
 
 | Tool | Função |
@@ -171,6 +196,7 @@ src/
   agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites
   config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
+  voice.ts        texto para mensagem de voz, via servidor de fala externo
 test/          unit.test.ts, smoke.test.ts
 skills/        skill whatsapp-reply
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)

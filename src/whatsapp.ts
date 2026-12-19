@@ -63,7 +63,12 @@ export async function connect(): Promise<void> {
   s.ev.on('creds.update', auth.saveCreds)
   s.ev.on('messages.upsert', async ({ messages: raw, type }) => {
     // Áudio vira texto antes de salvar; `withTranscript` nunca rejeita.
-    const messages = withTranscript ? await Promise.all(raw.map(withTranscript)) : raw
+    // Áudio meu só interessa no chat comigo mesmo (comando por voz); o resto seria CPU jogada fora,
+    // inclusive o eco das mensagens de voz que o próprio agente envia.
+    const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid)
+    const messages = withTranscript
+      ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
+      : raw
     saveAll(messages, type === 'notify')
     try {
       upsertHook?.(messages, type === 'notify')
@@ -110,6 +115,20 @@ export async function connect(): Promise<void> {
 }
 
 export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })
+
+/** Envia `ogg` como mensagem de voz. `text` é o que foi falado: é ele que vai para o store e o log. */
+export async function sendVoice(jid: string, ogg: Buffer, text: string, via: string): Promise<string | undefined> {
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const sent = await sock.sendMessage(jid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true })
+  // Guardado como texto: o histórico que o agente relê precisa do que ele disse, não de `[audio]`.
+  if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via, audio: true }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
+}
+
+/** A mensagem com este id chegou como áudio e foi transcrita? */
+export const wasAudio = (id: string): boolean => withTranscript?.wasAudio(id) ?? false
 
 /** O chat é o do dono consigo mesmo? Vale para o JID de telefone e para o LID da conta. */
 export const isSelfChat = (jid: string | null | undefined): boolean =>

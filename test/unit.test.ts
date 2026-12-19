@@ -7,6 +7,8 @@ import { agentTools, BOT_PREFIX, makeConfigChat, type ConfigDeps, type Turn } fr
 import { makeRateLimit, makeSendGuard, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
+import { config } from '../src/config.ts'
+import { synthesize } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -362,4 +364,98 @@ test('áudio: falha ou silêncio deixam a mensagem como [audio]', async () => {
     const h = audioHarness(transcribe)
     assert.equal(messageText(await h.withTranscript(h.audio())), '[audio]')
   }
+})
+
+test('áudio: o transcritor lembra quais mensagens chegaram como áudio', async () => {
+  const h = audioHarness()
+  assert.ok(!h.withTranscript.wasAudio('a1'))
+  await h.withTranscript(h.audio())
+  assert.ok(h.withTranscript.wasAudio('a1'))
+})
+
+// Resposta por voz: `voice.send` falso; `in1` é o id da primeira mensagem recebida no harness.
+function voiceHarness(t: TestContext, voice: Partial<NonNullable<Deps['voice']>> = {}) {
+  const spoken: string[] = []
+  const h = harness(t, {
+    voice: {
+      wasAudio: (id) => id === 'in1',
+      send: async (_chat, text) => (spoken.push(text), 'voz1'),
+      maxChars: 500,
+      ...voice,
+    },
+  })
+  return { ...h, spoken }
+}
+
+test('voz: áudio do cliente é respondido com voz; texto continua em texto', async (t) => {
+  const h = voiceHarness(t)
+  h.receive({ text: 'tem pão?' }) // in1: chegou como áudio
+  await h.settle()
+  assert.deepEqual(h.spoken, ['re: tem pão?'])
+  assert.deepEqual(h.sent, [], 'não duplica em texto')
+  h.receive({ text: 'e bolo?' }) // in2: texto
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.spoken.length, 1)
+})
+
+test('voz: servidor de voz fora do ar faz a resposta ir em texto', async (t) => {
+  const h = voiceHarness(t, { send: async () => Promise.reject(new Error('GPU fora')) })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.sent, [{ chat: CHAT, text: 're: oi' }])
+})
+
+test('voz: resposta longa demais vai em texto', async (t) => {
+  const h = voiceHarness(t, { maxChars: 3 })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.spoken, [])
+  assert.equal(h.sent.length, 1)
+})
+
+/** WAV PCM 16 bits mono 16 kHz com 0,2 s de silêncio. */
+function silentWav(): Buffer {
+  const data = Buffer.alloc(6400)
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0)
+  head.writeUInt32LE(36 + data.length, 4)
+  head.write('WAVEfmt ', 8)
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(16000, 24)
+  head.writeUInt32LE(32000, 28)
+  head.writeUInt16LE(2, 32)
+  head.writeUInt16LE(16, 34)
+  head.write('data', 36)
+  head.writeUInt32LE(data.length, 40)
+  return Buffer.concat([head, data])
+}
+
+test('voz: synthesize chama o servidor no padrão OpenAI e devolve ogg/opus (precisa de ffmpeg)', async (t) => {
+  Object.assign(config, { ttsUrl: 'http://voz.test:3900', ttsVoice: 'Minha Voz', ttsApiKey: 'k' })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsVoice: '', ttsApiKey: '' }))
+  const calls: { url: string; init: RequestInit }[] = []
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    calls.push({ url: String(url), init })
+    return new Response(new Uint8Array(silentWav()))
+  })
+  const ogg = await synthesize('Oi, tudo bem?')
+  assert.equal(ogg.subarray(0, 4).toString(), 'OggS')
+  assert.equal(calls[0]!.url, 'http://voz.test:3900/v1/audio/speech')
+  assert.equal((calls[0]!.init.headers as Record<string, string>).authorization, 'Bearer k')
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), {
+    input: 'Oi, tudo bem?',
+    voice: 'Minha Voz',
+    response_format: 'wav',
+    language: 'pt',
+  })
+})
+
+test('voz: erro do servidor de voz vira exceção com o status', async (t) => {
+  Object.assign(config, { ttsUrl: 'http://voz.test:3900', ttsVoice: 'Minha Voz' })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsVoice: '' }))
+  t.mock.method(globalThis, 'fetch', async () => new Response('voz não existe', { status: 404 }))
+  await assert.rejects(synthesize('oi'), /404: voz não existe/)
 })
