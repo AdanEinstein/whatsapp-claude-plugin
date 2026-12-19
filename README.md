@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/symbol-app-icon.svg" width="128" height="128" alt="Logo do whatsapp-claude-plugin: balão de fala em forma de localizador de QR code">
+</p>
+
 # whatsapp-claude-plugin
 
 Plugin do Claude Code que lê e responde mensagens do WhatsApp do usuário. Um servidor MCP
