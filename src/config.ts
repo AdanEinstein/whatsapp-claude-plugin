@@ -32,4 +32,10 @@ export const config = {
   agentPauseHours: positiveInt('WHATSAPP_AGENT_PAUSE_HOURS', 2),
   /** Primeira palavra que acorda o chat de configuração (o chat do dono consigo mesmo). */
   agentWakeWord: env.WHATSAPP_AGENT_WAKE_WORD || 'agente',
+  /** Caminho do modelo ggml do whisper.cpp. Vazio = áudios não são transcritos. */
+  whisperModel: env.WHATSAPP_WHISPER_MODEL ?? '',
+  whisperBin: env.WHATSAPP_WHISPER_BIN || 'whisper-cli',
+  whisperLang: env.WHATSAPP_WHISPER_LANG || 'pt',
+  /** Áudio mais longo que isto não é transcrito. */
+  audioMaxSeconds: positiveInt('WHATSAPP_AUDIO_MAX_SECONDS', 120),
 } as const

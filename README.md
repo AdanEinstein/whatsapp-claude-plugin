@@ -102,6 +102,28 @@ Claude nem respondido. A palavra muda em `WHATSAPP_AGENT_WAKE_WORD`.
   mensagem a terceiros.
 - Cada mensagem ali é uma chamada à Claude API.
 
+## Áudios
+
+Áudio recebido é transcrito na própria máquina pelo [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+e entra como mensagem de texto: o agente responde a ele, o chat de configuração aceita comando
+por voz ("agente, ...") e `read_messages` mostra a transcrição. O áudio não vai para terceiros.
+
+- **Docker**: já vem pronto, com o modelo `small`. Outro modelo:
+  `docker compose build --build-arg WHISPER_MODEL=base` (mais rápido, erra mais) ou `medium`.
+- **Local**: instale `ffmpeg` e o `whisper-cli`, baixe um modelo ggml e aponte
+  `WHATSAPP_WHISPER_MODEL` para o arquivo. Sem essa variável, áudio segue aparecendo como `[audio]`.
+
+| Variável | Padrão | Função |
+|---|---|---|
+| `WHATSAPP_WHISPER_MODEL` | ausente | Caminho do modelo ggml. Ausente = sem transcrição. |
+| `WHATSAPP_WHISPER_BIN` | `whisper-cli` | Executável do whisper.cpp. |
+| `WHATSAPP_WHISPER_LANG` | `pt` | Idioma falado nos áudios. |
+| `WHATSAPP_AUDIO_MAX_SECONDS` | `120` | Áudio mais longo não é transcrito. |
+
+Só áudio de conversa individual, recebido há menos de 10 minutos. Uma transcrição por vez, na CPU:
+um áudio de 1 minuto pode levar dezenas de segundos. A transcrição erra, sobretudo nomes e números;
+o agente responde ao que foi entendido.
+
 ## Tools
 
 | Tool | Função |
@@ -127,7 +149,7 @@ Claude nem respondido. A palavra muda em `WHATSAPP_AGENT_WAKE_WORD`.
 
 - Só enxerga mensagens que chegam com o servidor ligado.
 - Conversas com JID `@lid` exigem o próprio JID na allowlist; o número de telefone não casa.
-- Uma conta por instância; só texto (mídia aparece como `[tipo]`).
+- Uma conta por instância; só texto e áudio transcrito (outras mídias aparecem como `[tipo]`).
 
 ## Desenvolvimento
 
@@ -148,6 +170,7 @@ src/
   guard.ts     allowlist e limite de envio
   agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites
   config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente
+  transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
 test/          unit.test.ts, smoke.test.ts
 skills/        skill whatsapp-reply
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)

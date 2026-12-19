@@ -1,10 +1,11 @@
 // Conexão com o WhatsApp via Baileys: uma conta, um socket, estado em memória + SQLite.
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { openStore } from './store.ts'
+import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
 
@@ -37,7 +38,15 @@ function saveAll(messages: WAMessage[], live: boolean): void {
   }
 }
 
-type UpsertHook = (messages: WAMessage[], live: boolean) => void
+const withTranscript = config.whisperModel
+  ? makeAudioTranscriber({
+      download: (m) => downloadMediaMessage(m, 'buffer', {}),
+      transcribe: whisperTranscribe,
+      maxSeconds: config.audioMaxSeconds,
+    })
+  : undefined
+
+type UpsertHook =(messages: WAMessage[], live: boolean) => void
 let upsertHook: UpsertHook | undefined
 /** Observador das mensagens que chegam, chamado depois de salvas no store (modo autônomo). */
 export const setUpsertHook = (hook: UpsertHook): void => {
@@ -52,7 +61,9 @@ export async function connect(): Promise<void> {
   const s = makeWASocket({ auth: auth.state, logger })
   sock = s
   s.ev.on('creds.update', auth.saveCreds)
-  s.ev.on('messages.upsert', ({ messages, type }) => {
+  s.ev.on('messages.upsert', async ({ messages: raw, type }) => {
+    // Áudio vira texto antes de salvar; `withTranscript` nunca rejeita.
+    const messages = withTranscript ? await Promise.all(raw.map(withTranscript)) : raw
     saveAll(messages, type === 'notify')
     try {
       upsertHook?.(messages, type === 'notify')

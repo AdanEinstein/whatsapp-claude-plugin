@@ -1,0 +1,76 @@
+// Transcrição local de áudio: ffmpeg converte para WAV 16 kHz e o whisper.cpp transcreve.
+// O áudio não sai da máquina. Desligado enquanto WHATSAPP_WHISPER_MODEL não apontar um modelo.
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { WAMessage } from 'baileys'
+import { config } from './config.ts'
+import { logger } from './logger.ts'
+import { innerContent, timestampSeconds } from './store.ts'
+
+const run = promisify(execFile)
+// Só áudio recente: histórico e reentregas antigas não valem a CPU.
+const MAX_AGE_MS = 10 * 60_000
+
+/** Tira marcações que não são fala: tempos `[00:00 --> 00:05]`, `[BLANK_AUDIO]`, `[Música]`. */
+export const cleanTranscript = (out: string): string => out.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** Transcreve um áudio em qualquer formato que o ffmpeg leia (o WhatsApp manda ogg/opus). */
+export async function whisperTranscribe(audio: Buffer): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'wa-audio-')) // 0700: só este usuário lê
+  try {
+    const src = join(dir, 'in')
+    const wav = join(dir, 'out.wav')
+    await writeFile(src, audio, { mode: 0o600 })
+    // O whisper-cli só aceita WAV PCM 16 bits, 16 kHz, mono.
+    await run('ffmpeg', ['-v', 'error', '-y', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], {
+      timeout: 60_000,
+    })
+    const { stdout } = await run(
+      config.whisperBin,
+      ['-m', config.whisperModel, '-f', wav, '-l', config.whisperLang, '-nt', '-np'],
+      { timeout: 5 * 60_000, maxBuffer: 1024 * 1024 },
+    )
+    return cleanTranscript(stdout)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+export type AudioDeps = {
+  download: (m: WAMessage) => Promise<Buffer>
+  transcribe: (audio: Buffer) => Promise<string>
+  maxSeconds: number
+  now?: () => number
+}
+
+/**
+ * Devolve uma função que troca um áudio pela sua transcrição, como mensagem de texto comum.
+ * Tudo que não for áudio recente e curto de conversa individual volta intocado; falha também.
+ */
+export function makeAudioTranscriber(d: AudioDeps) {
+  const now = d.now ?? Date.now
+  // ponytail: uma transcrição por vez, o whisper já usa todos os núcleos; trocar por um pool
+  // se a fila de áudios crescer.
+  let queue: Promise<unknown> = Promise.resolve()
+
+  return async (m: WAMessage): Promise<WAMessage> => {
+    const audio = innerContent(m)?.audioMessage
+    const chat = m.key?.remoteJid
+    if (!audio || !chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return m
+    if (now() - timestampSeconds(m.messageTimestamp) * 1000 > MAX_AGE_MS) return m
+    if ((audio.seconds ?? 0) > d.maxSeconds) return m // longo demais: segue como `[audio]`
+    const job = queue.then(async () => d.transcribe(await d.download(m)))
+    queue = job.catch(() => {})
+    try {
+      const text = await job
+      // Vira texto comum: agente, chat de configuração e read_messages não precisam saber de áudio.
+      return text ? { ...m, message: { conversation: text } } : m
+    } catch (e) {
+      logger.error(e) // sem whisper/ffmpeg, download falhou: a mensagem segue como `[audio]`
+      return m
+    }
+  }
+}

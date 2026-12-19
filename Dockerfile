@@ -1,5 +1,25 @@
+# Transcrição local de áudio: compila o whisper.cpp e baixa o modelo. Mesma base da imagem final,
+# para o binário achar as mesmas bibliotecas.
+FROM node:26-slim AS whisper
+ARG WHISPER_REF=v1.9.6
+# tiny | base | small | medium: maior entende melhor e demora mais. `small` é o piso para português.
+ARG WHISPER_MODEL=small
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git ca-certificates curl cmake build-essential && rm -rf /var/lib/apt/lists/*
+# GGML_NATIVE=OFF: sem instruções exclusivas da CPU que compilou, a imagem roda em outra máquina.
+RUN git clone --depth 1 --branch ${WHISPER_REF} https://github.com/ggml-org/whisper.cpp /whisper \
+ && cd /whisper \
+ && cmake -B build -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF \
+ && cmake --build build -j --config Release --target whisper-cli \
+ && sh ./models/download-ggml-model.sh ${WHISPER_MODEL} \
+ && mv models/ggml-${WHISPER_MODEL}.bin /whisper/model.bin
+
 FROM node:26-slim
-ENV NODE_ENV=production WHATSAPP_DATA_DIR=/data PORT=8080 HOST=0.0.0.0
+ENV NODE_ENV=production WHATSAPP_DATA_DIR=/data PORT=8080 HOST=0.0.0.0 \
+    WHATSAPP_WHISPER_MODEL=/opt/whisper/model.bin
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 && rm -rf /var/lib/apt/lists/*
+COPY --from=whisper /whisper/build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /whisper/model.bin /opt/whisper/model.bin
 WORKDIR /app
 COPY package.json package-lock.json ./
 # /data criado com dono `node` para o volume nomeado herdar a permissão.

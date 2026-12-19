@@ -13,14 +13,21 @@ export type StoredMessage = {
 }
 
 /** Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. */
-export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
+/** Conteúdo da mensagem sem os invólucros de mensagem temporária e de visualização única. */
+export function innerContent(m: Pick<WAMessage, 'message'>) {
   const content = m.message
   if (!content) return undefined
-  const inner =
+  return (
     content.ephemeralMessage?.message ??
     content.viewOnceMessage?.message ??
     content.viewOnceMessageV2?.message ??
     content
+  )
+}
+
+export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
+  const inner = innerContent(m)
+  if (!inner) return undefined
   const text =
     inner.conversation ??
     inner.extendedTextMessage?.text ??

@@ -6,6 +6,7 @@ import { inHours, makeAgentRunner, pickAgent, type Deps } from '../src/agent.ts'
 import { agentTools, BOT_PREFIX, makeConfigChat, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { makeRateLimit, makeSendGuard, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
+import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -310,4 +311,55 @@ test('config: as tools do Claude criam, listam e apagam agentes no store', async
   assert.match(String(await del!.run({ nome: 'loja' } as never)), /Não existe/)
   assert.deepEqual(s.agents(), [])
   s.close()
+})
+
+// Transcrição com download e whisper falsos.
+function audioHarness(transcribe: (b: Buffer) => Promise<string> = async (b) => `ouvi ${b.toString()}`) {
+  const now = 1_800_000_000_000
+  let downloads = 0
+  const withTranscript = makeAudioTranscriber({
+    download: async () => (downloads++, Buffer.from('ogg')),
+    transcribe,
+    maxSeconds: 120,
+    now: () => now,
+  })
+  const audio = (over: { chat?: string; seconds?: number; ageMs?: number; wrap?: boolean } = {}) => {
+    const content = { audioMessage: { seconds: over.seconds ?? 5, ptt: true } }
+    return {
+      key: { remoteJid: over.chat ?? CHAT, id: 'a1', fromMe: false },
+      messageTimestamp: (now - (over.ageMs ?? 0)) / 1000,
+      message: over.wrap ? { ephemeralMessage: { message: content } } : content,
+    } as WAMessage
+  }
+  return { withTranscript, audio, downloads: () => downloads }
+}
+
+test('áudio: transcrição limpa marcações que não são fala', () => {
+  assert.equal(cleanTranscript('[00:00:00.000 --> 00:00:02.000]  Oi, tem pão?\n [BLANK_AUDIO]\n'), 'Oi, tem pão?')
+  assert.equal(cleanTranscript(' [Música] '), '')
+})
+
+test('áudio: recente e curto de conversa individual vira mensagem de texto', async () => {
+  const h = audioHarness()
+  assert.equal(messageText(await h.withTranscript(h.audio())), 'ouvi ogg')
+  assert.equal(messageText(await h.withTranscript(h.audio({ wrap: true }))), 'ouvi ogg', 'mensagem temporária')
+})
+
+test('áudio: grupo, antigo, longo demais e mensagem de texto voltam intocados, sem baixar nada', async () => {
+  const h = audioHarness()
+  for (const m of [
+    h.audio({ chat: '123@g.us' }),
+    h.audio({ ageMs: 11 * 60_000 }),
+    h.audio({ seconds: 121 }),
+    msg('t1', 1_800_000_000, 'texto'),
+  ])
+    assert.equal(await h.withTranscript(m), m)
+  assert.equal(h.downloads(), 0)
+})
+
+test('áudio: falha ou silêncio deixam a mensagem como [audio]', async () => {
+  for (const transcribe of [async () => '', async () => Promise.reject(new Error('whisper ausente'))]) {
+    const h = audioHarness(transcribe)
+    assert.equal(messageText(await h.withTranscript(h.audio())), '[audio]')
+  }
 })
