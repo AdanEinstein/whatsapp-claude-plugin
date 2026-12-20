@@ -84,6 +84,9 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
 export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
   config.agentEnabled && store.setting('autonomousOff') !== '1'
 
+/** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
+export const pauseKey = (chat: string): string => `pause:${chat}`
+
 export type ConfigDeps = {
   ask: (turns: Turn[]) => Promise<string | undefined>
   send: (chat: string, text: string) => Promise<unknown>

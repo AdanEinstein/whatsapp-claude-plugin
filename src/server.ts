@@ -9,11 +9,11 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { autonomousOn, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
+import { autonomousOn, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { synthesize } from './voice.ts'
-import { connect, hasSession, isSelfChat, sendImage, sendText, sendVoice, setTyping, setUpsertHook, store, wasAudio } from './whatsapp.ts'
+import { connect, hasSession, isSelfChat, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -34,13 +34,19 @@ if (config.agentEnabled) {
     ask: viaCli ? cliReply : claudeReply,
     send: sendText,
     debounceMs: 8_000,
-    pauseMs: config.agentPauseHours * 3_600_000,
+    pauseMs: config.agentPauseMinutes * 60_000,
     perChatHour: config.agentPerChatHour,
     perMinute: config.maxPerMinute,
     perDay: config.agentPerDay,
     allowlist: config.allowlist,
     targets: config.agentTargets,
     typing: setTyping,
+    // No banco: a pausa sobrevive a reinício e set_chat_pause alcança.
+    // ponytail: uma linha de settings por conversa pausada, nunca apagada; limpar se o banco crescer.
+    pauses: {
+      get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
+      set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
+    },
     images: {
       list: store.images,
       send: async (chat, nome, caption, via) => {
@@ -64,6 +70,7 @@ if (config.agentEnabled) {
     wakeWords: () => wakeWords(store),
     sessionMs: 10 * 60_000,
   })
+  setOwnerTypingHook(runner.onOwnerTyping)
   setUpsertHook((messages, live) => {
     for (const m of messages) {
       const chat = m.key?.remoteJid

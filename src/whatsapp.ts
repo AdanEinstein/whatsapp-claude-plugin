@@ -1,7 +1,7 @@
 // Conexão com o WhatsApp via Baileys: uma conta, um socket, estado em memória + SQLite.
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { openStore, type ContactInput } from './store.ts'
@@ -49,6 +49,12 @@ const withTranscript = config.whisperModel
 type UpsertHook =(messages: WAMessage[], live: boolean) => void
 let upsertHook: UpsertHook | undefined
 /** Observador das mensagens que chegam, chamado depois de salvas no store (modo autônomo). */
+let sawOwnerTyping = false
+let ownerTypingHook: ((chat: string, typing: boolean) => void) | undefined
+/** Avisado quando o dono começa ou para de digitar numa conversa, em outro aparelho. */
+export const setOwnerTypingHook = (hook: (chat: string, typing: boolean) => void): void => {
+  ownerTypingHook = hook
+}
 export const setUpsertHook = (hook: UpsertHook): void => {
   upsertHook = hook
 }
@@ -106,6 +112,18 @@ export async function connect(): Promise<void> {
   s.ev.on('messaging-history.set', ({ messages, contacts }) => {
     saveAll(messages, false)
     saveContacts(contacts)
+  })
+  // "Digitando" do próprio dono em outro aparelho, para o agente esperar. O Baileys só repassa o
+  // remetente, então o nó é lido direto: vindo da própria conta, a conversa está em `recipient`.
+  // ponytail: não confirmado que o WhatsApp entrega isto a aparelhos conectados; o log abaixo diz se chegou.
+  s.ws.on('CB:chatstate', (node: { attrs: Record<string, string>; content?: unknown }) => {
+    const { from, participant, recipient } = node.attrs
+    const chat = isSelfChat(from) ? recipient : isSelfChat(participant) ? from : undefined
+    if (!chat || isSelfChat(chat)) return
+    const tag = Array.isArray(node.content) ? (node.content[0] as { tag?: string } | undefined)?.tag : undefined
+    if (!sawOwnerTyping) logger.warn('digitando do dono recebido: o agente espera enquanto você digita')
+    sawOwnerTyping = true
+    ownerTypingHook?.(jidNormalizedUser(chat), tag === 'composing')
   })
   s.ev.on('contacts.upsert', saveContacts)
   s.ev.on('contacts.update', saveContacts)

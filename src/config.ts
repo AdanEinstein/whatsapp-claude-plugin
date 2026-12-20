@@ -35,8 +35,9 @@ export const config = {
   agentTargets: (env.WHATSAPP_AGENT_DESTINOS ?? '').split(','),
   agentPerChatHour: positiveInt('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10),
   agentPerDay: positiveInt('WHATSAPP_AGENT_MAX_PER_DAY', 200),
-  /** Horas em silêncio num chat depois que o dono responde nele. */
-  agentPauseHours: positiveInt('WHATSAPP_AGENT_PAUSE_HOURS', 2),
+  /** Minutos em silêncio num chat depois que o dono responde nele. */
+  // WHATSAPP_AGENT_PAUSE_HOURS é o nome antigo, em horas: ainda vale para quem já o tem no .env.
+  agentPauseMinutes: positiveInt('WHATSAPP_AGENT_PAUSE_MINUTES', env.WHATSAPP_AGENT_PAUSE_HOURS ? positiveInt('WHATSAPP_AGENT_PAUSE_HOURS', 2) * 60 : 30),
   /** Primeira palavra que acorda o chat de configuração (o chat do dono consigo mesmo). */
   agentWakeWord: env.WHATSAPP_AGENT_WAKE_WORD || 'agente',
   /** Caminho do modelo ggml do whisper.cpp. Vazio = áudios não são transcritos. */

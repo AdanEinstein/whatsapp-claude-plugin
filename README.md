@@ -239,7 +239,7 @@ basta pedir pelo nome. Comece atendendo poucos contatos e amplie depois.
   ([agente aberto](#agente-aberto-tools-e-outros-destinos)).
 - Com a lista de destinatários permitidos preenchida, o atendente só responde a quem está nela.
 - Só conversa individual, com mensagem recebida há menos de 10 minutos. Grupos ficam de fora.
-- Você respondeu pelo celular: o atendente sai daquela conversa por 2 horas.
+- Você respondeu pelo celular: o atendente sai daquela conversa por 30 minutos.
 - Há limite de respostas por conversa (10 por hora) e por dia (200), que também limita o custo.
 - Várias mensagens seguidas viram uma resposta só.
 
@@ -371,7 +371,7 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
 | `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo que escreve as respostas, quando o agente não define o seu. |
 | `WHATSAPP_AGENT_MAX_PER_CHAT_HOUR` | `10` | Respostas por conversa, por hora. |
 | `WHATSAPP_AGENT_MAX_PER_DAY` | `200` | Teto de respostas por dia (e de custo). |
-| `WHATSAPP_AGENT_PAUSE_HOURS` | `2` | Silêncio numa conversa depois que você responde nela. |
+| `WHATSAPP_AGENT_PAUSE_MINUTES` | `30` | Minutos de silêncio numa conversa depois que você responde nela. O nome antigo, `WHATSAPP_AGENT_PAUSE_HOURS` (em horas), ainda é aceito. No plugin: campo "Pausa quando você responde". A pausa fica guardada e sobrevive a reinício; `set_chat_pause` pausa ou retoma na mão. |
 | `WHATSAPP_AGENT_WAKE_WORD` | `agente` | Palavra que acorda o chat de configuração. |
 | `WHATSAPP_AGENT_DESTINOS` | vazia | Números ou JIDs para onde um agente pode escrever além do cliente. Ver "Agente aberto". |
 | `WHATSAPP_AGENT_MCP_CONFIG` | vazio | Arquivo JSON com os servidores MCP que os agentes podem usar. Ver "Agente aberto". |
@@ -576,6 +576,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `whatsapp_status` | Estado da conexão. |
 | `whatsapp_config` | Configuração em uso, sem segredos. Só leitura. |
 | `set_autonomous_mode` | Liga ou desliga o modo autônomo na hora. Só liga se `WHATSAPP_AGENT=on`. |
+| `set_chat_pause` | Tira o agente de uma conversa por um tempo, ou devolve antes da hora. |
 | `set_assistant_name` | Troca a palavra que chama o assistente de configuração (padrão `agente`). |
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
 | `list_unread_chats` | Conversas com mensagens não lidas. |

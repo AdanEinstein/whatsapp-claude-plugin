@@ -25,6 +25,7 @@ const TOOLS = [
   'set_agent_active',
   'set_assistant_name',
   'set_autonomous_mode',
+  'set_chat_pause',
   'whatsapp_config',
   'whatsapp_login_qr',
   'whatsapp_status',
@@ -60,9 +61,12 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
     // Sem WHATSAPP_AGENT=on, tool nenhuma liga o modo autônomo; desligar e renomear sempre podem.
     assert.ok((await call(client, 'set_autonomous_mode', { ligado: true })).isError, 'servidor não permite')
     assert.ok(!(await call(client, 'set_autonomous_mode', { ligado: false })).isError)
+    assert.match(firstText(await call(client, 'set_chat_pause', { chat: '5511900000001', pausado: true, minutos: 45 })), /5511900000001@s\.whatsapp\.net por 45 min/)
+    assert.ok((await call(client, 'set_chat_pause', { chat: '5511900000001', pausado: true, minutos: 0 })).isError, 'minutos fora da faixa')
     assert.ok((await call(client, 'set_assistant_name', { nome: 'duas palavras' })).isError, 'uma palavra só')
     await call(client, 'set_assistant_name', { nome: 'Jarvis' })
     const after = JSON.parse(firstText(await call(client, 'whatsapp_config'))).modoAutonomo
+    assert.equal(after.minutosDePausaQuandoODonoResponde, 30)
     assert.deepEqual([after.ligado, after.permitidoNoServidor, after.palavraDeChamada], [false, false, 'Jarvis'])
     assert.deepEqual([cfg.destinatariosPermitidos, cfg.modoAutonomo.chaveDaClaudeApiDefinida, cfg.modoAutonomo.motor], [['5511900000001'], true, 'api'])
 

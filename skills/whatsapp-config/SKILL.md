@@ -9,11 +9,15 @@ A configuração vem de variáveis de ambiente, lidas uma vez quando o servidor 
 as altera**, de propósito: é o que impede uma mensagem recebida de mudar as travas. Seu papel é
 mostrar o estado, dizer exatamente o que mudar e onde, e conferir depois.
 
-Duas coisas você muda na hora, por tool, sem reiniciar:
+Três coisas você muda na hora, por tool, sem reiniciar:
 
 - **Ligar ou desligar o modo autônomo**: `set_autonomous_mode`. Desligar sempre funciona. Ligar só
   funciona se o servidor permitir (`modoAutonomo.permitidoNoServidor` em `whatsapp_config`); se
   não permitir, o usuário escreve `on` em "Modo autônomo" e reinicia, uma vez só.
+- **Tirar o agente de uma conversa, ou devolver**: `set_chat_pause`. O agente já sai sozinho
+  quando o dono responde ali (pelo tempo de `minutosDePausaQuandoODonoResponde`); a tool serve para
+  assumir antes de responder, pausar por mais tempo (`minutos`) ou retomar antes da hora. A pausa
+  sobrevive a reinício.
 - **Renomear o assistente**: `set_assistant_name` troca a palavra com que o dono chama o
   assistente de configuração no chat dele consigo mesmo (padrão `agente`). Uma palavra só, de 2 a
   20 letras ou números. A palavra padrão continua valendo.
@@ -35,7 +39,7 @@ mensagens é da `whatsapp-reply`.
 Veja `modo` em `whatsapp_config`.
 
 - **Plugin local**: na tela do plugin, aba **Configurações** (Claude Desktop), ou `/plugin` no
-  Claude Code. Depois, reiniciar o Claude. Só os cinco campos da tabela abaixo existem ali.
+  Claude Code. Depois, reiniciar o Claude. Só os campos da tabela abaixo existem ali.
 - **24 horas (Docker)**: arquivo `.env` ao lado do `compose.yaml`, uma `VARIAVEL=valor` por
   linha. Depois, `docker compose up -d` na mesma pasta.
 
@@ -51,6 +55,7 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 | Chave da Claude API | `ANTHROPIC_API_KEY` | Opcional. Com ela, o motor vira `api`. |
 | Destinos dos agentes | `WHATSAPP_AGENT_DESTINOS` | Números ou JIDs para onde um agente pode escrever além do cliente. |
 | MCPs dos agentes | `WHATSAPP_AGENT_MCP_CONFIG` | Caminho de um arquivo JSON de servidores MCP. |
+| Pausa quando você responde | `WHATSAPP_AGENT_PAUSE_MINUTES` | Minutos que o agente fica fora da conversa depois que o dono responde. Inteiro a partir de 1; vazio = 30. Valor inválido impede o servidor de subir. |
 
 ## Demais variáveis (sem campo no plugin local; valem no modo 24 horas)
 
@@ -61,7 +66,6 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 | `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo dos agentes que não definem o seu. |
 | `WHATSAPP_AGENT_MAX_PER_CHAT_HOUR` | `10` | Respostas por conversa, por hora. |
 | `WHATSAPP_AGENT_MAX_PER_DAY` | `200` | Respostas por dia; também é o teto de custo. |
-| `WHATSAPP_AGENT_PAUSE_HOURS` | `2` | Silêncio do agente depois que o dono responde. |
 | `WHATSAPP_AGENT_WAKE_WORD` | `agente` | Palavra que acorda o chat de configuração. |
 | `WHATSAPP_RETENTION_DAYS` | `30` | Dias que o texto das mensagens fica guardado. |
 | `WHATSAPP_MAX_IMAGES` | `50` | Tamanho do catálogo de imagens. |
@@ -88,7 +92,7 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 | Sintoma | Conferir |
 |---|---|
 | Agente não responde a ninguém | `modoAutonomo.ligado` (se falso com `permitidoNoServidor` verdadeiro, foi desligado por `set_autonomous_mode`); `whatsapp_status` conectado; agente `ativo` em `list_agents`; no plugin local, o Claude precisa estar aberto. |
-| Agente não responde a um contato | Destinatários permitidos preenchidos sem esse contato; `contatos` e `horario` do agente; o dono respondeu ali há menos de `horasDePausaQuandoODonoResponde`; limite por conversa. |
+| Agente não responde a um contato | Destinatários permitidos preenchidos sem esse contato; `contatos` e `horario` do agente; o dono respondeu ali há menos de `minutosDePausaQuandoODonoResponde`; limite por conversa. |
 | `send_message` recusado | Número fora de `destinatariosPermitidos`, ou `enviosPorMinuto` atingido. |
 | Agente não avisa o dono nem o grupo | Destino fora de `destinosDosAgentes`; `motor` diferente de `claude`. |
 | Agente não usa a tool liberada | `arquivoDeMcpsDosAgentes` vazio ou caminho errado; `motor` diferente de `claude`; nome da tool diferente do que está no arquivo. |

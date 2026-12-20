@@ -6,8 +6,8 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, setAgentActive } from './config-chat.ts'
-import { loadImage, makeSendGuard } from './guard.ts'
+import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, setAgentActive } from './config-chat.ts'
+import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { connect, getState, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
@@ -69,7 +69,7 @@ export function buildServer(): McpServer {
             chaveDaClaudeApiDefinida: !!process.env.ANTHROPIC_API_KEY,
             respostasPorConversaPorHora: config.agentPerChatHour,
             respostasPorDia: config.agentPerDay,
-            horasDePausaQuandoODonoResponde: config.agentPauseHours,
+            minutosDePausaQuandoODonoResponde: config.agentPauseMinutes,
             palavraDeChamada: assistantName(store),
             destinosDosAgentes: items(config.agentTargets),
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
@@ -283,6 +283,27 @@ export function buildServer(): McpServer {
       store.setSetting('autonomousOff', ligado ? '' : '1')
       const ativos = store.agents().filter((a) => a.ativo).length
       return text(ligado ? `Modo autônomo ligado. Agentes ativos: ${ativos}.` : 'Modo autônomo desligado. Nenhum agente responde até ligar de novo.')
+    },
+  )
+
+  server.registerTool(
+    'set_chat_pause',
+    {
+      description:
+        'Tira o agente autônomo de uma conversa por um tempo, ou devolve antes da hora. Use quando o usuário ' +
+        'quiser assumir uma conversa, ou retomar o agente depois de ter respondido na mão. Retomar faz o agente ' +
+        'voltar a responder sem aprovação: só a pedido explícito do usuário.',
+      inputSchema: {
+        chat: z.string().min(1).describe('Número com DDI ou JID da conversa.'),
+        pausado: z.boolean(),
+        minutos: z.number().int().min(1).max(43_200).optional().describe('Só ao pausar. Padrão: a pausa do servidor.'),
+      },
+    },
+    async ({ chat, pausado, minutos }) => {
+      const jid = toJid(chat)
+      const min = minutos ?? config.agentPauseMinutes
+      store.setSetting(pauseKey(jid), pausado ? String(Date.now() + min * 60_000) : '0')
+      return text(pausado ? `Agente fora da conversa ${jid} por ${min} min.` : `Agente de volta à conversa ${jid}.`)
     },
   )
 

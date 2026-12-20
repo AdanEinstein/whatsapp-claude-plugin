@@ -311,6 +311,42 @@ test('agente: contato que chega por LID casa com o número na allowlist e em con
   assert.deepEqual(h.sent.map((m) => m.chat), ['222@lid'])
 })
 
+test('agente: espera enquanto o dono digita; ele desistiu, responde; ele enviou, pausa', async (t) => {
+  const h = harness(t)
+  h.receive({})
+  h.runner.onOwnerTyping(CHAT, true)
+  await h.settle() // 8 s: o dono ainda digita, nada sai
+  assert.equal(h.sent.length, 0)
+  h.advance(20_000) // o aviso de digitando venceu sem mensagem dele
+  t.mock.timers.tick(20_000)
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+
+  h.receive({})
+  h.runner.onOwnerTyping(CHAT, true)
+  h.receive({ fromMe: true, text: 'deixa comigo' })
+  h.advance(30_000)
+  t.mock.timers.tick(30_000)
+  await h.settle()
+  assert.equal(h.sent.length, 1) // o dono respondeu: pausa normal
+})
+
+test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
+  const until = new Map<string, number>()
+  const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })
+  const lid = { chat: '222@lid', alt: '5511900000000@s.whatsapp.net' }
+  until.set('5511900000000@s.whatsapp.net', 1_800_000_000_000 + 3_600_000)
+  h.receive(lid)
+  await h.settle()
+  assert.equal(h.sent.length, 0)
+  until.set('5511900000000@s.whatsapp.net', 0) // retomado antes da hora
+  h.receive(lid)
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  h.receive({ ...lid, fromMe: true, text: 'assumo' }) // a pausa do dono vai para o mesmo lugar
+  assert.equal(until.get('222@lid'), 1_800_000_000_000 + 7_200_000)
+})
+
 test('agente: erro ao gerar a resposta desliga o "digitando" e não trava a conversa', async (t) => {
   const typing: boolean[] = []
   let falhar = true

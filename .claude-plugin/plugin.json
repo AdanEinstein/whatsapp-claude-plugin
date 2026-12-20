@@ -1,7 +1,7 @@
 {
   "name": "whatsapp",
   "displayName": "WhatsApp Claude Plugin",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Lê e responde mensagens do WhatsApp com a sua aprovação, e cria atendentes automáticos com IA (agentes) por contato, horário e modelo. Via Baileys, login por QR, com lista de destinatários permitidos.",
   "author": {
     "name": "AdanEinstein",
@@ -47,6 +47,11 @@
       "type": "string",
       "title": "MCPs dos agentes (opcional)",
       "description": "Caminho de um arquivo JSON (formato do --mcp-config) com os servidores MCP que os agentes autônomos podem usar. Cada agente ainda precisa ter as tools liberadas uma a uma. Vazio = agentes sem tools."
+    },
+    "pausa_minutos": {
+      "type": "string",
+      "title": "Pausa quando você responde, em minutos (opcional)",
+      "description": "Quantos minutos o agente fica fora de uma conversa depois que você responde nela. Número inteiro a partir de 1. Vazio = 30."
     }
   },
   "mcpServers": {
@@ -61,7 +66,8 @@
         "WHATSAPP_AGENT": "${user_config.agente}",
         "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
         "WHATSAPP_AGENT_MCP_CONFIG": "${user_config.mcp_agentes}",
-        "WHATSAPP_AGENT_DESTINOS": "${user_config.destinos_agentes}"
+        "WHATSAPP_AGENT_DESTINOS": "${user_config.destinos_agentes}",
+        "WHATSAPP_AGENT_PAUSE_MINUTES": "${user_config.pausa_minutos}"
       }
     }
   }

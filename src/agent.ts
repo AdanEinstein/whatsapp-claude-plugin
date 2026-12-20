@@ -16,6 +16,7 @@ import { messageText, timestampSeconds, type Agent, type StoredMessage } from '.
 
 const MAX_REPLY_CHARS = 4000
 /** Mensagens fora da conversa do cliente, por resposta. */
+const OWNER_TYPING_MS = 20_000
 const MAX_EXTRA_SENDS = 3
 // ponytail: mensagem antiga (servidor ficou fora do ar) não é respondida; quem escreveu há mais
 // de 10 min fica para o dono. Trocar por uma fila de pendências se isso virar problema.
@@ -80,6 +81,11 @@ export type Deps = {
     list: () => CatalogEntry[]
     send: (chat: string, nome: string, caption: string, agent: string) => Promise<string | undefined>
   }
+  /**
+   * Até quando cada conversa está em pausa (ms). Presente = a pausa sobrevive a reinício e a tool
+   * `set_chat_pause` alcança; ausente = só na memória.
+   */
+  pauses?: { get: (chat: string) => number; set: (chat: string, until: number) => void }
   now?: () => number
 }
 
@@ -142,7 +148,9 @@ export function makeAgentRunner(d: Deps) {
   const perMinute = makeRateLimit(d.perMinute, 60_000, now)
   const perDay = makeRateLimit(d.perDay, 86_400_000, now)
   const timers = new Map<string, NodeJS.Timeout>()
-  const pausedUntil = new Map<string, number>()
+  const memory = new Map<string, number>()
+  const pauses = d.pauses ?? { get: (chat: string) => memory.get(chat) ?? 0, set: (chat: string, until: number) => void memory.set(chat, until) }
+  const typingUntil = new Map<string, number>() // o dono está digitando nesta conversa
   const busy = new Set<string>() // uma resposta em andamento por chat
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
@@ -156,7 +164,9 @@ export function makeAgentRunner(d: Deps) {
     if (allowed.size && !allowed.has(chat) && !(alt && allowed.has(alt))) return undefined
     return pickAgent(d.agents(), chat, new Date(now()).getHours(), alt)
   }
-  const paused = (chat: string) => (pausedUntil.get(chat) ?? 0) > now()
+  // A pausa pode ter sido posta pelo outro endereço do contato (tool com o número, conversa por LID).
+  const paused = (chat: string) => Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat)) > now()
+  const ownerTyping = (chat: string) => (typingUntil.get(chat) ?? 0) - now()
 
   function schedule(chat: string): void {
     clearTimeout(timers.get(chat))
@@ -168,6 +178,8 @@ export function makeAgentRunner(d: Deps) {
     if (busy.has(chat)) return schedule(chat) // chegou mais mensagem durante a resposta anterior
     const agent = agentFor(chat)
     if (!agent || paused(chat)) return
+    const hold = ownerTyping(chat)
+    if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     try {
@@ -187,6 +199,9 @@ export function makeAgentRunner(d: Deps) {
       const { text, image } = splitImage(answer.texto, catalog)
       const extras = extraSends(agent, answer.enviar, targets)
       if ((!text && !image && !extras.length) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
+      // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
+      // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
+      if (ownerTyping(chat) > 0) return schedule(chat)
       const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
@@ -249,6 +264,14 @@ export function makeAgentRunner(d: Deps) {
   }
 
   return {
+    /**
+     * O dono está (ou parou de) digitar nesta conversa, em outro aparelho. O WhatsApp renova o aviso
+     * enquanto ele digita; sem renovação, vale por OWNER_TYPING_MS e o agente segue.
+     */
+    onOwnerTyping(chat: string, typing: boolean): void {
+      if (typing) typingUntil.set(chat, now() + OWNER_TYPING_MS)
+      else typingUntil.delete(chat)
+    },
     /** Chamado para toda mensagem do evento `messages.upsert`; `live` = chegou em tempo real. */
     onMessage(m: WAMessage, live: boolean): void {
       const chat = m.key?.remoteJid
@@ -260,7 +283,8 @@ export function makeAgentRunner(d: Deps) {
         if (sending.has(chat) || (m.key.id && ownIds.delete(m.key.id))) return // eco do próprio agente
         // O dono respondeu (celular ou send_message aprovado): o agente sai da conversa por um tempo.
         if (ts + d.pauseMs > now()) {
-          pausedUntil.set(chat, ts + d.pauseMs)
+          pauses.set(chat, ts + d.pauseMs)
+          typingUntil.delete(chat)
           clearTimeout(timers.get(chat))
           timers.delete(chat)
         }
