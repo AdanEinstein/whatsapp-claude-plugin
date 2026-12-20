@@ -8,7 +8,7 @@ import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, setAgentActive } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
-import { connect, getState, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
+import { connect, ensureConnected, getState, otherSessionActive, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
 
@@ -37,10 +37,15 @@ export function buildServer(): McpServer {
 
   server.registerTool(
     'whatsapp_status',
-    { description: 'Estado da conexão com o WhatsApp: desconectado, conectando, aguardando_qr ou conectado.' },
+    {
+      description:
+        'Estado da conexão com o WhatsApp: desconectado, conectando, aguardando_qr ou conectado. ' +
+        '"outraSessaoAtiva" verdadeiro = a conta está pareada, mas outra sessão do Claude está com a conexão.',
+    },
     async () => {
       const { status, account, lastError } = getState()
-      return text(JSON.stringify({ status, conta: account, ultimoErro: lastError }))
+      // `outraSessaoAtiva`: outra sessão do Claude nesta máquina está com a conexão; whatsapp_take_over a traz para cá.
+      return text(JSON.stringify({ status, conta: account, ultimoErro: lastError, outraSessaoAtiva: status !== 'conectado' && otherSessionActive() }))
     },
   )
 
@@ -82,6 +87,21 @@ export function buildServer(): McpServer {
         }),
       )
     },
+  )
+
+  server.registerTool(
+    'whatsapp_take_over',
+    {
+      description:
+        'Traz a conexão do WhatsApp para esta sessão do Claude. Use quando whatsapp_status mostrar ' +
+        '"outraSessaoAtiva" e o usuário quiser usar o WhatsApp aqui. A outra sessão perde a conexão, e o ' +
+        'atendente automático passa a rodar nesta. Só a pedido do usuário. Não serve para parear: sem conta ' +
+        'pareada, use whatsapp_login_qr.',
+    },
+    async () =>
+      (await ensureConnected())
+        ? text('Conexão nesta sessão. As outras sessões ficam só com leitura até pedirem a conexão de volta.')
+        : fail('Não foi possível conectar. Se a conta não está pareada, use whatsapp_login_qr.'),
   )
 
   server.registerTool(
@@ -146,7 +166,7 @@ export function buildServer(): McpServer {
       },
     },
     async ({ chat, text: body }) => {
-      if (getState().status !== 'conectado') return fail('WhatsApp não conectado; use whatsapp_status.')
+      if (!(await ensureConnected())) return fail('WhatsApp não conectado; use whatsapp_status.')
       const allowed = guard(chat)
       if ('error' in allowed) return fail(allowed.error)
       await sendText(allowed.jid, body)
@@ -169,7 +189,7 @@ export function buildServer(): McpServer {
       },
     },
     async ({ chat, path, base64, caption }) => {
-      if (getState().status !== 'conectado') return fail('WhatsApp não conectado; use whatsapp_status.')
+      if (!(await ensureConnected())) return fail('WhatsApp não conectado; use whatsapp_status.')
       // Valida a imagem antes da guarda: um arquivo recusado não gasta o limite por minuto.
       const loaded = await loadImage({ path, base64 }, config.mediaDir || undefined)
       if ('error' in loaded) return fail(loaded.error)

@@ -2,6 +2,7 @@
 // Precisa de internet. Usa pastas temporárias; não toca na sessão pareada. `npm run check`.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +30,7 @@ const TOOLS = [
   'whatsapp_config',
   'whatsapp_login_qr',
   'whatsapp_status',
+  'whatsapp_take_over',
 ]
 
 type Content = { type: string; text?: string; data?: string; mimeType?: string }
@@ -71,6 +73,14 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
     assert.deepEqual([cfg.destinatariosPermitidos, cfg.modoAutonomo.chaveDaClaudeApiDefinida, cfg.modoAutonomo.motor], [['5511900000001'], true, 'api'])
 
     assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
+    // Trava de sessão ativa: pid de um processo vivo que não é o servidor (este teste) conta; lixo não.
+    const ativa = async () => JSON.parse(firstText(await call(client, 'whatsapp_status'))).outraSessaoAtiva
+    assert.equal(await ativa(), false)
+    writeFileSync(join(dir, 'owner.pid'), String(process.pid))
+    assert.equal(await ativa(), true)
+    writeFileSync(join(dir, 'owner.pid'), 'lixo')
+    assert.equal(await ativa(), false)
+    assert.ok((await call(client, 'whatsapp_take_over')).isError, 'sem conta pareada não há o que assumir')
     // Store vazio, e a resposta vem com o rótulo de dado não confiável.
     assert.match(firstText(await call(client, 'list_unread_chats')), /^ATENÇÃO: .*\n\[\]$/s)
     assert.ok((await call(client, 'read_messages', { chat: 'x', limit: 0 })).isError, 'limit fora da faixa')

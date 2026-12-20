@@ -574,6 +574,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | Tool | Função |
 |---|---|
 | `whatsapp_status` | Estado da conexão. |
+| `whatsapp_take_over` | Traz a conexão para esta sessão do Claude, quando outra está com ela. |
 | `whatsapp_config` | Configuração em uso, sem segredos. Só leitura. |
 | `set_autonomous_mode` | Liga ou desliga o modo autônomo na hora. Só liga se `WHATSAPP_AGENT=on`. |
 | `set_chat_pause` | Tira o agente de uma conversa por um tempo, ou devolve antes da hora. |
@@ -611,6 +612,11 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 
 ### Limitações
 
+- Cada sessão do Claude sobe o seu servidor, e o WhatsApp aceita uma conexão por conta. Fica com
+  ela a primeira sessão aberta; as outras só leem. Para trazer a conexão para outra sessão, peça
+  ao Claude para assumir o WhatsApp ali (`whatsapp_take_over`), ou envie por ela. Se a sessão ativa
+  fechar, uma das outras assume em até 30 segundos. O atendente automático roda na sessão que
+  estiver com a conexão. Vale entre sessões da mesma máquina.
 - Só enxerga mensagens que chegam com o servidor ligado.
 - Alguns contatos chegam por um identificador `@lid` em vez do número. O agente reconhece o
   contato pelo número quando o WhatsApp informa os dois; `send_message` ainda exige na allowlist

@@ -97,6 +97,7 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 | Agente não avisa o dono nem o grupo | Destino fora de `destinosDosAgentes`; `motor` diferente de `claude`. |
 | Agente não usa a tool liberada | `arquivoDeMcpsDosAgentes` vazio ou caminho errado; `motor` diferente de `claude`; nome da tool diferente do que está no arquivo. |
 | Áudio chega como `[audio]` | `audio.transcricaoLigada` falso. |
+| `whatsapp_status` com `outraSessaoAtiva` verdadeiro | Outra sessão do Claude nesta máquina está com a conexão (o WhatsApp aceita uma por vez; fica com quem abriu primeiro). Aqui dá para ler. Para usar nesta sessão: `whatsapp_take_over`, a pedido do usuário; `send_message` e `send_image` também assumem sozinhos. O atendente automático roda na sessão que estiver com a conexão. |
 | Mudei e nada aconteceu | Faltou reiniciar; `versao` antiga (várias sessões do Claude abertas sobem um servidor cada, e as antigas ficam na versão velha: feche as outras). |
 
 ## Regras

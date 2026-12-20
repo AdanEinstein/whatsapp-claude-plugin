@@ -13,7 +13,7 @@ import { autonomousOn, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wa
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { synthesize } from './voice.ts'
-import { connect, hasSession, isSelfChat, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, store, wasAudio } from './whatsapp.ts'
+import { isSelfChat, startConnection, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -93,4 +93,4 @@ startCleanup({
   catalogFiles: () => store.images().map((i) => i.arquivo),
 })
 
-if (hasSession()) connect().catch((e) => logger.error(e))
+startConnection()

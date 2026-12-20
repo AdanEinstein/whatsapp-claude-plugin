@@ -1,5 +1,6 @@
 // Conexão com o WhatsApp via Baileys: uma conta, um socket, estado em memória + SQLite.
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
@@ -140,6 +141,7 @@ export async function connect(): Promise<void> {
       qr = undefined
       lastError = undefined
       status = 'conectado'
+      writeFileSync(OWNER_FILE, String(process.pid)) // esta sessão é a ativa agora
       void syncContactsOnce(s)
       void rm(join(config.dataDir, 'qr.png'), { force: true }) // QR já usado não fica em disco
     }
@@ -164,6 +166,56 @@ export async function connect(): Promise<void> {
       // Não pareado (QR expirou): fica parado até um novo pedido de QR.
     }
   })
+}
+
+const OWNER_FILE = join(config.dataDir, 'owner.pid')
+/**
+ * Outro servidor desta máquina (outra sessão do Claude) está com a conexão? Quem conecta grava o
+ * próprio pid em owner.pid; processo morto deixa o arquivo para trás e não conta.
+ * ponytail: o sistema pode reusar o pid de um servidor morto; aí a sessão fica quieta até um envio ou whatsapp_take_over.
+ */
+export function otherSessionActive(): boolean {
+  try {
+    const pid = Number(readFileSync(OWNER_FILE, 'utf8'))
+    if (!pid || pid === process.pid) return false
+    process.kill(pid, 0) // sinal 0: só testa se o processo existe
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Conexão na subida: só se nenhuma outra sessão estiver ativa, para que abrir o Claude de novo não
+ * tome o WhatsApp de quem já estava usando. Depois, de tempos em tempos, a sessão parada assume se
+ * a ativa fechou, para o atendente automático não ficar sem ninguém.
+ */
+export function startConnection(): void {
+  const idle = () => status === 'desconectado' && hasSession() && !otherSessionActive()
+  if (idle()) connect().catch((e) => logger.error(e))
+  setInterval(() => {
+    if (idle()) ensureConnected().catch((e) => logger.error(e))
+  }, 30_000).unref()
+}
+
+/**
+ * Garante a conexão antes de um envio pedido pelo usuário. Cada sessão do Claude sobe um servidor
+ * e o WhatsApp só aceita uma conexão por conta: quem abriu depois derrubou este. Aqui ele retoma a
+ * conexão (e derruba o outro, que não reconecta sozinho, então não há disputa em laço).
+ * As credenciais são relidas do disco: o outro processo as atualizou enquanto este esteve parado.
+ */
+export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
+  const open = () => status === 'conectado' // função: `connect()` muda `status` por baixo do TypeScript
+  if (open()) return true
+  if (status === 'desconectado') {
+    auth.close()
+    auth = await openAuth()
+    if (!hasSession()) return false // nunca pareado: só o QR resolve
+    await connect()
+  }
+  const deadline = Date.now() + timeoutMs
+  while (!open() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 300))
+  return open()
 }
 
 export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })

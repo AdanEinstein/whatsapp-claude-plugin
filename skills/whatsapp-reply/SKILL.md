@@ -40,3 +40,4 @@ Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta orde
   de leitura.
 - Só aparecem mensagens que chegaram com o servidor ligado. Se o usuário esperava ver algo que
   não está na lista, diga isso em vez de afirmar que não há mensagens.
+- **Outra sessão com a conexão.** Se `whatsapp_status` mostrar `outraSessaoAtiva`, a conta está pareada, mas outra sessão do Claude está com o WhatsApp. Ler funciona. Não peça QR: enviar por aqui já traz a conexão; `whatsapp_take_over` faz o mesmo quando o usuário pedir para usar o WhatsApp nesta sessão.
