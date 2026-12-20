@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
-import { agentShape, agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, setAgentActive, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, setAgentActive, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -974,4 +974,34 @@ test('agente: a frase de "não sei" é das instruções do dono, com padrão qua
   const p = systemPrompt({ nome: 'x', instrucoes: 'Se não souber, diga "depois te falo".' } as never)
   assert.match(p, /faça o que as instruções do dono mandam para esse caso; se elas não disserem nada, diga que uma pessoa responde em breve/)
   assert.match(p, /Não invente preço, prazo nem promessa/)
+})
+
+test('avisos: item com validade some na hora, lembrança fica, e todo agente recebe no prompt', async () => {
+  const settings: Record<string, string> = {}
+  const store = {
+    agents: () => [],
+    setAgent: () => {},
+    deleteAgent: () => false,
+    setting: (k: string) => settings[k],
+    setSetting: (k: string, v: string) => void (settings[k] = v),
+  }
+  const save = agentTools(store).find((t) => t.name === 'set_avisos')!
+  const fora = { texto: 'Domingo, 20/12, das 13h às 18h: fora, numa obra.', expira: '2026-12-20T18:00' }
+  const mudou = { texto: 'Em novembro de 2026 o dono mudou para a Rua X.', expira: '' }
+  await save.run({ avisos: [fora, mudou] } as never)
+  const at = (iso: string) => new Date(iso).getTime()
+  assert.deepEqual(avisos(store, at('2026-12-20T14:00')), [fora, mudou])
+  assert.deepEqual(avisos(store, at('2026-12-20T18:00')), [mudou], 'vencido sai sozinho; sem validade fica')
+  assert.match(avisosText([fora, mudou]), /^- Domingo[^\n]*\(vale até [^\n]*18:00\)\n- Em novembro de 2026 o dono mudou para a Rua X\.$/)
+  const p = systemPrompt({ nome: 'x', instrucoes: 'atende' } as never, [], avisosText([mudou]), 'domingo, 20 de dezembro de 2026 às 19:00')
+  assert.match(p, /Agora é domingo, 20 de dezembro de 2026 às 19:00\.\n[^\n]*\n- Em novembro/)
+  assert.doesNotMatch(systemPrompt({ nome: 'x', instrucoes: 'atende' } as never), /lembranças/, 'sem item, o prompt não muda')
+  // Motor claude -p: null não mexe, lista substitui, vazia apaga; validade malformada recusa tudo.
+  applyConfig({ resposta: 'ok' }, store)
+  assert.equal(JSON.parse(settings.avisos!).length, 2)
+  assert.equal(applyConfig({ resposta: 'ok', avisos: [{ texto: 'x', expira: 'amanhã' }] }, store), undefined)
+  applyConfig({ resposta: 'ok', avisos: [] }, store)
+  assert.deepEqual(avisos(store), [])
+  settings.avisos = 'texto solto de versão antiga'
+  assert.deepEqual(avisos(store), [], 'valor ilegível não derruba o agente')
 })

@@ -84,6 +84,38 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
 export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
   config.agentEnabled && store.setting('autonomousOff') !== '1'
 
+/**
+ * Mini memória do dono para os agentes: itens de texto livre que todo agente recebe no prompt.
+ * Com `expira` é coisa planejada ("saio às 13h", "dia 24 não trabalho") e some sozinha na hora;
+ * sem `expira` é lembrança de longo prazo e fica até o dono mandar tirar. Quem decide se um item
+ * cabe na conversa é o modelo.
+ */
+export const avisoShape = z.object({
+  texto: z.string().min(1).max(500),
+  expira: z
+    .string()
+    .regex(/^$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'AAAA-MM-DDTHH:MM')
+    .default('')
+    .describe('Quando deixa de valer, AAAA-MM-DDTHH:MM no fuso do servidor; vazio = fica até o dono mandar tirar'),
+})
+export const avisosShape = z.array(avisoShape).max(30)
+export type Aviso = z.infer<typeof avisoShape>
+/** Os itens que ainda valem. Vencido não é devolvido, e sai do banco na próxima gravação. */
+export function avisos(store: Pick<AgentStore, 'setting'>, now = Date.now()): Aviso[] {
+  try {
+    const list = avisosShape.safeParse(JSON.parse(store.setting('avisos') || '[]'))
+    return list.success ? list.data.filter((a) => !a.expira || Date.parse(a.expira) > now) : []
+  } catch {
+    return []
+  }
+}
+/** Os itens como o agente lê. */
+export const avisosText = (list: Aviso[]): string =>
+  list.map((a) => `- ${a.texto}${a.expira ? ` (vale até ${agora(Date.parse(a.expira))})` : ''}`).join('\n')
+/** Data e hora por extenso, no fuso do servidor: sem isso "amanhã" e "às 13h" não querem dizer nada. */
+export const agora = (ms = Date.now()): string =>
+  new Date(ms).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })
+
 /** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
 export const pauseKey = (chat: string): string => `pause:${chat}`
 
@@ -214,6 +246,15 @@ export const agentTools = (store: AgentStore) => [
     inputSchema: z.object(activeShape),
     run: async ({ nome, ativo }) => setAgentActive(store, nome, ativo) ?? `Não existe agente "${nome}".`,
   }),
+  betaZodTool({
+    name: 'set_avisos',
+    description: 'Substitui por inteiro a lista de avisos e lembranças que todos os agentes conhecem. Lista vazia apaga tudo.',
+    inputSchema: z.object({ avisos: avisosShape }),
+    run: async ({ avisos: list }) => {
+      store.setSetting('avisos', JSON.stringify(list))
+      return list.length ? `${list.length} guardado(s).` : 'Avisos apagados.'
+    },
+  }),
 ]
 
 const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
@@ -230,11 +271,15 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
 - ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
-- Você só cuida da configuração dos agentes. Qualquer outro pedido: diga que não faz parte.`
+- Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com set_avisos sem pedir confirmação e diga o que ficou guardado e até quando. Vale para todos os agentes, que repassam quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
+  - com expira: coisa planejada, com fim (onde ele está hoje, quando sai ou volta, dia em que não trabalha). Ponha em expira o momento em que deixa de valer; o servidor apaga sozinho nessa hora. Sem hora de fim dita, use o fim do dia a que o aviso se refere.
+  - sem expira: lembrança de longo prazo (algo que aconteceu, um fato, um recado sem prazo). Fica até o dono mandar tirar.
+- set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve ou não serve, escreva isso no texto.
+- Você só cuida da configuração dos agentes e dos avisos. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
-export const systemPrompt = (name: string): string =>
-  `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}`
+export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()): string =>
+  `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
 
 let client: Anthropic | undefined
 
@@ -247,7 +292,7 @@ export const claudeConfig = (store: AgentStore) => {
       model: config.agentModel,
       max_tokens: 16000,
       max_iterations: 8,
-      system: systemPrompt(assistantName(store)),
+      system: systemPrompt(assistantName(store), avisos(store)),
       tools,
       messages: turns,
     })

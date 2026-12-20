@@ -9,6 +9,8 @@ import {
   agentShape,
   assistantName,
   assistantNameShape,
+  avisos,
+  avisosShape,
   systemPrompt,
   type AgentStore,
   type Turn,
@@ -201,11 +203,12 @@ const configOutput = z.object({
   resposta: z.string().describe('O que dizer ao dono'),
   salvar: z.array(z.object(agentShape)).default([]).describe('Agentes a criar ou substituir por inteiro'),
   apagar: z.array(z.string()).default([]).describe('Nomes de agentes a apagar'),
+  avisos: avisosShape.nullable().default(null).describe('Lista completa de avisos e lembranças, só quando mudar; null = não mexer, [] = apagar todos'),
   nome_assistente: assistantNameShape.nullable().default(null).describe('Seu novo nome, só se o dono pediu para trocar'),
 })
 
 const CLI_RULES = `
-Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.`
+Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; no lugar de set_avisos, a lista completa em "avisos". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.`
 
 /** Aplica o que o Claude pediu; devolve a resposta ao dono, com aviso do que não deu para aplicar. */
 export function applyConfig(output: unknown, store: AgentStore): string | undefined {
@@ -214,7 +217,8 @@ export function applyConfig(output: unknown, store: AgentStore): string | undefi
     logger.warn({ issues: parsed.error.issues }, 'chat de configuração: saída inválida do claude -p')
     return undefined
   }
-  const { resposta, salvar, apagar, nome_assistente } = parsed.data
+  const { resposta, salvar, apagar, nome_assistente, avisos: notes } = parsed.data
+  if (notes !== null) store.setSetting('avisos', JSON.stringify(notes))
   if (nome_assistente) store.setSetting('assistantName', nome_assistente)
   for (const a of salvar) store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
   const missing = apagar.filter((nome) => !store.deleteAgent(nome))
@@ -228,5 +232,5 @@ export const cliConfig =
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
     const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`
     const { $schema: _, ...schema } = z.toJSONSchema(configOutput) // o `claude` não resolve a URL do rascunho
-    return applyConfig(await runClaude(`${systemPrompt(assistantName(store))}\n${CLI_RULES}`, prompt, schema), store)
+    return applyConfig(await runClaude(`${systemPrompt(assistantName(store), avisos(store))}\n${CLI_RULES}`, prompt, schema), store)
   }

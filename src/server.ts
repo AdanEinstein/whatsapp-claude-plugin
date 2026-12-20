@@ -9,7 +9,7 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { autonomousOn, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
+import { autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
@@ -49,6 +49,7 @@ if (config.agentEnabled) {
       get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
     },
+    notes: () => avisosText(avisos(store)),
     images: {
       list: store.images,
       send: async (chat, nome, caption, via) => {

@@ -495,6 +495,19 @@ Claude nem respondido.
 pode ser trocado de novo do mesmo jeito. `agente` continua valendo, para quem esquecer o nome; essa
 palavra padrão muda em `WHATSAPP_AGENT_WAKE_WORD`.
 
+**Avisos e lembranças.** Conte ao assistente, em texto livre, o que os agentes precisam saber. É
+uma mini memória com dois tipos de item:
+
+- **com validade**, para o que é planejado: `agente, hoje saio às 13h e volto às 18h, estou numa
+  obra em Campinas` ou `agente, dia 24 não trabalho`. O assistente grava a hora em que o aviso
+  deixa de valer e o servidor o apaga sozinho.
+- **sem validade**, para o que deve ficar: `agente, lembra que mês passado mudei de endereço, agora
+  é na Rua X`. Fica até você pedir `agente, esquece o endereço`.
+
+Todos os agentes recebem os itens que ainda valem e repassam o que couber quando alguém procurar
+por você. Quem julga se um item serve à conversa é o modelo. `agente, o que você tem guardado?`
+lista tudo; `agente, apaga os avisos` limpa.
+
 Em áudio, o começo da transcrição é comparado ao nome com tolerância de uma letra ("Via" vale por
 "Bia"), porque o transcritor erra nomes próprios. Nomes curtos e incomuns funcionam melhor.
 
