@@ -2,28 +2,59 @@
 // Não importa whatsapp.ts: tudo chega por `Deps`, então os testes rodam sem rede nem conta.
 //
 // O que substitui a aprovação humana aqui:
-//  - o destinatário é sempre o chat que escreveu, nunca algo vindo do LLM;
-//  - o LLM não tem tools: no pior caso escreve bobagem, não executa nada;
+//  - o destinatário é o chat que escreveu; o LLM só escreve em outro lugar se o destino estiver
+//    na lista do agente E na lista do servidor (WHATSAPP_AGENT_DESTINOS), conferidas aqui;
+//  - o LLM não tem tools, salvo as que o dono listou naquele agente (motor `claude -p`);
 //  - limites por chat, por minuto e por dia; pausa quando o dono responde pelo celular.
 import Anthropic from '@anthropic-ai/sdk'
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
+import { BOT_PREFIX } from './config-chat.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import { messageText, timestampSeconds, type Agent, type StoredMessage } from './store.ts'
 
 const MAX_REPLY_CHARS = 4000
+/** Mensagens fora da conversa do cliente, por resposta. */
+const MAX_EXTRA_SENDS = 3
 // ponytail: mensagem antiga (servidor ficou fora do ar) não é respondida; quem escreveu há mais
 // de 10 min fica para o dono. Trocar por uma fila de pendências se isso virar problema.
 const MAX_AGE_MS = 10 * 60_000
 // A presença "digitando" expira em ~10 s no WhatsApp: renova antes disso enquanto o LLM pensa.
 const TYPING_REFRESH_MS = 8_000
 
+/** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
+export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
+
+const jidSet = (list: string[]) => new Set(list.map((s) => s.trim()).filter(Boolean).map(toJid))
+
+/**
+ * Das mensagens extras que o modelo pediu, só as que vão para um destino liberado duas vezes: no
+ * agente (`destinos`) e no servidor (`permitted`, de WHATSAPP_AGENT_DESTINOS). São estas listas, e
+ * não o prompt, que impedem um cliente de fazer o agente escrever para terceiros. A do servidor
+ * existe porque `destinos` é gravável por tool: uma sessão do Claude induzida por uma mensagem
+ * poderia apontar o agente para o número de um estranho; a do servidor só o dono muda.
+ */
+export function extraSends(
+  agent: Agent,
+  asked: AgentReply['enviar'] = [],
+  permitted: Set<string>,
+): { jid: string; texto: string }[] {
+  const own = jidSet((agent.destinos ?? '').split(','))
+  const allowed = new Set([...own].filter((jid) => permitted.has(jid)))
+  const wanted = asked.map((e) => ({ jid: toJid(e.destino), texto: e.texto.trim() })).filter((e) => e.texto)
+  const refused = wanted.filter((e) => !allowed.has(e.jid))
+  if (refused.length)
+    logger.warn({ agent: agent.nome, destinos: refused.map((e) => e.jid) }, 'agente: destino fora da lista, envio recusado')
+  return wanted.filter((e) => allowed.has(e.jid)).slice(0, MAX_EXTRA_SENDS)
+}
+
 export type Deps = {
   agents: () => Agent[]
   /** Últimas mensagens da conversa, da mais antiga para a mais nova. */
   history: (chat: string) => StoredMessage[]
-  ask: (system: string, history: StoredMessage[]) => Promise<string | undefined>
+  /** Devolve só o texto, ou texto + mensagens extras quando o motor deixa o agente agir. */
+  ask: (system: string, history: StoredMessage[], agent: Agent) => Promise<string | AgentReply | undefined>
   /** Envia e devolve o id da mensagem enviada, para reconhecer o próprio eco. */
   send: (chat: string, text: string, agent: string) => Promise<string | undefined>
   debounceMs: number
@@ -33,6 +64,8 @@ export type Deps = {
   perDay: number
   /** WHATSAPP_ALLOWLIST. Preenchida = o agente só responde a quem está nela; vazia = não limita. */
   allowlist?: string[]
+  /** WHATSAPP_AGENT_DESTINOS: teto do servidor para o `destinos` de qualquer agente. Vazia = nenhum envio extra. */
+  targets?: string[]
   /** Presente = o cliente vê "digitando…" enquanto a resposta é gerada. Não pode rejeitar. */
   typing?: (chat: string, on: boolean) => void
   /** Presente = áudio do cliente é respondido com mensagem de voz; falhou, vai em texto. */
@@ -64,11 +97,13 @@ export function inHours(spec: string, hour: number): boolean {
  * Quem responde a este chat agora. Agente que lista o contato em `contatos` ganha do agente geral
  * (sem contatos), seja qual for a ordem de criação; empate dentro do mesmo grupo, vale o mais antigo.
  */
-export function pickAgent(agents: Agent[], chat: string, hour: number): Agent | undefined {
+export function pickAgent(agents: Agent[], chat: string, hour: number, alt?: string): Agent | undefined {
   const on = agents.filter((a) => a.ativo && inHours(a.horario, hour))
-  return (
-    on.find((a) => a.contatos && a.contatos.split(',').map(toJid).includes(chat)) ?? on.find((a) => !a.contatos)
-  )
+  const lists = (a: Agent) => {
+    const jids = a.contatos.split(',').map(toJid)
+    return jids.includes(chat) || (!!alt && jids.includes(alt)) // `alt`: o outro endereço do mesmo contato
+  }
+  return on.find((a) => a.contatos && lists(a)) ?? on.find((a) => !a.contatos)
 }
 
 export const systemPrompt = (a: Agent, catalog: CatalogEntry[] = []): string =>
@@ -112,9 +147,15 @@ export function makeAgentRunner(d: Deps) {
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
 
-  const allowed = new Set((d.allowlist ?? []).map((s) => s.trim()).filter(Boolean).map(toJid))
-  const agentFor = (chat: string) =>
-    !allowed.size || allowed.has(chat) ? pickAgent(d.agents(), chat, new Date(now()).getHours()) : undefined
+  // O mesmo contato tem dois endereços (número e LID) e o WhatsApp entrega a conversa por qualquer um.
+  const alts = new Map<string, string>()
+  const allowed = jidSet(d.allowlist ?? [])
+  const targets = jidSet(d.targets ?? [])
+  const agentFor = (chat: string) => {
+    const alt = alts.get(chat)
+    if (allowed.size && !allowed.has(chat) && !(alt && allowed.has(alt))) return undefined
+    return pickAgent(d.agents(), chat, new Date(now()).getHours(), alt)
+  }
   const paused = (chat: string) => (pausedUntil.get(chat) ?? 0) > now()
 
   function schedule(chat: string): void {
@@ -141,10 +182,31 @@ export function makeAgentRunner(d: Deps) {
         typing = setInterval(() => d.typing!(chat, true), TYPING_REFRESH_MS)
       }
       const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
-      const { text, image } = splitImage((await d.ask(systemPrompt(agent, catalog), history)) ?? '', catalog)
-      if ((!text && !image) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
+      const raw = await d.ask(systemPrompt(agent, catalog), history, agent)
+      const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
+      const { text, image } = splitImage(answer.texto, catalog)
+      const extras = extraSends(agent, answer.enviar, targets)
+      if ((!text && !image && !extras.length) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
       const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
+      // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
+      for (const extra of extras) {
+        if (!perMinute() || !perDay()) {
+          logger.warn({ agent: agent.nome }, 'agente: limite de envio atingido, mensagem extra descartada')
+          break
+        }
+        sending.add(extra.jid) // o eco não pode pausar nem acordar ninguém
+        try {
+          // O prefixo marca a mensagem como automática e impede que o chat de configuração a leia como comando.
+          const id = await d.send(extra.jid, `${BOT_PREFIX}${agent.nome}: ${extra.texto}`.slice(0, MAX_REPLY_CHARS), agent.nome)
+          if (id) ownIds.add(id)
+        } catch (e) {
+          logger.error(e)
+        } finally {
+          sending.delete(extra.jid)
+        }
+      }
+      if (!text && !image) return
       sending.add(chat)
       try {
         let id: string | undefined
@@ -178,11 +240,11 @@ export function makeAgentRunner(d: Deps) {
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
     } finally {
+      busy.delete(chat) // antes de tudo: nada abaixo pode deixar o chat travado
       if (typing) {
         clearInterval(typing)
         d.typing!(chat, false) // também cobre o caso em que nada foi enviado
       }
-      busy.delete(chat)
     }
   }
 
@@ -192,6 +254,7 @@ export function makeAgentRunner(d: Deps) {
       const chat = m.key?.remoteJid
       // Só conversa individual: grupos, status e canais ficam de fora.
       if (!chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return
+      if (m.key.remoteJidAlt) alts.set(chat, m.key.remoteJidAlt)
       const ts = timestampSeconds(m.messageTimestamp) * 1000
       if (m.key.fromMe) {
         if (sending.has(chat) || (m.key.id && ownIds.delete(m.key.id))) return // eco do próprio agente
@@ -214,13 +277,15 @@ export function makeAgentRunner(d: Deps) {
 let client: Anthropic | undefined
 
 /** `ask` de produção: uma chamada à Messages API, sem tools. Credencial: ANTHROPIC_API_KEY. */
-export async function claudeReply(system: string, history: StoredMessage[]): Promise<string | undefined> {
+export async function claudeReply(system: string, history: StoredMessage[], agent?: Agent): Promise<string | undefined> {
+  if (agent?.ferramentas || agent?.destinos)
+    logger.warn({ agent: agent.nome }, 'agente: ferramentas e destinos só valem no motor claude -p; ignorados na Claude API')
   client ??= new Anthropic()
   const turns = history.slice(history.findIndex((m) => !m.deMim)) // a API exige começar por `user`
   const res = await client.messages.create({
-    model: config.agentModel,
+    model: agent?.modelo || config.agentModel,
     max_tokens: 16000, // inclui o raciocínio; o tamanho da resposta é contido pelo prompt
-    output_config: { effort: 'low' },
+    output_config: { effort: (agent?.esforco || 'low') as 'low' | 'medium' | 'high' | 'xhigh' | 'max' },
     system,
     messages: turns.map((m) => ({ role: m.deMim ? ('assistant' as const) : ('user' as const), content: m.texto })),
   })

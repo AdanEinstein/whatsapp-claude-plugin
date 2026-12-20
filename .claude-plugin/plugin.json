@@ -1,8 +1,8 @@
 {
   "name": "whatsapp",
   "displayName": "WhatsApp Claude Plugin",
-  "version": "0.1.7",
-  "description": "Lê e responde mensagens do WhatsApp do usuário (via Baileys, login por QR), com allowlist de destinatários.",
+  "version": "0.2.0",
+  "description": "Lê e responde mensagens do WhatsApp com a sua aprovação, e cria atendentes automáticos com IA (agentes) por contato, horário e modelo. Via Baileys, login por QR, com lista de destinatários permitidos.",
   "author": {
     "name": "AdanEinstein",
     "url": "https://github.com/AdanEinstein"
@@ -14,14 +14,18 @@
     "whatsapp",
     "mcp",
     "chatbot",
-    "atendimento"
+    "atendimento",
+    "atendente-automatico",
+    "agente-ia",
+    "whatsapp-bot",
+    "claude-code-plugin"
   ],
   "icon": "./.claude-plugin/icon.png",
   "userConfig": {
     "allowlist": {
       "type": "string",
       "title": "Destinatários permitidos",
-      "description": "Números com DDI ou JIDs para os quais o Claude pode enviar, separados por vírgula. Vazio = nenhum envio."
+      "description": "Números com DDI ou JIDs para os quais o Claude pode enviar, separados por vírgula. Vazio = nenhum envio pelo Claude. Preenchida, os agentes autônomos também só respondem a quem está nela."
     },
     "agente": {
       "type": "string",
@@ -33,6 +37,16 @@
       "title": "Chave da Claude API (opcional)",
       "description": "Com a chave, o modo autônomo usa a Claude API. Vazio = usa o Claude Code instalado (claude -p), com o seu login.",
       "sensitive": true
+    },
+    "destinos_agentes": {
+      "type": "string",
+      "title": "Destinos dos agentes (opcional)",
+      "description": "Números com DDI ou JIDs (o seu número, grupos) para onde um agente autônomo pode escrever além de responder ao cliente, separados por vírgula. Cada agente ainda precisa listar os seus. Vazio = agentes só respondem a quem escreveu."
+    },
+    "mcp_agentes": {
+      "type": "string",
+      "title": "MCPs dos agentes (opcional)",
+      "description": "Caminho de um arquivo JSON (formato do --mcp-config) com os servidores MCP que os agentes autônomos podem usar. Cada agente ainda precisa ter as tools liberadas uma a uma. Vazio = agentes sem tools."
     }
   },
   "mcpServers": {
@@ -45,7 +59,9 @@
         "WHATSAPP_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
         "WHATSAPP_ALLOWLIST": "${user_config.allowlist}",
         "WHATSAPP_AGENT": "${user_config.agente}",
-        "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}"
+        "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
+        "WHATSAPP_AGENT_MCP_CONFIG": "${user_config.mcp_agentes}",
+        "WHATSAPP_AGENT_DESTINOS": "${user_config.destinos_agentes}"
       }
     }
   }

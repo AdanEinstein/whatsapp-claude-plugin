@@ -48,6 +48,14 @@ export type Agent = {
   horario: string
   /** 1 = pode enviar imagens do catálogo. */
   imagens?: number
+  /** Tools MCP liberadas (nomes exatos, separados por vírgula). Vazio = nenhuma. Só no motor `claude -p`. */
+  ferramentas?: string
+  /** Para onde pode escrever além da conversa do cliente (números ou JIDs, grupos inclusive). Vazio = lugar nenhum. */
+  destinos?: string
+  /** Modelo que escreve as respostas deste agente. Vazio = WHATSAPP_AGENT_MODEL. */
+  modelo?: string
+  /** low, medium, high, xhigh ou max. Vazio = low. */
+  esforco?: string
 }
 
 export function timestampSeconds(t: WAMessage['messageTimestamp']): number {
@@ -62,6 +70,8 @@ export type ContactInput = { id?: string; lid?: string; phoneNumber?: string; na
 
 const INDIVIDUAL = /@(s\.whatsapp\.net|lid)$/
 /** Sem acento e em minúsculas: "vó" acha "Vo Ana". */
+/** Apelido vem de terceiros: uma linha só e curto, para não carregar texto no lugar de nome. */
+const nick = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 60)
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 export type CatalogImage = { nome: string; descricao: string; arquivo: string }
@@ -86,10 +96,17 @@ export function openStore(path: string) {
   } catch {
     // coluna já existe
   }
+  for (const column of ['tools', 'targets', 'model', 'effort'])
+    try {
+      db.exec(`ALTER TABLE agents ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`) // bancos de antes do agente aberto
+    } catch {
+      // coluna já existe
+    }
   const upsertAgent = db.prepare(
-    `INSERT INTO agents VALUES (?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+    `INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
      instructions = excluded.instructions, enabled = excluded.enabled,
-     contacts = excluded.contacts, hours = excluded.hours, images = excluded.images`,
+     contacts = excluded.contacts, hours = excluded.hours, images = excluded.images,
+     tools = excluded.tools, targets = excluded.targets, model = excluded.model, effort = excluded.effort`,
   )
   db.exec('CREATE TABLE IF NOT EXISTS images(name TEXT PRIMARY KEY, description TEXT NOT NULL, file TEXT NOT NULL)')
   const putImage = db.prepare(
@@ -106,13 +123,14 @@ export function openStore(path: string) {
     `INSERT INTO contacts VALUES (?,?,?,?) ON CONFLICT(jid) DO UPDATE SET
      name = COALESCE(excluded.name, name), notify = COALESCE(excluded.notify, notify), alt = COALESCE(excluded.alt, alt)`,
   )
-  const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name, notify')
+  const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name IS NULL, name, notify')
   const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
   const allAgents = db.prepare(
     `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario,
-     images AS imagens FROM agents ORDER BY rowid`,
+     images AS imagens, tools AS ferramentas, targets AS destinos,
+     model AS modelo, effort AS esforco FROM agents ORDER BY rowid`,
   )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
@@ -130,7 +148,7 @@ export function openStore(path: string) {
       const sender = m.key.participant ?? chat
       insert.run(chat, id, +fromMe, sender, m.pushName ?? null, timestampSeconds(m.messageTimestamp), text, +(live && !fromMe))
       // Quem escreveu e não está na agenda ainda pode ser achado pelo nome que se deu.
-      if (!fromMe && m.pushName && INDIVIDUAL.test(chat)) putContact.run(chat, null, m.pushName, m.key.remoteJidAlt ?? null)
+      if (!fromMe && m.pushName && INDIVIDUAL.test(chat)) putContact.run(chat, null, nick(m.pushName), m.key.remoteJidAlt ?? null)
       if (fromMe) markRead.run(chat) // respondi pelo celular: conversa deixa de estar pendente
     },
     markRead(chat: string): void {
@@ -147,26 +165,42 @@ export function openStore(path: string) {
     /** Guarda ou completa um contato individual; campo ausente não apaga o que já havia. */
     saveContact(c: ContactInput): void {
       if (!c.id || !INDIVIDUAL.test(c.id) || !(c.name || c.notify)) return
-      putContact.run(c.id, c.name ?? null, c.notify ?? null, (c.id.endsWith('@lid') ? c.phoneNumber : c.lid) ?? null)
+      putContact.run(c.id, c.name ?? null, c.notify ? nick(c.notify) : null, (c.id.endsWith('@lid') ? c.phoneNumber : c.lid) ?? null)
     },
     /** Contatos cujo nome, apelido ou número contém `busca`, sem diferenciar acento nem maiúscula. */
     findContacts(busca: string, limit = 20): StoredContact[] {
       const q = fold(busca.trim())
       const digits = busca.replace(/\D/g, '')
+      if (q.length < 2 && digits.length < 4) return [] // busca vazia casaria com a agenda inteira
       // ponytail: varre a agenda inteira em memória; trocar por FTS se passar de dezenas de milhares.
-      return allContacts
+      const found = allContacts
         .all()
         .map((r) => ({ ...r }) as StoredContact)
         .filter(
           (c) =>
-            fold(`${c.nome ?? ''} ${c.apelido ?? ''}`).includes(q) ||
+            (q.length >= 2 && fold(`${c.nome ?? ''} ${c.apelido ?? ''}`).includes(q)) ||
             (digits.length >= 4 && `${c.jid} ${c.alt ?? ''}`.includes(digits)),
         )
-        .slice(0, limit)
+      // O mesmo contato pode ter duas linhas, uma por endereço (número e LID): vira uma só.
+      const byJid = new Map<string, StoredContact>()
+      const out: StoredContact[] = []
+      for (const c of found) {
+        const twin = byJid.get(c.jid) ?? (c.alt ? byJid.get(c.alt) : undefined)
+        if (twin) {
+          twin.nome ??= c.nome
+          twin.apelido ??= c.apelido
+          twin.alt ??= c.jid === twin.jid ? c.alt : c.jid
+          continue
+        }
+        out.push(c)
+        byJid.set(c.jid, c)
+        if (c.alt) byJid.set(c.alt, c)
+      }
+      return out.slice(0, limit)
     },
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {
-      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens)
+      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '')
     },
     deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
     /** Apaga mensagens anteriores a `beforeSeconds`. O arquivo não encolhe, mas o espaço é reusado. */

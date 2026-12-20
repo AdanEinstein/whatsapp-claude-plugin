@@ -32,8 +32,9 @@ seu, com Docker.
 
 > **In English:** a Claude Code plugin and MCP server for WhatsApp. Claude reads and replies to
 > your WhatsApp messages with your approval, or runs as an autonomous AI agent that answers
-> customers 24/7, with local audio transcription (whisper.cpp) and image sending. Built on
-> Baileys; the documentation below is in Brazilian Portuguese.
+> customers 24/7, with local audio transcription (whisper.cpp) and image sending. Each agent can
+> have its own model, contacts and schedule, and can notify you or call the MCP tools you allow.
+> Built on Baileys; the documentation below is in Brazilian Portuguese.
 
 ## O que ele faz
 
@@ -48,6 +49,12 @@ seu, com Docker.
 - **Manda imagens.** Cardápio, tabela de preços, foto da fachada: você guarda no catálogo e o
   atendente envia a certa quando o cliente pede. Dá para puxar do seu Google Drive.
 - **Responde com a sua voz** (opcional, exige uma máquina com placa de vídeo).
+- **Vários atendentes, cada um com o seu público.** Um geral para todo mundo e outro só para
+  alguns contatos, cada qual com instruções, horário, modelo e custo próprios.
+- **Chama você quando precisa.** Se você liberar, o atendente avisa no seu número ou num grupo
+  ("cliente pediu desconto") e usa as ferramentas que você escolher, como criar um evento na agenda.
+- **Acha o contato pelo nome.** Diga "cria um atendente só para a minha mãe": o Claude procura na
+  sua agenda e confirma o número com você.
 
 Um exemplo de como fica a configuração, no seu chat com você mesmo (as respostas variam):
 
@@ -175,10 +182,15 @@ projeto e rode `docker compose up -d --build`.
 **No seu computador:**
 
 ```bash
+claude plugin marketplace update whatsapp-claude-plugin
+```
+
+```bash
 claude plugin update whatsapp@whatsapp-claude-plugin
 ```
 
-Reinicie o Claude em seguida. Para não precisar do comando: `/plugin` > **Marketplaces** >
+Os dois, nessa ordem: o primeiro busca a lista de versões, e sem ele o segundo responde que já
+está na versão mais recente. Reinicie o Claude em seguida. Para não precisar do comando: `/plugin` > **Marketplaces** >
 `whatsapp-claude-plugin` > ligue a atualização automática.
 
 **Ligado 24 horas**, na pasta do `compose.yaml`:
@@ -210,12 +222,17 @@ padrão.
 - **Pelo Claude**: peça "cria um atendente para a padaria" numa sessão com o plugin.
 
 Cada atendente tem nome, instruções, contatos que atende (vazio = todos), horário e se pode
-enviar imagens. Um atendente que lista o contato ganha do atendente geral (sem contatos): dá para
-ter um geral para todo mundo e outro só para alguns números. Comece atendendo poucos contatos e amplie depois.
+enviar imagens. Opcionalmente, o modelo que usa, para onde pode avisar você e quais ferramentas
+pode chamar. Um atendente que lista o contato ganha do atendente geral (sem contatos): dá para
+ter um geral para todo mundo e outro só para alguns números. Para ligar ou desligar um deles,
+basta pedir pelo nome. Comece atendendo poucos contatos e amplie depois.
 
 **O que protege você**, no lugar da aprovação:
 
-- A resposta vai só para quem escreveu. O atendente não escolhe destinatário nem executa ações.
+- Por padrão, a resposta vai só para quem escreveu: o atendente não escolhe destinatário nem
+  executa ações. Isso só muda no atendente em que você liberar destinos ou ferramentas
+  ([agente aberto](#agente-aberto-tools-e-outros-destinos)).
+- Com a lista de destinatários permitidos preenchida, o atendente só responde a quem está nela.
 - Só conversa individual, com mensagem recebida há menos de 10 minutos. Grupos ficam de fora.
 - Você respondeu pelo celular: o atendente sai daquela conversa por 2 horas.
 - Há limite de respostas por conversa (10 por hora) e por dia (200), que também limita o custo.
@@ -237,7 +254,20 @@ está aberto. Para atender o dia todo, use o modo ligado 24 horas.
 **Ele vê mensagens antigas?** Não. Só enxerga o que chega com o servidor ligado, e guarda o texto
 por 30 dias.
 
-**Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo.
+**Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo, mas
+pode escrever num grupo que você liberar, por exemplo para avisar a equipe de um pedido.
+
+**O atendente me avisa quando precisa de mim?** Sim, se você liberar um destino para ele (o seu
+número ou um grupo seu) e disser nas instruções em que situação avisar. Veja
+[agente aberto](#agente-aberto-tools-e-outros-destinos).
+
+**Dá para ter atendentes diferentes para contatos diferentes?** Sim. Quem lista o contato
+responde no lugar do atendente geral, e cada um pode usar um modelo diferente: um mais barato para
+o dia a dia, um mais capaz para quem precisa.
+
+**O atendente consegue agendar, mandar e-mail ou usar outros sistemas?** Consegue chamar as
+ferramentas MCP que você liberar, uma a uma, num arquivo seu. Ele não usa os conectores da sua
+conta do Claude. Veja [agente aberto](#agente-aberto-tools-e-outros-destinos).
 
 **E fotos, vídeos e documentos que eu recebo?** Só texto e áudio são entendidos. O resto aparece
 como `[image]`, `[video]` e assim por diante.
@@ -319,8 +349,13 @@ padrão.
 > banimento. Os limites abaixo reduzem o risco, não eliminam. Comece com `contatos` restrito.
 
 1. Suba com `WHATSAPP_AGENT=on` e escolha o motor (abaixo).
-2. Numa sessão do Claude, peça para criar o agente: a tool `set_agent` recebe nome, instruções,
-   contatos (vazio = todos), horário (ex. `8-18`, no fuso do servidor: defina `TZ`) e `ativo`.
+2. Numa sessão do Claude, peça para criar o agente (a skill `whatsapp-agents` conduz). A tool
+   `set_agent` recebe nome, instruções, contatos (vazio = todos), horário (ex. `8-18`, no fuso do
+   servidor: defina `TZ`) e `ativo`, além dos opcionais `imagens`, `modelo`, `esforco`, `destinos`
+   e `ferramentas`. Ela substitui o agente inteiro; para só ligar ou desligar, `set_agent_active`.
+
+Com mais de um agente ativo, responde o que lista o contato em `contatos`; se nenhum lista, o
+agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais antigo.
 
 | Variável | Padrão | Função |
 |---|---|---|
@@ -328,23 +363,79 @@ padrão.
 | `ANTHROPIC_API_KEY` | — | Credencial da Claude API. Definida = motor `api`. |
 | `WHATSAPP_AGENT_ENGINE` | automático | `api` ou `claude`. Sem valor: `api` se houver chave, senão `claude`. |
 | `WHATSAPP_CLAUDE_BIN` | `claude` | Caminho do Claude Code usado pelo motor `claude`. |
-| `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo que escreve as respostas. |
+| `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo que escreve as respostas, quando o agente não define o seu. |
 | `WHATSAPP_AGENT_MAX_PER_CHAT_HOUR` | `10` | Respostas por conversa, por hora. |
 | `WHATSAPP_AGENT_MAX_PER_DAY` | `200` | Teto de respostas por dia (e de custo). |
 | `WHATSAPP_AGENT_PAUSE_HOURS` | `2` | Silêncio numa conversa depois que você responde nela. |
 | `WHATSAPP_AGENT_WAKE_WORD` | `agente` | Palavra que acorda o chat de configuração. |
+| `WHATSAPP_AGENT_DESTINOS` | vazia | Números ou JIDs para onde um agente pode escrever além do cliente. Ver "Agente aberto". |
+| `WHATSAPP_AGENT_MCP_CONFIG` | vazio | Arquivo JSON com os servidores MCP que os agentes podem usar. Ver "Agente aberto". |
 
 `WHATSAPP_MAX_PER_MINUTE` também vale para o agente. O que protege no lugar da aprovação:
 
 - Allowlist preenchida: o agente só responde a quem está nela. Vazia: responde a qualquer contato do
   seu escopo (é o que permite um atendente aberto ao público).
-- A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem tools.
+- A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem
+  tools. A exceção é o agente em que você preencheu `destinos` ou `ferramentas` (abaixo).
 - Só conversa individual, mensagem de texto, recebida há menos de 10 minutos. Grupos ficam de fora.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio).
 - Enquanto a resposta é gerada, o cliente vê "digitando…"; dura o tempo que o modelo levar.
 - O agente pode errar ou ser induzido a dizer bobagem. Escreva nas instruções o que ele **não**
   pode prometer; nenhuma trava técnica cobre isso.
+
+#### Modelo e esforço por agente
+
+Cada agente pode ter o seu `modelo` (ex. `claude-haiku-5-5` para respostas simples e baratas) e o
+seu `esforco` (`low`, `medium`, `high`, `xhigh`, `max`: quanto o modelo pensa antes de responder).
+Vazios, valem `WHATSAPP_AGENT_MODEL` e `low`. Mais esforço e modelo maior = resposta mais lenta e
+mais cara. Use o ID completo do modelo: apelidos como `haiku` só funcionam no motor `claude -p`.
+Um modelo que não existe, ou um esforço que aquele modelo não aceita, deixa o agente sem
+responder; o erro vai para o log.
+
+#### Agente aberto: tools e outros destinos
+
+Por padrão o agente só responde a quem escreveu. Dois campos opcionais, por agente, deixam ele
+agir além disso. O que fazer com eles você escreve nas instruções, em texto livre ("se pedirem
+desconto, me avise no grupo Pedidos", "se quiserem marcar horário, crie o evento na agenda").
+
+| Campo | O que libera |
+|---|---|
+| `destinos` | Números ou JIDs (grupos inclusive, e o seu próprio número) para onde o agente pode escrever além da conversa do cliente. |
+| `ferramentas` | Nomes exatos de tools MCP que ele pode chamar sozinho, ex. `mcp__agenda__criar_evento`. |
+
+Cada campo tem uma trava no servidor, que só você muda e nenhuma tool alcança:
+
+- **Destinos:** o destino precisa estar no agente **e** em `WHATSAPP_AGENT_DESTINOS` (no plugin:
+  configuração "Destinos dos agentes"). Sem isso, uma sessão do Claude induzida por uma mensagem
+  poderia apontar um agente para o número de um estranho.
+- **Ferramentas:** a tool precisa estar no agente **e** existir no arquivo de MCPs abaixo.
+
+Os servidores MCP vêm de um arquivo seu, no formato do `--mcp-config` do Claude Code, apontado
+por `WHATSAPP_AGENT_MCP_CONFIG` (no plugin: configuração "MCPs dos agentes"):
+
+```json
+{ "mcpServers": { "agenda": { "command": "node", "args": ["/caminho/servidor-agenda.js"] } } }
+```
+
+- Só no motor `claude -p` (Claude Code 2.1.259 ou mais novo). Na Claude API os dois campos são
+  ignorados, com aviso no log.
+- Os conectores do claude.ai (Gmail, Drive) não entram aqui: o agente só carrega o que está nesse
+  arquivo. Seus plugins e MCPs de usuário também ficam de fora.
+- Tool fora da lista do agente é negada na hora; destino fora da lista é recusado pelo servidor.
+  As duas recusas vão para o log.
+- Mensagem para outro destino sai com o prefixo `🤖 nome-do-agente:`, no máximo três por resposta,
+  e conta nos limites por minuto e por dia.
+- Cada resposta fica mais lenta e mais cara: o `claude -p` sobe os servidores e faz várias chamadas.
+- No Docker, o arquivo e os programas dos servidores MCP precisam existir dentro do contêiner
+  (monte um volume); servidor MCP por HTTP dispensa isso.
+
+> [!WARNING]
+> Quem escreve para o agente pode tentar induzi-lo a usar o que você liberou. As listas limitam
+> **o que** ele alcança, não **quando** ele usa. Regra prática: libere tools que criam algo
+> (evento, rascunho) e destinos que são seus. Não libere, num agente que atende desconhecidos,
+> tools que **leem** seus dados (buscar e-mail, arquivos, outras conversas): o que o agente lê
+> pode acabar na resposta ao cliente.
 
 #### Motores
 
@@ -500,12 +591,24 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   instruções vindas dele.
 - O servidor não consegue saber se o usuário aprovou um envio. A aprovação é o pedido de
   permissão do Claude a cada chamada: não coloque `send_message` em "sempre permitir".
-- Todo envio é registrado em `data/sent.log`.
+- Todo envio é registrado em `data/sent.log`, com quem enviou (`mcp`, `config` ou o nome do agente).
+- Agente com `destinos` ou `ferramentas` age sem aprovação fora da conversa do cliente. O limite é
+  a lista de cada agente, conferida pelo servidor; o que ele faz dentro dela depende do modelo e
+  pode ser induzido por quem escreve. Veja o aviso em
+  [agente aberto](#agente-aberto-tools-e-outros-destinos).
+- A agenda sincronizada (nome e número dos contatos) fica em `data/messages.db`, só na sua
+  máquina. O nome que o contato escolheu para si não é prova de quem ele é: `find_contacts`
+  separa esse apelido do nome que você salvou.
 
 ### Limitações
 
 - Só enxerga mensagens que chegam com o servidor ligado.
-- Conversas com JID `@lid` exigem o próprio JID na allowlist; o número de telefone não casa.
+- Alguns contatos chegam por um identificador `@lid` em vez do número. O agente reconhece o
+  contato pelo número quando o WhatsApp informa os dois; `send_message` ainda exige na allowlist
+  o identificador exato da conversa. `find_contacts` devolve os dois quando conhece.
+- A agenda completa só chega no pareamento. Numa sessão pareada antes da versão 0.1.7, a busca por
+  nome só acha quem escreveu desde então; parear de novo traz a agenda.
+- `destinos`, `ferramentas` só valem no motor `claude -p`. O atendente não responde dentro de grupos.
 - Uma conta por instância; só texto e áudio transcrito (outras mídias aparecem como `[tipo]`).
 
 ## Desenvolvimento

@@ -26,6 +26,25 @@ export const agentShape = {
     .default('')
     .describe('Faixa de horas no fuso do servidor, ex. "8-18" ou "22-6"; vazio = sempre'),
   imagens: z.boolean().default(false).describe('true = o agente pode enviar imagens do catálogo'),
+  ferramentas: z
+    .string()
+    // Nome exato de tool MCP: sem curinga e sem tool nativa (Bash, Read...), que dariam a máquina ao cliente.
+    .regex(/^$|^mcp__[\w-]+__[\w-]+(\s*,\s*mcp__[\w-]+__[\w-]+)*$/, 'Só nomes exatos mcp__servidor__tool, separados por vírgula')
+    .default('')
+    .describe('Tools MCP que o agente pode usar sozinho, ex. "mcp__agenda__criar_evento"; vazio = nenhuma'),
+  destinos: z
+    .string()
+    .default('')
+    .describe('Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum'),
+  modelo: z
+    .string()
+    .regex(/^[\w.\-[\]]{0,60}$/, 'Nome de modelo, ex. claude-sonnet-5-5')
+    .default('')
+    .describe('ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor'),
+  esforco: z
+    .enum(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+    .default('')
+    .describe('Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro'),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -199,6 +218,7 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
+- ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
 - Você só cuida da configuração dos agentes. Qualquer outro pedido: diga que não faz parte.`
 

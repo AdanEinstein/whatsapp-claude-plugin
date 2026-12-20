@@ -29,6 +29,10 @@ export const config = {
   /** Quem gera as respostas: 'api' (Claude API, com chave) ou 'claude' (`claude -p`, login do Claude Code). */
   agentEngine: env.WHATSAPP_AGENT_ENGINE || (env.ANTHROPIC_API_KEY ? 'api' : 'claude'),
   claudeBin: env.WHATSAPP_CLAUDE_BIN || 'claude',
+  /** Arquivo JSON com os servidores MCP que os agentes podem usar (formato do `--mcp-config`). Vazio = nenhum. */
+  agentMcpConfig: env.WHATSAPP_AGENT_MCP_CONFIG ?? '',
+  /** Teto do servidor para o campo `destinos` dos agentes: números ou JIDs, separados por vírgula. Vazia = nenhum. */
+  agentTargets: (env.WHATSAPP_AGENT_DESTINOS ?? '').split(','),
   agentPerChatHour: positiveInt('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10),
   agentPerDay: positiveInt('WHATSAPP_AGENT_MAX_PER_DAY', 200),
   /** Horas em silêncio num chat depois que o dono responde nele. */

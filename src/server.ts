@@ -1,5 +1,6 @@
 // Ponto de entrada. Roda direto, sem build: `node src/server.ts` (Node >= 23.6).
 // Sem PORT: MCP por stdio (plugin local). Com PORT: MCP por HTTP (nuvem).
+import { existsSync } from 'node:fs'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from './config.ts'
 import { startHttp } from './http.ts'
@@ -24,6 +25,8 @@ if (config.port === undefined) {
 
 if (config.agentEnabled) {
   const viaCli = config.agentEngine === 'claude'
+  if (config.agentMcpConfig && !existsSync(config.agentMcpConfig))
+    logger.warn(`WHATSAPP_AGENT_MCP_CONFIG aponta para ${config.agentMcpConfig}, que não existe: agentes com ferramentas vão falhar`)
   const runner = makeAgentRunner({
     agents: store.agents,
     history: (chat) => store.read(chat, 20),
@@ -35,6 +38,7 @@ if (config.agentEnabled) {
     perMinute: config.maxPerMinute,
     perDay: config.agentPerDay,
     allowlist: config.allowlist,
+    targets: config.agentTargets,
     typing: setTyping,
     images: {
       list: store.images,

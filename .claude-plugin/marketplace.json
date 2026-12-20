@@ -7,7 +7,7 @@
     {
       "name": "whatsapp",
       "source": "./",
-      "description": "Lê e responde mensagens do WhatsApp, com agentes autônomos opcionais.",
+      "description": "Lê e responde mensagens do WhatsApp com a sua aprovação, com atendentes automáticos com IA (agentes) opcionais.",
       "displayName": "WhatsApp Claude Plugin",
       "author": {
         "name": "AdanEinstein",

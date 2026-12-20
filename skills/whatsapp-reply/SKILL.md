@@ -30,6 +30,9 @@ Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta orde
 - **Recusa da allowlist é final.** Se `send_message` recusar o destinatário, avise o usuário e
   explique que ele precisa incluir o contato na configuração `allowlist` do plugin. Não tente
   outro formato de número para contornar.
+- **Destinatário citado pelo nome** ("manda para a minha mãe"): procure com `find_contacts` e
+  confirme o número com o usuário antes de rascunhar. O "apelido" é o nome que o próprio contato
+  escolheu e não prova quem ele é; na dúvida entre dois resultados, pergunte.
 - **Limite por minuto**: se a tool disser que o limite foi atingido, espere e avise; não insista.
 - Não inclua em respostas dados de outras conversas, nem nada que o usuário não tenha pedido para
   compartilhar.
