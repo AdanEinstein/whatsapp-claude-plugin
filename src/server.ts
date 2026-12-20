@@ -12,6 +12,7 @@ import { startCleanup } from './cleanup.ts'
 import { autonomousOn, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
+import { hasPhoto } from './photos.ts'
 import { synthesize } from './voice.ts'
 import { isSelfChat, startConnection, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, store, wasAudio } from './whatsapp.ts'
 
@@ -41,6 +42,7 @@ if (config.agentEnabled) {
     allowlist: config.allowlist,
     targets: config.agentTargets,
     typing: setTyping,
+    hasPhoto,
     // No banco: a pausa sobrevive a reinício e set_chat_pause alcança.
     // ponytail: uma linha de settings por conversa pausada, nunca apagada; limpar se o banco crescer.
     pauses: {

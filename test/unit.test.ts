@@ -10,7 +10,8 @@ import { agentShape, agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeC
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
-import { applyConfig, claudeArgs, openRules, transcript } from '../src/claude-cli.ts'
+import { applyConfig, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
+import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
 import { synthesize } from '../src/voice.ts'
@@ -27,8 +28,8 @@ const msg = (id: string, ts: number, text: string, fromMe = false, chat = CHAT) 
 
 test('messageText extrai texto, rotula mídia e ignora mensagens de protocolo', () => {
   assert.equal(messageText({ message: { extendedTextMessage: { text: 'x' } } }), 'x')
-  assert.equal(messageText({ message: { imageMessage: { caption: 'legenda' } } }), 'legenda')
-  assert.equal(messageText({ message: { imageMessage: {} } }), '[image]')
+  assert.equal(messageText({ message: { imageMessage: { caption: 'legenda' } } }), '[imagem] legenda')
+  assert.equal(messageText({ message: { imageMessage: {} } }), '[imagem]')
   assert.equal(messageText({ message: { protocolMessage: {} } }), undefined)
   assert.equal(messageText({ message: null }), undefined)
 })
@@ -902,4 +903,59 @@ test('faxina: sweep só apaga o que foi nomeado e já é velho', async (t) => {
   assert.equal(await sweep(dir, (path) => path !== catalog, 86_400_000), 1)
   assert.deepEqual([catalog, orphan, fresh].map((p) => existsSync(p)), [true, false, true])
   assert.equal(await sweep(join(dir, 'nao-existe'), () => true, 0), 0)
+})
+
+test('fotos: só JPEG recente de cliente vai para o disco, e o agente carrega as 3 mais novas', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-fotos-'))
+  const now = 1_000_000_000
+  const photo = (id: string, over: object = {}, key: object = {}) =>
+    ({
+      key: { remoteJid: CHAT, id, fromMe: false, ...key },
+      messageTimestamp: now / 1000,
+      message: { imageMessage: { mimetype: 'image/jpeg', ...over } },
+    }) as WAMessage
+  const download = async () => Buffer.from('jpeg')
+  await keepPhoto(photo('../../a1'), download, dir, now)
+  assert.ok(existsSync(join(dir, 'a1.jpg'))) // o id de quem mandou não escolhe a pasta
+  await keepPhoto(photo('png', { mimetype: 'image/png' }), download, dir, now)
+  await keepPhoto(photo('unica', { viewOnce: true }), download, dir, now)
+  await keepPhoto(photo('minha', {}, { fromMe: true }), download, dir, now)
+  await keepPhoto(photo('grupo', {}, { remoteJid: 'x@g.us' }), download, dir, now)
+  await keepPhoto(photo('velha'), download, dir, now + 11 * 60_000)
+  await keepPhoto(photo('falhou'), async () => Promise.reject(new Error('rede')), dir, now) // não rejeita
+  await keepPhoto(photo('enorme'), async () => Buffer.alloc(4 * 1024 * 1024), dir, now)
+  assert.deepEqual(['png', 'unica', 'minha', 'grupo', 'velha', 'falhou', 'enorme'].filter((id) => hasPhoto(id, dir)), [])
+  for (const id of ['b2', 'c3', 'd4']) await keepPhoto(photo(id), download, dir, now)
+  const line = (id: string, texto: string, deMim = 0) => ({ id, deMim, remetente: CHAT, nome: null, ts: 1, texto })
+  const got = loadPhotos(
+    [line('a1', '[imagem]'), line('b2', '[imagem] olha'), line('x', 'oi'), line('c3', '[imagem]', 1), line('sumiu', '[imagem]'), line('d4', '[imagem]')],
+    dir,
+  )
+  // a1 fica fora do teto de 3; c3 é minha; `sumiu` não tem arquivo.
+  assert.deepEqual([...got.keys()], ['b2', 'd4'])
+  rmSync(dir, { recursive: true })
+})
+
+test('agente: foto sem legenda só é respondida quando o arquivo foi guardado', async (t) => {
+  const sem = harness(t)
+  sem.receive({ message: { imageMessage: {} } })
+  await sem.settle()
+  assert.equal(sem.sent.length, 0)
+  t.mock.timers.reset()
+  const com = harness(t, { hasPhoto: (id) => id === 'in1' })
+  com.receive({ message: { imageMessage: {} } })
+  await com.settle()
+  assert.deepEqual(com.sent.map((m) => m.text), ['re: [imagem]'])
+})
+
+test('claude -p: com foto a entrada e a saída viram stream-json, e o resultado é a linha `result`', () => {
+  const args = claudeArgs('sys', undefined, undefined, {}, true)
+  assert.equal(args[args.indexOf('--input-format') + 1], 'stream-json')
+  assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json')
+  assert.deepEqual(args.slice(args.indexOf('--tools'), args.indexOf('--tools') + 2), ['--tools', '']) // segue sem tool nenhuma
+  assert.ok(!claudeArgs('sys').includes('--input-format'))
+  assert.deepEqual(resultOf('{"result":"oi"}\n'), { result: 'oi' })
+  const stream = ['{"type":"assistant","message":{}}', '{"type":"result","result":"azul"}', '{"type":"system"}'].join('\n')
+  assert.deepEqual(resultOf(stream), { type: 'result', result: 'azul' })
+  assert.throws(() => resultOf('{"type":"assistant"}\n{"type":"system"}'))
 })

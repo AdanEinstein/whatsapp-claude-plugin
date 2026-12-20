@@ -274,8 +274,11 @@ o dia a dia, um mais capaz para quem precisa.
 ferramentas MCP que você liberar, uma a uma, num arquivo seu. Ele não usa os conectores da sua
 conta do Claude. Veja [agente aberto](#agente-aberto-tools-e-outros-destinos).
 
-**E fotos, vídeos e documentos que eu recebo?** Só texto e áudio são entendidos. O resto aparece
-como `[image]`, `[video]` e assim por diante.
+**E fotos, vídeos e documentos que eu recebo?** Texto, áudio e foto são entendidos. No modo
+autônomo o atendente enxerga a foto que o cliente manda numa conversa individual (as três mais
+recentes da conversa; foto de visualização única fica de fora). Ela fica um dia na pasta `inbox`
+dos dados e depois é apagada. Para o Claude da sua sessão ela aparece como `[imagem] legenda`; o
+resto aparece como `[video]`, `[document]` e assim por diante.
 
 **Meus áudios vão para algum lugar?** Não. A transcrição roda na sua máquina e o áudio é apagado
 em seguida. O que sai para o Claude é o texto.

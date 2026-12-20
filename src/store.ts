@@ -28,10 +28,11 @@ export function innerContent(m: Pick<WAMessage, 'message'>) {
 export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
   const inner = innerContent(m)
   if (!inner) return undefined
+  // Foto leva o marcador mesmo com legenda: é por ele que o agente sabe que veio uma imagem.
+  if (inner.imageMessage) return `[imagem] ${inner.imageMessage.caption ?? ''}`.trim()
   const text =
     inner.conversation ??
     inner.extendedTextMessage?.text ??
-    inner.imageMessage?.caption ??
     inner.videoMessage?.caption ??
     inner.documentMessage?.caption
   if (text) return text

@@ -51,9 +51,11 @@ export async function cleanup(d: Deps): Promise<void> {
   // Imagem deixada em media/ e nunca posta no catálogo (ou tirada dele) sai depois de um dia.
   const inCatalog = new Set(d.catalogFiles())
   const orphans = await sweep(join(d.dataDir, 'media'), (path) => !inCatalog.has(path), DAY_MS)
+  // Fotos recebidas: o agente só responde a mensagem recente, um dia de contexto basta.
+  const photos = await sweep(join(d.dataDir, 'inbox'), () => true, DAY_MS)
   // Pastas de áudio que sobraram de um processo morto no meio da transcrição.
   const audio = await sweep(tmpdir(), (_path, name) => name.startsWith('wa-audio-'), 3_600_000)
-  if (messages || orphans || audio) logger.info({ messages, orphans, audio }, 'faxina: itens antigos removidos')
+  if (messages || orphans || photos || audio) logger.info({ messages, orphans, photos, audio }, 'faxina: itens antigos removidos')
 }
 
 /** Faxina agora e a cada 24 h; o timer não segura o processo aberto. */

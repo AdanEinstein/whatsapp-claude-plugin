@@ -6,6 +6,7 @@ import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, 
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { openStore, type ContactInput } from './store.ts'
+import { keepPhoto } from './photos.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -95,6 +96,8 @@ export async function connect(): Promise<void> {
     const messages = withTranscript
       ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
       : raw
+    // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
+    if (config.agentEnabled) await Promise.all(raw.map((m) => keepPhoto(m, (x) => downloadMediaMessage(x, 'buffer', {}))))
     saveAll(messages, type === 'notify')
     try {
       upsertHook?.(messages, type === 'notify')
