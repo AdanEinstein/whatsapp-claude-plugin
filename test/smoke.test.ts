@@ -23,6 +23,7 @@ const TOOLS = [
   'send_message',
   'set_agent',
   'set_agent_active',
+  'whatsapp_config',
   'whatsapp_login_qr',
   'whatsapp_status',
 ]
@@ -44,11 +45,17 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
       new StdioClientTransport({
         command: process.execPath,
         args: [SERVER],
-        env: cleanEnv({ WHATSAPP_DATA_DIR: dir }),
+        env: cleanEnv({ WHATSAPP_DATA_DIR: dir, ANTHROPIC_API_KEY: 'sk-segredo-de-teste', WHATSAPP_ALLOWLIST: ' 5511900000001 ,' }),
       }),
     )
     const names = (await client.listTools()).tools.map((t) => t.name).sort()
     assert.deepEqual(names, TOOLS)
+
+    // A configuração é mostrada sem segredo: a chave vira só "definida".
+    const shown = firstText(await call(client, 'whatsapp_config'))
+    assert.ok(!shown.includes('sk-segredo-de-teste'), 'a chave da API não pode aparecer')
+    const cfg = JSON.parse(shown)
+    assert.deepEqual([cfg.destinatariosPermitidos, cfg.modoAutonomo.chaveDaClaudeApiDefinida, cfg.modoAutonomo.motor], [['5511900000001'], true, 'api'])
 
     assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
     // Store vazio, e a resposta vem com o rótulo de dado não confiável.

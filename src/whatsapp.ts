@@ -53,6 +53,25 @@ export const setUpsertHook = (hook: UpsertHook): void => {
   upsertHook = hook
 }
 
+/**
+ * A agenda (o nome que o dono salvou em cada contato) vem numa coleção de sincronização que o
+ * Baileys só baixa inteira no pareamento. Sessão pareada antes de o servidor guardar contatos
+ * nunca a recebeu: aqui a versão guardada dessa coleção é zerada e ela é pedida de novo, o que faz
+ * o WhatsApp mandar tudo e disparar `contacts.upsert`. Uma vez por banco; falhou, tenta na próxima
+ * conexão.
+ */
+async function syncContactsOnce(s: ReturnType<typeof makeWASocket>): Promise<void> {
+  if (store.setting('contactsSynced')) return
+  try {
+    await s.authState.keys.set({ 'app-state-sync-version': { critical_unblock_low: null } })
+    await s.resyncAppState(['critical_unblock_low'], true)
+    store.setSetting('contactsSynced', '1')
+    logger.warn('agenda de contatos sincronizada')
+  } catch (e) {
+    logger.error(e)
+  }
+}
+
 const reconnect = () => connect().catch((e) => logger.error(e))
 
 export async function connect(): Promise<void> {
@@ -103,6 +122,7 @@ export async function connect(): Promise<void> {
       qr = undefined
       lastError = undefined
       status = 'conectado'
+      void syncContactsOnce(s)
       void rm(join(config.dataDir, 'qr.png'), { force: true }) // QR já usado não fica em disco
     }
     if (u.connection === 'close') {

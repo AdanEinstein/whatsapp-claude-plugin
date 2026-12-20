@@ -111,11 +111,16 @@ Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo
    No **Claude Desktop**: aba Code, numa sessão local, botão **+** para instalar plugins, e
    escolha `whatsapp`.
 
-2. Na instalação o Claude pergunta três coisas:
+2. Na instalação o Claude pergunta:
    - **Destinatários permitidos**: os números para os quais ele pode enviar, com DDI
      (`5511999998888`). Vazio, ele só lê.
    - **Modo autônomo**: escreva `on` para ligar o atendente automático.
    - **Chave da Claude API**: opcional.
+   - **Destinos dos agentes** e **MCPs dos agentes**: opcionais, só para o
+     [agente aberto](#agente-aberto-tools-e-outros-destinos).
+
+   Para rever ou mudar depois, peça ao Claude "como está a configuração do WhatsApp?": a skill
+   `whatsapp-config` mostra o que está valendo e diz onde alterar.
 
 3. Abra o Claude e chame `/whatsapp:whatsapp-reply`, ou peça "conecta meu WhatsApp". Ele mostra
    um QR code: no celular, abra **WhatsApp > Dispositivos conectados > Conectar dispositivo** e
@@ -569,6 +574,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | Tool | Função |
 |---|---|
 | `whatsapp_status` | Estado da conexão. |
+| `whatsapp_config` | Configuração em uso, sem segredos. Só leitura. |
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
 | `list_unread_chats` | Conversas com mensagens não lidas. |
 | `read_messages` | Últimas mensagens de uma conversa. |
@@ -606,8 +612,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 - Alguns contatos chegam por um identificador `@lid` em vez do número. O agente reconhece o
   contato pelo número quando o WhatsApp informa os dois; `send_message` ainda exige na allowlist
   o identificador exato da conversa. `find_contacts` devolve os dois quando conhece.
-- A agenda completa só chega no pareamento. Numa sessão pareada antes da versão 0.1.7, a busca por
-  nome só acha quem escreveu desde então; parear de novo traz a agenda.
+- A agenda é pedida ao WhatsApp uma vez, na primeira conexão (a partir da 0.2.1; antes só vinha
+  no pareamento). Contato novo ou renomeado chega sozinho depois. Se a busca por nome não achar
+  alguém que está na sua agenda, veja o log do servidor; parear de novo também traz tudo.
 - `destinos`, `ferramentas` só valem no motor `claude -p`. O atendente não responde dentro de grupos.
 - Uma conta por instância; só texto e áudio transcrito (outras mídias aparecem como `[tipo]`).
 
@@ -637,7 +644,7 @@ src/
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
   voice.ts        texto para mensagem de voz, via servidor de fala externo
 test/          unit.test.ts, smoke.test.ts
-skills/        skills whatsapp-reply e whatsapp-agents
+skills/        skills whatsapp-reply, whatsapp-agents e whatsapp-config
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)
 docs/          plano e histórico de decisões
 ```

@@ -40,6 +40,45 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'whatsapp_config',
+    {
+      description:
+        'Configuração em uso neste servidor, lida das variáveis de ambiente na subida: modo, motor, listas, ' +
+        'limites, áudio e voz. Segredos (chave de API, senha HTTP) aparecem só como definidos ou não. Nada aqui ' +
+        'muda por tool: o usuário altera na configuração do plugin ou no .env e reinicia.',
+    },
+    async () => {
+      const items = (l: readonly string[]) => l.map((s) => s.trim()).filter(Boolean)
+      return text(
+        JSON.stringify({
+          versao: serverInfo.version,
+          modo: config.port === undefined ? 'plugin local (stdio)' : `24 horas (HTTP na porta ${config.port})`,
+          pastaDeDados: config.dataDir,
+          destinatariosPermitidos: items(config.allowlist),
+          enviosPorMinuto: config.maxPerMinute,
+          modoAutonomo: {
+            ligado: config.agentEnabled,
+            motor: config.agentEngine,
+            modeloPadrao: config.agentModel,
+            chaveDaClaudeApiDefinida: !!process.env.ANTHROPIC_API_KEY,
+            respostasPorConversaPorHora: config.agentPerChatHour,
+            respostasPorDia: config.agentPerDay,
+            horasDePausaQuandoODonoResponde: config.agentPauseHours,
+            palavraDeChamada: config.agentWakeWord,
+            destinosDosAgentes: items(config.agentTargets),
+            arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
+          },
+          audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
+          voz: { ligada: !!(config.ttsUrl && config.ttsVoice), voz: config.ttsVoice || null },
+          retencaoDeMensagensEmDias: config.retentionDays,
+          maximoDeImagensNoCatalogo: config.maxImages,
+          senhaHttpDefinida: !!config.httpToken,
+        }),
+      )
+    },
+  )
+
+  server.registerTool(
     'whatsapp_login_qr',
     {
       description:
