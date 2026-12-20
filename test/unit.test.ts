@@ -969,3 +969,9 @@ test('agente: resposta separada por --- vira vários envios, com teto', () => {
   assert.equal(doze.at(-1), 'm9\n\nm10\n\nm11')
   assert.deepEqual(splitParts(''), [])
 })
+
+test('agente: a frase de "não sei" é das instruções do dono, com padrão quando elas se calam', () => {
+  const p = systemPrompt({ nome: 'x', instrucoes: 'Se não souber, diga "depois te falo".' } as never)
+  assert.match(p, /faça o que as instruções do dono mandam para esse caso; se elas não disserem nada, diga que uma pessoa responde em breve/)
+  assert.match(p, /Não invente preço, prazo nem promessa/)
+})
