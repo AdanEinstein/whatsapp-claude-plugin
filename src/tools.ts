@@ -6,7 +6,7 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { activeShape, agentShape, setAgentActive } from './config-chat.ts'
+import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, setAgentActive } from './config-chat.ts'
 import { loadImage, makeSendGuard } from './guard.ts'
 import { connect, getState, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
 
@@ -27,6 +27,11 @@ const untrusted = (data: unknown) =>
   )
 
 /** Em HTTP stateless cada requisição recebe um McpServer novo; por isso é uma fábrica. */
+const offNote = () =>
+  config.agentEnabled
+    ? ' O modo autônomo está desligado (set_autonomous_mode liga).'
+    : ' O modo autônomo não está permitido no servidor (WHATSAPP_AGENT=on libera).'
+
 export function buildServer(): McpServer {
   const server = new McpServer(serverInfo)
 
@@ -57,14 +62,15 @@ export function buildServer(): McpServer {
           destinatariosPermitidos: items(config.allowlist),
           enviosPorMinuto: config.maxPerMinute,
           modoAutonomo: {
-            ligado: config.agentEnabled,
+            ligado: autonomousOn(store),
+            permitidoNoServidor: config.agentEnabled,
             motor: config.agentEngine,
             modeloPadrao: config.agentModel,
             chaveDaClaudeApiDefinida: !!process.env.ANTHROPIC_API_KEY,
             respostasPorConversaPorHora: config.agentPerChatHour,
             respostasPorDia: config.agentPerDay,
             horasDePausaQuandoODonoResponde: config.agentPauseHours,
-            palavraDeChamada: config.agentWakeWord,
+            palavraDeChamada: assistantName(store),
             destinosDosAgentes: items(config.agentTargets),
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
@@ -250,13 +256,48 @@ export function buildServer(): McpServer {
     async () =>
       text(
         JSON.stringify({
-          modoAutonomoLigado: config.agentEnabled,
+          modoAutonomoLigado: autonomousOn(store),
           motor: config.agentEngine,
           mcpDosAgentesConfigurado: !!config.agentMcpConfig,
           destinosPermitidosNoServidor: config.agentTargets.map((s) => s.trim()).filter(Boolean),
           agentes: store.agents(),
         }),
       ),
+  )
+
+  server.registerTool(
+    'set_autonomous_mode',
+    {
+      description:
+        'Liga ou desliga o modo autônomo inteiro, na hora e sem reiniciar. Desligado, nenhum agente responde. ' +
+        'Só liga se o servidor permitir (WHATSAPP_AGENT=on, que o usuário define fora daqui). Ligado, os agentes ' +
+        'ativos enviam mensagens sem aprovação humana: só ligue a pedido explícito do usuário.',
+      inputSchema: { ligado: z.boolean() },
+    },
+    async ({ ligado }) => {
+      if (ligado && !config.agentEnabled)
+        return fail(
+          'O modo autônomo não está permitido neste servidor. O usuário precisa escrever "on" em "Modo autônomo" na ' +
+            'configuração do plugin (WHATSAPP_AGENT=on) e reiniciar; depois disso dá para ligar e desligar por aqui.',
+        )
+      store.setSetting('autonomousOff', ligado ? '' : '1')
+      const ativos = store.agents().filter((a) => a.ativo).length
+      return text(ligado ? `Modo autônomo ligado. Agentes ativos: ${ativos}.` : 'Modo autônomo desligado. Nenhum agente responde até ligar de novo.')
+    },
+  )
+
+  server.registerTool(
+    'set_assistant_name',
+    {
+      description:
+        'Troca a palavra com que o dono chama o assistente de configuração no chat dele consigo mesmo ' +
+        '(padrão "agente"). Uma palavra só. A palavra padrão continua valendo.',
+      inputSchema: { nome: assistantNameShape },
+    },
+    async ({ nome }) => {
+      store.setSetting('assistantName', nome)
+      return text(`Agora o assistente atende por "${nome}".`)
+    },
   )
 
   server.registerTool(
@@ -271,7 +312,7 @@ export function buildServer(): McpServer {
     },
     async (a) => {
       store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
-      const off = a.ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''
+      const off = a.ativo && !autonomousOn(store) ? offNote() : ''
       return text(`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.${off}`)
     },
   )
@@ -287,7 +328,7 @@ export function buildServer(): McpServer {
     async ({ nome, ativo }) => {
       const done = setAgentActive(store, nome, ativo)
       if (!done) return fail(`Não existe agente "${nome}".`)
-      return text(done + (ativo && !config.agentEnabled ? ' O modo autônomo está desligado no servidor (WHATSAPP_AGENT=on liga).' : ''))
+      return text(done + (ativo && !autonomousOn(store) ? offNote() : ''))
     },
   )
 

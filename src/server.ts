@@ -9,7 +9,7 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
+import { autonomousOn, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
 import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { synthesize } from './voice.ts'
@@ -28,7 +28,8 @@ if (config.agentEnabled) {
   if (config.agentMcpConfig && !existsSync(config.agentMcpConfig))
     logger.warn(`WHATSAPP_AGENT_MCP_CONFIG aponta para ${config.agentMcpConfig}, que não existe: agentes com ferramentas vão falhar`)
   const runner = makeAgentRunner({
-    agents: store.agents,
+    // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
+    agents: () => (autonomousOn(store) ? store.agents() : []),
     history: (chat) => store.read(chat, 20),
     ask: viaCli ? cliReply : claudeReply,
     send: sendText,

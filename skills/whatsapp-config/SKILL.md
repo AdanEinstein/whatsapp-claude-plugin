@@ -6,8 +6,17 @@ description: Mostra e ajuda a ajustar a configuração geral do plugin do WhatsA
 # Configuração do plugin do WhatsApp
 
 A configuração vem de variáveis de ambiente, lidas uma vez quando o servidor sobe. **Nenhuma tool
-a altera**, de propósito: é o que impede uma mensagem recebida de mudar as travas. Seu papel é
+as altera**, de propósito: é o que impede uma mensagem recebida de mudar as travas. Seu papel é
 mostrar o estado, dizer exatamente o que mudar e onde, e conferir depois.
+
+Duas coisas você muda na hora, por tool, sem reiniciar:
+
+- **Ligar ou desligar o modo autônomo**: `set_autonomous_mode`. Desligar sempre funciona. Ligar só
+  funciona se o servidor permitir (`modoAutonomo.permitidoNoServidor` em `whatsapp_config`); se
+  não permitir, o usuário escreve `on` em "Modo autônomo" e reinicia, uma vez só.
+- **Renomear o assistente**: `set_assistant_name` troca a palavra com que o dono chama o
+  assistente de configuração no chat dele consigo mesmo (padrão `agente`). Uma palavra só, de 2 a
+  20 letras ou números. A palavra padrão continua valendo.
 
 Agentes (criar, ligar, instruções, contatos) são da skill `whatsapp-agents`. Ler e responder
 mensagens é da `whatsapp-reply`.
@@ -38,7 +47,7 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 | Campo na tela | Variável | Valor |
 |---|---|---|
 | Destinatários permitidos | `WHATSAPP_ALLOWLIST` | Números com DDI ou JIDs, separados por vírgula. |
-| Modo autônomo | `WHATSAPP_AGENT` | `on` liga. Qualquer outra coisa desliga. |
+| Modo autônomo | `WHATSAPP_AGENT` | `on` permite. Qualquer outra coisa proíbe, e aí nenhuma tool liga. |
 | Chave da Claude API | `ANTHROPIC_API_KEY` | Opcional. Com ela, o motor vira `api`. |
 | Destinos dos agentes | `WHATSAPP_AGENT_DESTINOS` | Números ou JIDs para onde um agente pode escrever além do cliente. |
 | MCPs dos agentes | `WHATSAPP_AGENT_MCP_CONFIG` | Caminho de um arquivo JSON de servidores MCP. |
@@ -78,7 +87,7 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 
 | Sintoma | Conferir |
 |---|---|
-| Agente não responde a ninguém | `modoAutonomo.ligado`; `whatsapp_status` conectado; agente `ativo` em `list_agents`; no plugin local, o Claude precisa estar aberto. |
+| Agente não responde a ninguém | `modoAutonomo.ligado` (se falso com `permitidoNoServidor` verdadeiro, foi desligado por `set_autonomous_mode`); `whatsapp_status` conectado; agente `ativo` em `list_agents`; no plugin local, o Claude precisa estar aberto. |
 | Agente não responde a um contato | Destinatários permitidos preenchidos sem esse contato; `contatos` e `horario` do agente; o dono respondeu ali há menos de `horasDePausaQuandoODonoResponde`; limite por conversa. |
 | `send_message` recusado | Número fora de `destinatariosPermitidos`, ou `enviosPorMinuto` atingido. |
 | Agente não avisa o dono nem o grupo | Destino fora de `destinosDosAgentes`; `motor` diferente de `claude`. |
@@ -90,7 +99,8 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 
 - **Segredo não se mostra nem se pede no chat.** Chave de API e senha HTTP aparecem na tool só
   como definidas ou não. O usuário as digita na tela do plugin ou no `.env`, nunca aqui.
-- **Ligar o modo autônomo é decisão do usuário.** Antes de orientar `on`, diga em uma frase que
+- **Ligar o modo autônomo é decisão do usuário.** Antes de chamar `set_autonomous_mode` com
+  `ligado: true` ou de orientar `on`, diga em uma frase que
   agentes ativos respondem sem aprovação e que resposta automática a desconhecidos é o uso que o
   WhatsApp pune com banimento.
 - **Afrouxar trava pede confirmação**: subir limites, esvaziar a lista de destinatários, incluir

@@ -77,6 +77,13 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
   ...new Set([assistantName(store), config.agentWakeWord]),
 ]
 
+/**
+ * Modo autônomo valendo agora. WHATSAPP_AGENT=on é o teto, que só o dono muda fora do alcance das
+ * tools; dentro dele, `set_autonomous_mode` pausa e retoma sem reiniciar.
+ */
+export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
+  config.agentEnabled && store.setting('autonomousOff') !== '1'
+
 export type ConfigDeps = {
   ask: (turns: Turn[]) => Promise<string | undefined>
   send: (chat: string, text: string) => Promise<unknown>

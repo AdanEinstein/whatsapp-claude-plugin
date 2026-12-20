@@ -364,7 +364,7 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
 
 | Variável | Padrão | Função |
 |---|---|---|
-| `WHATSAPP_AGENT` | ausente | `on` liga o modo autônomo; qualquer outro valor desliga tudo. |
+| `WHATSAPP_AGENT` | ausente | `on` liga o modo autônomo; qualquer outro valor desliga tudo. Com `on`, `set_autonomous_mode` pausa e retoma sem reiniciar. |
 | `ANTHROPIC_API_KEY` | — | Credencial da Claude API. Definida = motor `api`. |
 | `WHATSAPP_AGENT_ENGINE` | automático | `api` ou `claude`. Sem valor: `api` se houver chave, senão `claude`. |
 | `WHATSAPP_CLAUDE_BIN` | `claude` | Caminho do Claude Code usado pelo motor `claude`. |
@@ -575,6 +575,8 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 |---|---|
 | `whatsapp_status` | Estado da conexão. |
 | `whatsapp_config` | Configuração em uso, sem segredos. Só leitura. |
+| `set_autonomous_mode` | Liga ou desliga o modo autônomo na hora. Só liga se `WHATSAPP_AGENT=on`. |
+| `set_assistant_name` | Troca a palavra que chama o assistente de configuração (padrão `agente`). |
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
 | `list_unread_chats` | Conversas com mensagens não lidas. |
 | `read_messages` | Últimas mensagens de uma conversa. |
