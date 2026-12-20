@@ -30,7 +30,7 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
 | Campo | Valor |
 |---|---|
 | `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. |
-| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. |
+| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. |
 | `ativo` | `false` por padrão. `true` = já responde sozinho. |
 | `contatos` | Números com DDI ou JIDs separados por vírgula. Vazio = **todos** os contatos (ou todos da allowlist do plugin, se ela estiver preenchida). |
 | `horario` | Faixa de horas no fuso do servidor: `8-18` (até 17h59), `22-6` atravessa a meia-noite. Vazio = sempre. |

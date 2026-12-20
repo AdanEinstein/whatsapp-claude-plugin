@@ -242,6 +242,7 @@ basta pedir pelo nome. Comece atendendo poucos contatos e amplie depois.
 - Você respondeu pelo celular: o atendente sai daquela conversa por 30 minutos.
 - Há limite de respostas por conversa (10 por hora) e por dia (200), que também limita o custo.
 - Várias mensagens seguidas viram uma resposta só.
+- A resposta sai em uma mensagem. Se as instruções do agente pedirem ("mande em mensagens curtas separadas"), ele divide em até 10 envios.
 
 Detalhes e ajustes em [Modo autônomo](#modo-autônomo), na referência.
 

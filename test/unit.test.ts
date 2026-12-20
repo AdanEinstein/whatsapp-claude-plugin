@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, systemPrompt, type Deps } from '../src/agent.ts'
+import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
 import { agentShape, agentTools, assistantName, BOT_PREFIX, fixSpokenWake, makeConfigChat, setAgentActive, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
@@ -958,4 +958,14 @@ test('claude -p: com foto a entrada e a saída viram stream-json, e o resultado 
   const stream = ['{"type":"assistant","message":{}}', '{"type":"result","result":"azul"}', '{"type":"system"}'].join('\n')
   assert.deepEqual(resultOf(stream), { type: 'result', result: 'azul' })
   assert.throws(() => resultOf('{"type":"assistant"}\n{"type":"system"}'))
+})
+
+test('agente: resposta separada por --- vira vários envios, com teto', () => {
+  assert.deepEqual(splitParts('Oi!\n---\nTudo bem?'), ['Oi!', 'Tudo bem?'])
+  assert.deepEqual(splitParts('Um parágrafo.\n\nOutro, com --- no meio.'), ['Um parágrafo.\n\nOutro, com --- no meio.'])
+  assert.deepEqual(splitParts('a\n---\nb\n ---\nc\n---\n'), ['a', 'b', 'c'])
+  const doze = splitParts(Array.from({ length: 12 }, (_, i) => `m${i}`).join('\n---\n'))
+  assert.equal(doze.length, 10)
+  assert.equal(doze.at(-1), 'm9\n\nm10\n\nm11')
+  assert.deepEqual(splitParts(''), [])
 })
