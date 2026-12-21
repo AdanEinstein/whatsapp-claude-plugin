@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
-import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, setAgentActive, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
-import { applyConfig, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
+import { applyConfig, applyStatus, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
@@ -1004,4 +1004,55 @@ test('avisos: item com validade some na hora, lembrança fica, e todo agente rec
   assert.deepEqual(avisos(store), [])
   settings.avisos = 'texto solto de versão antiga'
   assert.deepEqual(avisos(store), [], 'valor ilegível não derruba o agente')
+})
+
+test('status: o dono publica, lista e apaga; limite diário, validade de 24 h e falha do WhatsApp', async () => {
+  const store = openStore(':memory:')
+  const posted: string[] = []
+  const removed: string[] = []
+  let n = 0
+  const wire = {
+    post: async (texto: string, imagem: string) => (posted.push(`${imagem}|${texto}`), `s${++n}`),
+    remove: async (id: string) => void removed.push(id),
+  }
+  const t0 = 1_800_000_000_000
+  assert.match(await publishStatus(store, wire, '  ', '', t0), /Nada publicado/)
+  assert.match(await publishStatus(store, wire, 'Fechado dia 24', '', t0), /publicado \(id s1\)/)
+  assert.match(await publishStatus(store, wire, 'Promoção', 'cardapio', t0), /s2/)
+  assert.deepEqual(posted, ['|Fechado dia 24', 'cardapio|Promoção'])
+  assert.deepEqual(statuses(store, t0).map((s) => s.texto), ['Fechado dia 24', '[imagem: cardapio] Promoção'])
+
+  assert.match(await removeStatus(store, wire, 'nao-existe', t0), /Não existe/)
+  assert.match(await removeStatus(store, wire, 's1', t0), /apagado/)
+  assert.deepEqual(removed, ['s1'], 'só apaga no WhatsApp o que foi publicado por aqui')
+  assert.deepEqual(statuses(store, t0).map((s) => s.id), ['s2'])
+
+  for (let i = 0; i < MAX_STATUS_PER_DAY - 1; i++) await publishStatus(store, wire, `x${i}`, '', t0)
+  const before = posted.length
+  assert.match(await publishStatus(store, wire, 'um a mais', '', t0), /Nada publicado/)
+  assert.equal(posted.length, before, 'acima do limite nada vai ao WhatsApp')
+  assert.deepEqual(statuses(store, t0 + 25 * 3_600_000), [], 'depois de 24 h sai da lista')
+
+  // Tools do chat de configuração: sem o fio do WhatsApp elas não existem; erro do envio vira texto.
+  assert.equal(agentTools(store).some((t) => t.name === 'publicar_status'), false)
+  const broken = { post: async () => Promise.reject(new Error('WhatsApp não conectado')), remove: wire.remove }
+  const publish = agentTools(openStore(':memory:'), broken).find((t) => t.name === 'publicar_status')!
+  assert.match(String(await publish.run({ texto: 'oi', imagem: '' } as never)), /Falhou: WhatsApp não conectado/)
+
+  // Motor claude -p: as ações vêm na saída JSON.
+  const cli = openStore(':memory:')
+  assert.match(await applyStatus({ resposta: 'ok', status_publicar: { texto: 'Voltamos às 14h' } }, cli, wire), /publicado/)
+  const [only] = statuses(cli)
+  assert.match(await applyStatus({ resposta: 'ok', status_apagar: [only!.id] }, cli, wire), /apagado/)
+  assert.equal(await applyStatus({ resposta: 'ok' }, cli, wire), '')
+  assert.deepEqual(statuses(cli), [])
+  store.close()
+})
+
+test('status: só quem o dono salvou na agenda recebe', () => {
+  const s = openStore(':memory:')
+  s.saveContact({ id: '5511900000001@s.whatsapp.net', name: 'Ana' })
+  s.saveContact({ id: '5511900000002@s.whatsapp.net', notify: 'desconhecido' })
+  assert.deepEqual(s.agendaJids(), ['5511900000001@s.whatsapp.net'])
+  s.close()
 })

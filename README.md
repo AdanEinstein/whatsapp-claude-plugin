@@ -495,6 +495,11 @@ Claude nem respondido.
 pode ser trocado de novo do mesmo jeito. `agente` continua valendo, para quem esquecer o nome; essa
 palavra padrão muda em `WHATSAPP_AGENT_WAKE_WORD`.
 
+**Status (stories).** Peça `agente, posta no status: fechado dia 24` e ele publica no seu Status,
+para os contatos da sua agenda, por 24 horas. Também lista e apaga (`agente, apaga o status de
+hoje`). Imagem, só do catálogo, pelo nome. Ele só enxerga o que foi publicado por aqui, e no máximo
+5 ficam no ar ao mesmo tempo. Só você publica: os agentes que atendem clientes não alcançam o Status.
+
 **Avisos e lembranças.** Conte ao assistente, em texto livre, o que os agentes precisam saber. É
 uma mini memória com dois tipos de item:
 
@@ -604,6 +609,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `save_image` | Guarda uma imagem, com descrição, no catálogo dos agentes. |
 | `list_images` | Lista o catálogo. |
 | `delete_image` | Tira uma imagem do catálogo. |
+| `post_status` | Publica um Status (story): texto, ou imagem do catálogo com legenda. Até 5 no ar. |
+| `list_status` | Status publicados por aqui que ainda estão no ar (24 h). |
+| `delete_status` | Apaga para todos um Status publicado por aqui. |
 | `find_contacts` | Procura contatos pelo nome ou número e devolve os JIDs. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |

@@ -7,6 +7,8 @@ import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
+import { loadImage } from './guard.ts'
+import type { StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -274,4 +276,34 @@ export async function sendText(jid: string, text: string, via = 'mcp'): Promise<
   const entry = { ts: new Date().toISOString(), chat: jid, text, via }
   await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
   return sent?.key.id ?? undefined
+}
+
+const STATUS_JID = 'status@broadcast'
+// O Status só chega a quem é listado no envio: a agenda do dono e a própria conta (para aparecer no celular).
+// ponytail: contato com linha por número e por LID entra duas vezes; o WhatsApp entrega uma só.
+const statusAudience = (s: NonNullable<typeof sock>): string[] => [
+  ...new Set([...store.agendaJids(), ...(s.user ? [jidNormalizedUser(s.user.id)] : [])]),
+]
+
+/** Publica e apaga o Status (stories) da conta. Imagem, só pelo nome no catálogo. Registra em sent.log. */
+export const statusWire: StatusWire = {
+  async post(texto, imagem) {
+    if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+    let content: Parameters<typeof sock.sendMessage>[1] = { text: texto }
+    if (imagem) {
+      const file = store.images().find((i) => i.nome === imagem)?.arquivo
+      if (!file) throw new Error(`não existe imagem "${imagem}" no catálogo (existem: ${store.images().map((i) => i.nome).join(', ') || 'nenhuma'})`)
+      const loaded = await loadImage({ path: file })
+      if ('error' in loaded) throw new Error(`imagem "${imagem}": ${loaded.error}`)
+      content = { image: loaded.image, mimetype: loaded.mime, caption: texto }
+    }
+    const sent = await sock.sendMessage(STATUS_JID, content, { statusJidList: statusAudience(sock), backgroundColor: '#075E54' })
+    const entry = { ts: new Date().toISOString(), chat: STATUS_JID, text: imagem ? `[imagem: ${imagem}] ${texto}`.trim() : texto, via: 'status' }
+    await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+    return sent?.key.id ?? undefined
+  },
+  async remove(id) {
+    if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+    await sock.sendMessage(STATUS_JID, { delete: { remoteJid: STATUS_JID, id, fromMe: true } }, { statusJidList: statusAudience(sock) })
+  },
 }

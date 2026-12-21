@@ -4,7 +4,7 @@
 export const serverInfo = {
   name: 'whatsapp',
   title: 'WhatsApp Claude Plugin',
-  version: '0.2.8',
+  version: '0.2.9',
   websiteUrl: 'https://github.com/AdanEinstein/whatsapp-claude-plugin',
   // Primeiro por https, para clientes que não leem ícone embutido; depois embutido, que funciona offline.
   icons: [

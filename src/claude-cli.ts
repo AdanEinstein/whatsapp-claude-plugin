@@ -11,8 +11,13 @@ import {
   assistantNameShape,
   avisos,
   avisosShape,
+  publishStatus,
+  removeStatus,
+  statuses,
+  statusShape,
   systemPrompt,
   type AgentStore,
+  type StatusWire,
   type Turn,
 } from './config-chat.ts'
 import { config } from './config.ts'
@@ -205,10 +210,25 @@ const configOutput = z.object({
   apagar: z.array(z.string()).default([]).describe('Nomes de agentes a apagar'),
   avisos: avisosShape.nullable().default(null).describe('Lista completa de avisos e lembranças, só quando mudar; null = não mexer, [] = apagar todos'),
   nome_assistente: assistantNameShape.nullable().default(null).describe('Seu novo nome, só se o dono pediu para trocar'),
+  status_publicar: z.object(statusShape).nullable().default(null).describe('Status a publicar agora; null = nenhum'),
+  status_apagar: z.array(z.string()).default([]).describe('Ids de Status a apagar'),
 })
 
 const CLI_RULES = `
-Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; no lugar de set_avisos, a lista completa em "avisos". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.`
+Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; no lugar de set_avisos, a lista completa em "avisos". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.
+Status: os que estão no ar vêm em <status>. Para publicar, "status_publicar"; para apagar, os ids em "status_apagar".`
+
+/** Publica e apaga o Status que o Claude pediu; devolve o que aconteceu, para ir junto da resposta. */
+export async function applyStatus(output: unknown, store: AgentStore, wire: StatusWire): Promise<string> {
+  const parsed = configOutput.safeParse(output)
+  if (!parsed.success) return ''
+  const done: string[] = []
+  const run = (p: Promise<string>) => p.catch((e) => `Falhou: ${e instanceof Error ? e.message : e}`).then((r) => void done.push(r))
+  for (const id of parsed.data.status_apagar) await run(removeStatus(store, wire, id))
+  const post = parsed.data.status_publicar
+  if (post) await run(publishStatus(store, wire, post.texto, post.imagem))
+  return done.join(' ')
+}
 
 /** Aplica o que o Claude pediu; devolve a resposta ao dono, com aviso do que não deu para aplicar. */
 export function applyConfig(output: unknown, store: AgentStore): string | undefined {
@@ -227,10 +247,15 @@ export function applyConfig(output: unknown, store: AgentStore): string | undefi
 
 /** `ask` do chat de configuração pelo `claude -p`. */
 export const cliConfig =
-  (store: AgentStore) =>
+  (store: AgentStore, status?: StatusWire) =>
   async (turns: Turn[]): Promise<string | undefined> => {
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
-    const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`
+    const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<status>\n${escapeTags(JSON.stringify(statuses(store)))}\n</status>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`
     const { $schema: _, ...schema } = z.toJSONSchema(configOutput) // o `claude` não resolve a URL do rascunho
-    return applyConfig(await runClaude(`${systemPrompt(assistantName(store), avisos(store))}\n${CLI_RULES}`, prompt, schema), store)
+    const out = await runClaude(`${systemPrompt(assistantName(store), avisos(store))}\n${CLI_RULES}`, prompt, schema)
+    const reply = applyConfig(out, store)
+    if (reply === undefined || !status) return reply
+    // O modelo fala do Status como feito; o resultado real vai junto, para o dono ver o id ou a falha.
+    const done = await applyStatus(out, store, status)
+    return done ? `${reply}\n\n(${done})` : reply
   }

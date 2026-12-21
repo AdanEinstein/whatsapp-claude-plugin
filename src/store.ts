@@ -125,6 +125,7 @@ export function openStore(path: string) {
      name = COALESCE(excluded.name, name), notify = COALESCE(excluded.notify, notify), alt = COALESCE(excluded.alt, alt)`,
   )
   const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name IS NULL, name, notify')
+  const agenda = db.prepare('SELECT jid FROM contacts WHERE name IS NOT NULL')
   const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
@@ -199,6 +200,8 @@ export function openStore(path: string) {
       }
       return out.slice(0, limit)
     },
+    /** Quem o dono salvou na agenda: é quem recebe o Status. Quem só escreveu e não foi salvo fica de fora. */
+    agendaJids: (): string[] => agenda.all().map((r) => String(r.jid)),
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {
       upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '')

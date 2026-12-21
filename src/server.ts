@@ -14,7 +14,7 @@ import { messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
 import { synthesize } from './voice.ts'
-import { isSelfChat, startConnection, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, store, wasAudio } from './whatsapp.ts'
+import { isSelfChat, startConnection, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, statusWire, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -68,7 +68,7 @@ if (config.agentEnabled) {
         : undefined,
   })
   const configChat = makeConfigChat({
-    ask: viaCli ? cliConfig(store) : claudeConfig(store),
+    ask: viaCli ? cliConfig(store, statusWire) : claudeConfig(store, statusWire),
     send: (chat, text) => sendText(chat, text, 'config'),
     wakeWords: () => wakeWords(store),
     sessionMs: 10 * 60_000,

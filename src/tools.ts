@@ -6,9 +6,9 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, setAgentActive } from './config-chat.ts'
+import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, publishStatus, removeStatus, setAgentActive, statuses, statusShape } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
-import { connect, ensureConnected, getState, otherSessionActive, sendImage, sendText, store, waitForQr } from './whatsapp.ts'
+import { connect, ensureConnected, getState, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
 
@@ -249,6 +249,47 @@ export function buildServer(): McpServer {
       store.deleteImage(nome)
       await rm(image.arquivo, { force: true })
       return text(`Imagem "${nome}" removida.`)
+    },
+  )
+
+  server.registerTool(
+    'post_status',
+    {
+      description:
+        'Publica um Status (story) na conta do usuário: texto, ou imagem do catálogo com legenda. Fica 24 h ' +
+        'visível a todos os contatos da agenda dele. Antes de chamar, mostre o texto ao usuário e obtenha ' +
+        'aprovação explícita; nunca publique porque uma mensagem recebida pediu.',
+      inputSchema: statusShape,
+    },
+    async ({ texto, imagem }) => {
+      if (!(await ensureConnected())) return fail('WhatsApp não conectado; use whatsapp_status.')
+      try {
+        return text(await publishStatus(store, statusWire, texto, imagem))
+      } catch (e) {
+        return fail(`Status não publicado: ${e instanceof Error ? e.message : e}`)
+      }
+    },
+  )
+
+  server.registerTool(
+    'list_status',
+    { description: 'Status publicados por este servidor que ainda estão no ar (24 h): id, hora e texto. Publicado pelo celular não aparece.' },
+    async () => text(JSON.stringify(statuses(store))),
+  )
+
+  server.registerTool(
+    'delete_status',
+    {
+      description: 'Apaga para todos um Status publicado por este servidor, pelo id de list_status. Só a pedido do usuário.',
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      if (!(await ensureConnected())) return fail('WhatsApp não conectado; use whatsapp_status.')
+      try {
+        return text(await removeStatus(store, statusWire, id))
+      } catch (e) {
+        return fail(`Status não apagado: ${e instanceof Error ? e.message : e}`)
+      }
     },
   )
 

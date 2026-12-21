@@ -116,6 +116,55 @@ export const avisosText = (list: Aviso[]): string =>
 export const agora = (ms = Date.now()): string =>
   new Date(ms).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })
 
+/**
+ * Status (stories) da conta. Só o dono publica: pelo chat de configuração ou por tool MCP com
+ * aprovação. Agente autônomo não alcança isto, porque quem o dispara é mensagem de terceiro e o
+ * Status vai para a agenda inteira.
+ */
+export type StatusItem = { id: string; ts: number; texto: string }
+/** O que fala com o WhatsApp. `imagem` é um nome do catálogo; `post` devolve o id da publicação. */
+export type StatusWire = {
+  post: (texto: string, imagem: string) => Promise<string | undefined>
+  remove: (id: string) => Promise<void>
+}
+const STATUS_TTL_MS = 24 * 3_600_000 // o WhatsApp some com o Status depois de 24 h
+export const MAX_STATUS_PER_DAY = 5
+export const statusShape = {
+  texto: z.string().max(700).default('').describe('Texto do Status, ou a legenda quando há imagem'),
+  imagem: z.string().max(40).default('').describe('Nome de uma imagem do catálogo; vazio = Status só de texto'),
+}
+const statusList = z.array(z.object({ id: z.string(), ts: z.number(), texto: z.string() }))
+/** Os Status publicados por aqui que ainda estão no ar. Publicado pelo celular não aparece. */
+export function statuses(store: Pick<AgentStore, 'setting'>, now = Date.now()): StatusItem[] {
+  try {
+    const list = statusList.safeParse(JSON.parse(store.setting('statuses') || '[]'))
+    return list.success ? list.data.filter((s) => s.ts + STATUS_TTL_MS > now) : []
+  } catch {
+    return []
+  }
+}
+type StatusStore = Pick<AgentStore, 'setting' | 'setSetting'>
+/** Publica e guarda o id, para listar e apagar depois. Devolve a frase para quem pediu. */
+export async function publishStatus(store: StatusStore, wire: StatusWire, texto: string, imagem = '', now = Date.now()): Promise<string> {
+  const text = texto.trim()
+  if (!text && !imagem) return 'Nada publicado: o Status precisa de texto ou de imagem.'
+  const live = statuses(store, now)
+  // ponytail: conta só os que estão no ar; apagar devolve saldo. Contador à parte se isso virar abuso.
+  if (live.length >= MAX_STATUS_PER_DAY) return `Nada publicado: já há ${MAX_STATUS_PER_DAY} Status no ar nas últimas 24 h. Apague um antes.`
+  const id = await wire.post(text, imagem)
+  if (!id) return 'O WhatsApp não confirmou a publicação.'
+  store.setSetting('statuses', JSON.stringify([...live, { id, ts: now, texto: imagem ? `[imagem: ${imagem}] ${text}`.trim() : text }]))
+  return `Status publicado (id ${id}).`
+}
+/** Apaga para todos um Status publicado por aqui. */
+export async function removeStatus(store: StatusStore, wire: StatusWire, id: string, now = Date.now()): Promise<string> {
+  const live = statuses(store, now)
+  if (!live.some((s) => s.id === id)) return `Não existe Status "${id}" no ar publicado por aqui.`
+  await wire.remove(id)
+  store.setSetting('statuses', JSON.stringify(live.filter((s) => s.id !== id)))
+  return `Status ${id} apagado.`
+}
+
 /** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
 export const pauseKey = (chat: string): string => `pause:${chat}`
 
@@ -209,7 +258,7 @@ export function makeConfigChat(d: ConfigDeps) {
 const json = (v: unknown) => JSON.stringify(v)
 
 /** As únicas ações que o Claude do chat de configuração consegue executar. */
-export const agentTools = (store: AgentStore) => [
+export const agentTools = (store: AgentStore, status?: StatusWire) => [
   betaZodTool({
     name: 'list_agents',
     description: 'Lista os agentes autônomos cadastrados, com todos os campos.',
@@ -255,6 +304,30 @@ export const agentTools = (store: AgentStore) => [
       return list.length ? `${list.length} guardado(s).` : 'Avisos apagados.'
     },
   }),
+  ...(status ? statusTools(store, status) : []),
+]
+
+// Erro do WhatsApp volta como texto: o Claude conta ao dono em vez de a conversa morrer.
+const told = (run: Promise<string>) => run.catch((e) => `Falhou: ${e instanceof Error ? e.message : e}`)
+const statusTools = (store: AgentStore, wire: StatusWire) => [
+  betaZodTool({
+    name: 'publicar_status',
+    description: 'Publica um Status (story) na conta do dono, visível aos contatos da agenda por 24 h.',
+    inputSchema: z.object(statusShape),
+    run: ({ texto, imagem }) => told(publishStatus(store, wire, texto, imagem)),
+  }),
+  betaZodTool({
+    name: 'listar_status',
+    description: 'Status publicados por aqui que ainda estão no ar, com id e hora.',
+    inputSchema: z.object({}),
+    run: async () => json(statuses(store).map((s) => ({ ...s, ts: agora(s.ts) }))),
+  }),
+  betaZodTool({
+    name: 'apagar_status',
+    description: 'Apaga para todos um Status publicado por aqui, pelo id.',
+    inputSchema: z.object({ id: z.string() }),
+    run: ({ id }) => told(removeStatus(store, wire, id)),
+  }),
 ]
 
 const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta conta, que fala com você pelo chat dele consigo mesmo. Um agente ativo responde sozinho aos contatos do seu escopo, sem aprovação a cada mensagem.
@@ -275,7 +348,8 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
   - com expira: coisa planejada, com fim (onde ele está hoje, quando sai ou volta, dia em que não trabalha). Ponha em expira o momento em que deixa de valer; o servidor apaga sozinho nessa hora. Sem hora de fim dita, use o fim do dia a que o aviso se refere.
   - sem expira: lembrança de longo prazo (algo que aconteceu, um fato, um recado sem prazo). Fica até o dono mandar tirar.
 - set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve ou não serve, escreva isso no texto.
-- Você só cuida da configuração dos agentes e dos avisos. Qualquer outro pedido: diga que não faz parte.`
+- Status (stories): você publica, lista e apaga o Status da conta do dono. Vai para a agenda inteira dele, então publique só quando ele pedir e com o texto que ele deu; se você redigiu ou mudou o texto, mostre e espere confirmar. Imagem, só do catálogo, pelo nome. Só enxerga e apaga o que foi publicado por aqui.
+- Você só cuida da configuração dos agentes, dos avisos e do Status. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()): string =>
@@ -284,8 +358,8 @@ export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()):
 let client: Anthropic | undefined
 
 /** `ask` de produção: Claude com as tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
-export const claudeConfig = (store: AgentStore) => {
-  const tools = agentTools(store)
+export const claudeConfig = (store: AgentStore, status?: StatusWire) => {
+  const tools = agentTools(store, status)
   return async (turns: Turn[]): Promise<string | undefined> => {
     client ??= new Anthropic()
     const res = await client.beta.messages.toolRunner({
