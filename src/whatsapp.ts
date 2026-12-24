@@ -2,13 +2,13 @@
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
-import { openStore, type ContactInput } from './store.ts'
+import { AGENT_REACTED, openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
 import { loadImage } from './guard.ts'
-import type { StatusWire } from './config-chat.ts'
+import type { GroupInfo, StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -55,7 +55,8 @@ const arriving = new Map<string, number>()
 /** Ainda vem mensagem recebida desta conversa? O agente espera por ela antes de responder. */
 export const hasArriving = (chat: string): boolean => arriving.has(chat)
 
-type UpsertHook =(messages: WAMessage[], live: boolean) => void
+/** `receivedAt`: quando o lote chegou a este servidor (ms), antes de transcrição ou download. */
+type UpsertHook = (messages: WAMessage[], live: boolean, receivedAt: number) => void
 let upsertHook: UpsertHook | undefined
 /** Observador das mensagens que chegam, chamado depois de salvas no store (modo autônomo). */
 let sawOwnerTyping = false
@@ -96,6 +97,7 @@ export async function connect(): Promise<void> {
   sock = s
   s.ev.on('creds.update', auth.saveCreds)
   s.ev.on('messages.upsert', async ({ messages: raw, type }) => {
+    const receivedAt = Date.now() // antes da transcrição: um áudio não "chega" na hora em que acaba de ser transcrito
     // Só mensagem recebida conta: a resposta do dono tem de pausar o agente na hora.
     const chats = raw.flatMap((m) => (!m.key?.fromMe && m.key?.remoteJid ? [m.key.remoteJid] : []))
     for (const chat of chats) arriving.set(chat, (arriving.get(chat) ?? 0) + 1)
@@ -109,9 +111,14 @@ export async function connect(): Promise<void> {
         : raw
       // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
       if (config.agentEnabled) await Promise.all(raw.map((m) => keepPhoto(m, (x) => downloadMediaMessage(x, 'buffer', {}))))
-      saveAll(messages, type === 'notify')
+      // O eco de uma reação do agente chega com cara de reação do dono: aqui ele ganha o rótulo certo.
+      const labelled = messages.map((m) => {
+        const own = m.key?.id ? agentReactions.get(m.key.id) : undefined
+        return own ? { ...m, message: { conversation: own } } : m
+      })
+      saveAll(labelled, type === 'notify')
       try {
-        upsertHook?.(messages, type === 'notify')
+        upsertHook?.(labelled, type === 'notify', receivedAt)
       } catch (e) {
         logger.error(e)
       }
@@ -241,10 +248,72 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
 
 export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })
 
+// O que as tools desta sessão enviam (send_message, send_image). No chat do dono consigo mesmo isso não é o dono
+// digitando: sem esta marca, um envio aprovado para o próprio número seria lido como comando do chat de
+// configuração, que agora também libera destinos. O eco é reconhecido pelo id, escolhido antes do envio.
+const toolSent = new Set<string>()
+/** Esta mensagem saiu de uma tool do servidor, e não do dono num aparelho? */
+export const sentByTool = (m: Pick<WAMessage, 'key'>): boolean => !!m.key?.id && toolSent.has(m.key.id)
+/**
+ * O id de um envio feito por tool, escolhido ANTES de enviar: o eco é reconhecido só pelo id, chegue ele antes
+ * ou depois de o envio terminar, e nenhuma mensagem do dono é confundida com ele. Envio do agente ou do chat de
+ * configuração (`via` diferente de "mcp") não é marcado.
+ */
+function toolMessageId(via: string): { messageId?: string } {
+  if (via !== 'mcp') return {}
+  const messageId = generateMessageIDV2(sock?.user?.id)
+  if (toolSent.size > 1000) toolSent.clear() // ponytail: ecos que nunca chegaram
+  toolSent.add(messageId)
+  return { messageId }
+}
+
+let groupsCache: { at: number; list: GroupInfo[] } | undefined
+/** Grupos de que a conta participa, com o nome. O WhatsApp limita esta consulta: o resultado vale por um minuto. */
+export async function listGroups(): Promise<GroupInfo[]> {
+  if (groupsCache && Date.now() - groupsCache.at < 60_000) return groupsCache.list
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const me = sock.user
+  const mine = (jid?: string | null) => !!jid && !!me && (areJidsSameUser(jid, me.id) || areJidsSameUser(jid, me.lid))
+  const list = Object.values(await sock.groupFetchAllParticipating())
+    .filter((g) => !g.isCommunity) // a comunidade em si não recebe mensagem; os grupos dela, sim
+    .map((g) => ({
+      jid: g.id,
+      // Texto de terceiros: uma linha só, curto, e sem caracteres invisíveis que mudam a ordem ou o aspecto do nome.
+      nome: (g.subject ?? '').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      participantes: g.size ?? g.participants.length,
+      soAdminsEscrevem: !!g.announce,
+      criadoEm: g.creation,
+      criadoPorMim: mine(g.owner) || mine(g.ownerPn),
+    }))
+  groupsCache = { at: Date.now(), list }
+  return list
+}
+
+/** O JID de telefone da própria conta, quando conectada. */
+export const selfJid = (): string | undefined => (sock?.user ? jidNormalizedUser(sock.user.id) : undefined)
+
+// Reações enviadas pelo agente, por id: o texto com que ficam no store.
+const agentReactions = new Map<string, string>()
+/** Reage a uma mensagem recebida. No store fica `[agente reagiu 👍]`, que não conta como hábito do dono. */
+export async function sendReaction(jid: string, messageId: string, emoji: string, via: string): Promise<string | undefined> {
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const text = `${AGENT_REACTED}${emoji}]`
+  // O id é escolhido antes de enviar: o eco, chegue quando chegar e por qual endereço for, já é reconhecido
+  // e gravado com o rótulo do agente (ver o tratador de `messages.upsert`).
+  const id = generateMessageIDV2(sock.user?.id)
+  if (agentReactions.size > 1000) agentReactions.clear() // ponytail: ecos que nunca chegaram
+  agentReactions.set(id, text)
+  const sent = await sock.sendMessage(jid, { react: { text: emoji, key: { remoteJid: jid, id: messageId, fromMe: false } } }, { messageId: id })
+  if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via, reaction: true }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
+}
+
 /** Envia uma imagem com legenda opcional. No store e no log fica `[imagem] legenda`. */
 export async function sendImage(jid: string, image: Buffer, mimetype: string, caption = '', via = 'mcp'): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
-  const sent = await sock.sendMessage(jid, { image, mimetype, caption })
+  const sent = await sock.sendMessage(jid, { image, mimetype, caption }, toolMessageId(via))
   const text = `[imagem] ${caption}`.trim()
   if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
   const entry = { ts: new Date().toISOString(), chat: jid, text, via, image: true }
@@ -287,7 +356,7 @@ export const setTyping = (jid: string, on: boolean): void =>
 /** Envia, guarda no store e registra em sent.log. `via`: "mcp" ou o nome do agente. Devolve o id. */
 export async function sendText(jid: string, text: string, via = 'mcp'): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
-  const sent = await sock.sendMessage(jid, { text })
+  const sent = await sock.sendMessage(jid, { text }, toolMessageId(via))
   if (sent) saveAll([sent], false) // o eco do evento nem sempre vem; o histórico precisa da resposta
   const entry = { ts: new Date().toISOString(), chat: jid, text, via }
   await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })

@@ -6,9 +6,9 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, publishStatus, removeStatus, saveAgent, setAgentActive, statuses, statusShape } from './config-chat.ts'
+import { activeShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, matchGroups, pauseKey, publishStatus, removeStatus, saveAgent, serverTargets, setAgentActive, statuses, statusShape } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
-import { connect, ensureConnected, getState, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
+import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
 
@@ -76,7 +76,8 @@ export function buildServer(): McpServer {
             respostasPorDia: config.agentPerDay,
             minutosDePausaQuandoODonoResponde: config.agentPauseMinutes,
             palavraDeChamada: assistantName(store),
-            destinosDosAgentes: items(config.agentTargets),
+            destinosDosAgentes: items(serverTargets(store)),
+            destinosLiberadosNoChat: approvedTargets(store),
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
@@ -308,6 +309,27 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'find_groups',
+    {
+      description:
+        'Procura, pelo nome, os grupos de que o usuário participa e devolve nome, número de participantes e o JID ' +
+        'de cada um. Use quando o usuário citar um grupo pelo nome, em vez de pedir o ID a ele. Confirme com o ' +
+        'usuário qual é o grupo antes de usar. Gravar o JID em "destinos" de um agente não basta: o destino só ' +
+        'vale depois de liberado pelo usuário no chat dele consigo mesmo ("agente, libera o grupo tal para o ' +
+        'agente tal"), que manda uma mensagem de teste no grupo.',
+      inputSchema: { busca: z.string().min(2).max(60).describe('Parte do nome do grupo') },
+    },
+    async ({ busca }) => {
+      try {
+        // Nome de grupo é texto escrito por terceiros: sai com o mesmo aviso das mensagens.
+        return untrusted(matchGroups(await listGroups(), busca))
+      } catch (e) {
+        return fail(`Não consegui listar os grupos: ${e instanceof Error ? e.message : e}`)
+      }
+    },
+  )
+
+  server.registerTool(
     'list_agents',
     {
       description:
@@ -320,7 +342,7 @@ export function buildServer(): McpServer {
           modoAutonomoLigado: autonomousOn(store),
           motor: config.agentEngine,
           mcpDosAgentesConfigurado: !!config.agentMcpConfig,
-          destinosPermitidosNoServidor: config.agentTargets.map((s) => s.trim()).filter(Boolean),
+          destinosPermitidosNoServidor: serverTargets(store).map((s) => s.trim()).filter(Boolean),
           agentes: store.agents(),
         }),
       ),
@@ -389,7 +411,8 @@ export function buildServer(): McpServer {
         'Cria ou substitui um agente autônomo pelo nome. Com ativo=true ele passa a enviar mensagens sem ' +
         'aprovação humana: só ative a pedido explícito do usuário e depois de mostrar as instruções a ele. ' +
         '"ferramentas" e "destinos" deixam o agente agir fora da conversa do cliente; quem escreve para ele pode ' +
-        'tentar induzi-lo a usar o que estiver liberado. Só preencha com o que o usuário pediu, item por item.',
+        'tentar induzi-lo a usar o que estiver liberado. Só preencha com o que o usuário pediu, item por item. ' +
+        '"silencioso" faz o agente só observar: ele nunca responde ao contato e apenas avisa nos destinos.',
       inputSchema: agentShape,
     },
     async (a) => {

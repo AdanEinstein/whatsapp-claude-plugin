@@ -9,12 +9,12 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, wakeWords } from './config-chat.ts'
-import { messageText, timestampSeconds } from './store.ts'
+import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type TargetWire } from './config-chat.ts'
+import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
 import { synthesize } from './voice.ts'
-import { isSelfChat, hasArriving, startConnection, sendImage, sendText, sendVoice, setTyping, setOwnerTypingHook, setUpsertHook, statusWire, store, wasAudio } from './whatsapp.ts'
+import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
@@ -32,7 +32,8 @@ if (config.agentEnabled) {
     // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
     agents: () => (autonomousOn(store) ? store.agents() : []),
     history: (chat) => store.peek(chat, 20),
-    ask: viaCli ? cliReply : claudeReply,
+    // Os destinos liberados no chat de configuração mudam sem reiniciar: lidos a cada resposta.
+    ask: viaCli ? (system, history, agent) => cliReply(system, history, agent, serverTargets(store)) : claudeReply,
     send: sendText,
     debounceMs: 8_000,
     pauseMs: config.agentPauseMinutes * 60_000,
@@ -40,7 +41,8 @@ if (config.agentEnabled) {
     perMinute: config.maxPerMinute,
     perDay: config.agentPerDay,
     allowlist: config.allowlist,
-    targets: config.agentTargets,
+    targets: () => serverTargets(store),
+    reactions: { habit: store.ownerReactions, send: sendReaction },
     typing: setTyping,
     hasPhoto,
     incoming: hasArriving,
@@ -68,21 +70,29 @@ if (config.agentEnabled) {
           }
         : undefined,
   })
+  // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
+  const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
   const configChat = makeConfigChat({
-    ask: viaCli ? cliConfig(store, statusWire) : claudeConfig(store, statusWire),
+    ask: viaCli ? cliConfig(store, statusWire, targetWire) : claudeConfig(store, statusWire, targetWire),
+    // O "sim" do dono à pergunta de qual grupo liberar é conferido pelo servidor, sem passar pelo modelo.
+    intercept: (text, token) => answerTarget(store, targetWire, text, token),
     send: (chat, text) => sendText(chat, text, 'config'),
     wakeWords: () => wakeWords(store),
     sessionMs: 10 * 60_000,
   })
   setOwnerTypingHook(runner.onOwnerTyping)
-  setUpsertHook((messages, live) => {
+  setUpsertHook((messages, live, receivedAt) => {
     for (const m of messages) {
       const chat = m.key?.remoteJid
       // Mensagem minha no chat comigo mesmo: é o dono configurando, nunca um cliente.
       if (m.key?.fromMe && chat && isSelfChat(chat)) {
+        // O que uma tool desta sessão enviou para o próprio número não é o dono falando: não vira comando.
+        if (sentByTool(m)) continue
+        // Reação no chat consigo mesmo (um 👍 na pergunta do assistente) não é comando nem resposta.
+        if (innerContent(m)?.reactionMessage) continue
         const raw = messageText(m)
         const text = raw && wasAudio(m.key.id ?? '') ? fixSpokenWake(raw, wakeWords(store)) : raw
-        if (text) configChat.onMessage(chat, text, timestampSeconds(m.messageTimestamp) * 1000)
+        if (text) configChat.onMessage(chat, text, timestampSeconds(m.messageTimestamp) * 1000, receivedAt)
       } else runner.onMessage(m, live)
     }
   })

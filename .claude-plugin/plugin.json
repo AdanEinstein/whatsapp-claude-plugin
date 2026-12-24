@@ -1,7 +1,7 @@
 {
   "name": "whatsapp",
   "displayName": "WhatsApp Claude Plugin",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Lê e responde mensagens do WhatsApp com a sua aprovação, e cria atendentes automáticos com IA (agentes) por contato, horário e modelo. Via Baileys, login por QR, com lista de destinatários permitidos.",
   "author": {
     "name": "AdanEinstein",

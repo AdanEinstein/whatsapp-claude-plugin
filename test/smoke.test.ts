@@ -16,6 +16,7 @@ const TOOLS = [
   'delete_image',
   'delete_status',
   'find_contacts',
+  'find_groups',
   'list_agents',
   'list_images',
   'list_status',

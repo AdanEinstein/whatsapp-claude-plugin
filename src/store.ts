@@ -30,6 +30,8 @@ export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
   if (!inner) return undefined
   // Foto leva o marcador mesmo com legenda: é por ele que o agente sabe que veio uma imagem.
   if (inner.imageMessage) return `[imagem] ${inner.imageMessage.caption ?? ''}`.trim()
+  // Reação leva o emoji: é por ele que o agente aprende o hábito do dono. Reação retirada (sem emoji) não é mensagem.
+  if (inner.reactionMessage) return inner.reactionMessage.text ? `[reagiu ${inner.reactionMessage.text}]` : undefined
   const text =
     inner.conversation ??
     inner.extendedTextMessage?.text ??
@@ -57,7 +59,15 @@ export type Agent = {
   modelo?: string
   /** low, medium, high, xhigh ou max. Vazio = low. */
   esforco?: string
+  /** 1 = só observa: nunca envia nada ao contato; o que ele pode fazer é avisar nos `destinos`. */
+  silencioso?: number
 }
+
+/** Como uma reação fica guardada: `[reagiu 👍]`. A do agente leva outro rótulo, para não contar como hábito do dono. */
+const REACTED = '[reagiu '
+export const AGENT_REACTED = '[agente reagiu '
+// Um emoji, com tom de pele ou sequência (família, bandeira não): nada de letra, número, espaço ou quebra de linha.
+const EMOJI = /^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]{0,11}$/u
 
 export function timestampSeconds(t: WAMessage['messageTimestamp']): number {
   if (t === null || t === undefined) return 0
@@ -82,6 +92,12 @@ export function openStore(path: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS messages(
     chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender TEXT, name TEXT,
     ts INTEGER NOT NULL, text TEXT NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(chat, id))`)
+  // Quais mensagens são reações de verdade (vieram como reação do WhatsApp). O texto `[reagiu …]` sozinho não prova
+  // nada: qualquer mensagem pode trazê-lo, inclusive uma que o agente foi induzido a escrever. Tabela à parte, e não
+  // coluna em `messages`: uma sessão antiga do Claude ainda aberta grava nessa tabela com o formato antigo.
+  db.exec('CREATE TABLE IF NOT EXISTS reactions(chat TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(chat, id))')
+  const markReaction = db.prepare('INSERT OR IGNORE INTO reactions VALUES (?,?,?)')
+  const pruneReactions = db.prepare('DELETE FROM reactions WHERE ts < ?')
   const insert = db.prepare('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?)')
   const markRead = db.prepare('UPDATE messages SET unread = 0 WHERE chat = ? AND unread = 1')
   // Colunas soltas com MAX(): o SQLite devolve as da linha mais recente.
@@ -103,11 +119,21 @@ export function openStore(path: string) {
     } catch {
       // coluna já existe
     }
+  try {
+    db.exec('ALTER TABLE agents ADD COLUMN silent INTEGER NOT NULL DEFAULT 0') // bancos de antes do agente silencioso
+  } catch {
+    // coluna já existe
+  }
   const upsertAgent = db.prepare(
-    `INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+    `INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
      instructions = excluded.instructions, enabled = excluded.enabled,
      contacts = excluded.contacts, hours = excluded.hours, images = excluded.images,
-     tools = excluded.tools, targets = excluded.targets, model = excluded.model, effort = excluded.effort`,
+     tools = excluded.tools, targets = excluded.targets, model = excluded.model, effort = excluded.effort,
+     silent = excluded.silent`,
+  )
+  const myReactions = db.prepare(
+    `SELECT m.text AS text FROM messages m JOIN reactions r ON r.chat = m.chat AND r.id = m.id
+     WHERE m.chat = ? AND m.from_me = 1 AND m.text LIKE '${REACTED}%' ORDER BY m.ts, m.rowid`,
   )
   db.exec('CREATE TABLE IF NOT EXISTS images(name TEXT PRIMARY KEY, description TEXT NOT NULL, file TEXT NOT NULL)')
   const putImage = db.prepare(
@@ -132,7 +158,7 @@ export function openStore(path: string) {
   const allAgents = db.prepare(
     `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario,
      images AS imagens, tools AS ferramentas, targets AS destinos,
-     model AS modelo, effort AS esforco FROM agents ORDER BY rowid`,
+     model AS modelo, effort AS esforco, silent AS silencioso FROM agents ORDER BY rowid`,
   )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
@@ -148,7 +174,9 @@ export function openStore(path: string) {
       if (!chat || !id || chat === 'status@broadcast' || text === undefined) return
       const fromMe = !!m.key.fromMe
       const sender = m.key.participant ?? chat
-      insert.run(chat, id, +fromMe, sender, m.pushName ?? null, timestampSeconds(m.messageTimestamp), text, +(live && !fromMe))
+      const ts = timestampSeconds(m.messageTimestamp)
+      insert.run(chat, id, +fromMe, sender, m.pushName ?? null, ts, text, +(live && !fromMe))
+      if (innerContent(m)?.reactionMessage) markReaction.run(chat, id, ts)
       // Quem escreveu e não está na agenda ainda pode ser achado pelo nome que se deu.
       if (!fromMe && m.pushName && INDIVIDUAL.test(chat)) putContact.run(chat, null, nick(m.pushName), m.key.remoteJidAlt ?? null)
       if (fromMe) markRead.run(chat) // respondi pelo celular: conversa deixa de estar pendente
@@ -207,11 +235,29 @@ export function openStore(path: string) {
     agendaJids: (): string[] => agenda.all().map((r) => String(r.jid)),
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {
-      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '')
+      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '', +!!a.silencioso)
+    },
+    /**
+     * O hábito do dono de reagir nesta conversa (passe os dois endereços do contato): quantas vezes reagiu
+     * e os emojis que usa, do mais frequente para o menos. Só vê o que está no banco, isto é, a retenção.
+     */
+    ownerReactions(chats: string[]): { vezes: number; emojis: string[] } {
+      const count = new Map<string, number>()
+      for (const chat of new Set(chats))
+        for (const row of myReactions.all(chat)) {
+          const emoji = String(row.text).slice(REACTED.length, -1)
+          // Este texto vai para as instruções do agente: só entra o que é mesmo um emoji.
+          if (EMOJI.test(emoji)) count.set(emoji, (count.get(emoji) ?? 0) + 1)
+        }
+      const sorted = [...count].sort((a, b) => b[1] - a[1])
+      return { vezes: sorted.reduce((sum, [, n]) => sum + n, 0), emojis: sorted.slice(0, 5).map(([emoji]) => emoji) }
     },
     deleteAgent: (nome: string): boolean => Number(dropAgent.run(nome).changes) > 0,
     /** Apaga mensagens anteriores a `beforeSeconds`. O arquivo não encolhe, mas o espaço é reusado. */
-    prune: (beforeSeconds: number): number => Number(pruneOld.run(beforeSeconds).changes),
+    prune(beforeSeconds: number): number {
+      pruneReactions.run(beforeSeconds)
+      return Number(pruneOld.run(beforeSeconds).changes)
+    },
     /** Catálogo de imagens que os agentes podem enviar. */
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),

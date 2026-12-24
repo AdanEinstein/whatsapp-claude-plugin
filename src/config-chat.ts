@@ -2,6 +2,7 @@
 // Não importa whatsapp.ts: quem decide que a mensagem veio do dono (fromMe + chat próprio) é o
 // server.ts; aqui só chega texto já autenticado.
 import Anthropic from '@anthropic-ai/sdk'
+import { randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
@@ -45,6 +46,12 @@ export const agentShape = {
     .enum(['', 'low', 'medium', 'high', 'xhigh', 'max'])
     .default('')
     .describe('Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro'),
+  // Sem default de propósito: omitido, vale o que já estava gravado. Com default `false`, quem regravasse um
+  // agente silencioso sem repetir o campo faria o observador começar a responder ao contato.
+  silencioso: z
+    .boolean()
+    .optional()
+    .describe('true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)'),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -71,33 +78,297 @@ export type AgentInput = z.infer<typeof agentInput>
 
 /** O que este servidor deixa um agente fazer fora da conversa do cliente. Os testes passam o seu. */
 export type OpenLimits = { engine: string; mcpConfig: string; targets: readonly string[] }
-const serverLimits = (): OpenLimits => ({ engine: config.agentEngine, mcpConfig: config.agentMcpConfig, targets: config.agentTargets })
 const items = (s = ''): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
+
+/**
+ * Destinos que o dono liberou pelo chat de configuração, depois de uma mensagem de teste. Somam-se aos de
+ * WHATSAPP_AGENT_DESTINOS. Só `approveTarget` grava aqui, e ela só aceita grupo do dono ou o número dele.
+ */
+export function approvedTargets(store: Pick<AgentStore, 'setting'>): string[] {
+  try {
+    const list = z.array(z.string()).safeParse(JSON.parse(store.setting('approvedTargets') || '[]'))
+    return list.success ? list.data : []
+  } catch {
+    return []
+  }
+}
+/** Tudo para onde um agente pode escrever além do cliente: a lista do servidor e o que o dono liberou no chat. */
+export const serverTargets = (store: Pick<AgentStore, 'setting'>): string[] => [...config.agentTargets, ...approvedTargets(store)]
+/** Os limites deste servidor. Com `store`, inclui os destinos liberados no chat. */
+export const serverLimits = (store?: Pick<AgentStore, 'setting'>): OpenLimits => ({
+  engine: config.agentEngine,
+  mcpConfig: config.agentMcpConfig,
+  targets: store ? serverTargets(store) : config.agentTargets,
+})
 
 /**
  * O que foi pedido para o agente e este servidor não vai cumprir, em frases para o dono; vazio = tudo vale.
  * Sem isto o agente é salvo, o dono conta com o aviso ou com a tool, e a recusa só aparece no log.
  */
-export function agentWarnings(a: Pick<Agent, 'ferramentas' | 'destinos'>, limits: OpenLimits = serverLimits()): string[] {
-  const destinos = items(a.destinos)
+export function agentWarnings(
+  a: { ferramentas?: string; destinos?: string; silencioso?: number | boolean },
+  limits: OpenLimits = serverLimits(),
+  /** O destino deste agente ainda vai ser confirmado com o dono: os avisos sobre destino seriam prematuros. */
+  targetPending = false,
+): string[] {
+  const destinos = targetPending ? [] : items(a.destinos)
   const tools = items(a.ferramentas)
-  if (!destinos.length && !tools.length) return []
+  // Silencioso sem destino que funcione não responde nem avisa: o dono acharia que está sendo cuidado.
+  const mute =
+    a.silencioso && !targetPending ? ['Agente silencioso sem destino que funcione: ele não responde ao contato e também não avisa ninguém.'] : []
+  if (!destinos.length && !tools.length) return mute
   if (limits.engine !== 'claude')
-    return ['Este servidor usa a Claude API, que ignora "destinos" e "ferramentas": o agente só responde a quem escreveu. Os dois só valem no motor claude -p.']
+    return ['Este servidor usa a Claude API, que ignora "destinos" e "ferramentas": o agente só responde a quem escreveu. Os dois só valem no motor claude -p.', ...mute]
   const out: string[] = []
   const permitted = new Set(items(limits.targets.join(',')).map(toJid))
   const blocked = destinos.filter((d) => !permitted.has(toJid(d)))
   if (blocked.length)
-    out.push(`O agente não vai escrever para ${blocked.join(', ')}: falta liberar no servidor, em "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`)
+    out.push(
+      `O agente não vai escrever para ${blocked.join(', ')}: falta liberar. Grupo seu ou o seu número: peça no chat com você mesmo ("agente, libera o grupo tal para o agente tal"). Outro número: "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`,
+    )
   if (tools.length && !limits.mcpConfig)
     out.push('O agente não vai usar as ferramentas: falta apontar o arquivo de MCPs em "MCPs dos agentes" do plugin (WHATSAPP_AGENT_MCP_CONFIG) e reiniciar.')
+  if (blocked.length === destinos.length) out.push(...mute)
   return out
 }
 
 /** Salva o agente e devolve a frase para quem pediu, com o que não vai funcionar neste servidor. */
-export function saveAgent(store: Pick<AgentStore, 'setAgent'>, a: AgentInput, limits?: OpenLimits): string {
-  store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
-  return [`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`, ...agentWarnings(a, limits)].join(' ')
+export function saveAgent(
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  a: AgentInput,
+  limits: OpenLimits = serverLimits(store),
+  targetPending = false,
+): string {
+  // `silencioso` omitido mantém o que estava gravado: a omissão nunca pode pôr um observador para falar.
+  const silencioso = +(a.silencioso ?? !!store.agents().find((x) => x.nome === a.nome)?.silencioso)
+  store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens, silencioso })
+  return [`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`, ...agentWarnings({ ...a, silencioso }, limits, targetPending)].join(' ')
+}
+
+/**
+ * Um grupo de que a conta participa. `nome` é texto de terceiros: dado, nunca instrução. `criadoEm` (segundos)
+ * e `criadoPorMim` ajudam o dono a distinguir o grupo dele de um homônimo em que alguém o colocou. Quem cria um
+ * grupo escolhe o nome, quem entra e quem administra; só não consegue fazer o grupo ter sido criado pelo dono.
+ */
+export type GroupInfo = { jid: string; nome: string; participantes: number; soAdminsEscrevem: boolean; criadoEm?: number; criadoPorMim?: boolean }
+
+// "grupo de avisos" tem de achar "Avisos": o dono fala assim, o nome do grupo raramente tem essas palavras.
+const FILLER = new Set(['grupo', 'o', 'a', 'os', 'as', 'de', 'do', 'da', 'dos', 'das'])
+const squash = (s: string) => plain(s).trim().replace(/\s+/g, ' ')
+/** O nome é exatamente o que foi dito, a menos de acento, maiúscula e espaços? */
+const sameName = (nome: string, busca: string) => squash(nome) === squash(busca)
+
+/** Grupos cujo nome contém todas as palavras de `busca`, sem diferenciar acento nem maiúscula; nome exato primeiro. */
+export function matchGroups(groups: GroupInfo[], busca: string, limit = 8): GroupInfo[] {
+  const all = plain(busca).split(/\s+/).filter(Boolean)
+  const words = all.filter((w) => !FILLER.has(w))
+  const wanted = words.length ? words : all
+  const query = wanted.join(' ')
+  if (query.length < 2) return [] // busca vazia casaria com todos os grupos
+  // Primeiro o nome dito por inteiro ("Casa de Praia"), depois o nome sem as palavras de enchimento, depois o resto:
+  // o grupo pedido não pode ficar de fora do corte por causa de vizinhos parecidos.
+  const rank = (g: GroupInfo) => {
+    const name = squash(g.nome)
+    return sameName(g.nome, busca) ? 0 : name === query ? 1 : name.startsWith(query) ? 2 : 3
+  }
+  return groups
+    .filter((g) => wanted.every((w) => plain(g.nome).includes(w)))
+    .sort((a, b) => rank(a) - rank(b) || a.nome.localeCompare(b.nome))
+    .slice(0, limit)
+}
+
+/** O que fala com o WhatsApp para liberar um destino. */
+export type TargetWire = {
+  groups: () => Promise<GroupInfo[]>
+  /** Envia a mensagem de teste; rejeita se não conseguir escrever no destino. */
+  send: (jid: string, text: string) => Promise<unknown>
+  /** O JID da própria conta, quando conectada: o dono pode ser avisado no próprio número. */
+  self: () => string | undefined
+}
+export const findShape = {
+  busca: z.string().min(2).max(60).describe('O nome do grupo como o dono falou, ex. "avisos"; ou "eu", para o próprio número dele'),
+  agente: z.string().max(60).default('').describe('Nome do agente que vai avisar nesse destino; vazio = só libera o destino'),
+}
+type TargetStore = Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'setSetting'>
+
+/**
+ * Libera um destino para os agentes, a pedido do dono no chat de configuração: manda uma mensagem de teste e,
+ * se ela sair, grava o destino como liberado e, com `agente`, também nos `destinos` dele. Só aceita grupo de
+ * que a conta participa ou o próprio número: por aqui nunca se aponta um agente para o número de um estranho.
+ */
+export async function approveTarget(store: TargetStore, wire: TargetWire, destino: string, agente = ''): Promise<string> {
+  const self = wire.self()
+  const own = !!self && (plain(destino).trim() === 'eu' || toJid(destino) === self)
+  const group = own ? undefined : (await wire.groups()).find((g) => g.jid === destino.trim())
+  if (!group && !own)
+    return 'Só libero por aqui um grupo de que você participa ou o seu próprio número. Outro número continua pela configuração do plugin (WHATSAPP_AGENT_DESTINOS).'
+  const jid = group ? group.jid : self!
+  const where = group ? `no grupo "${group.nome}"` : 'no seu número'
+  const agent = agente ? store.agents().find((a) => a.nome === agente) : undefined
+  if (agente && !agent) return `Não existe agente "${agente}". Nada foi liberado.`
+  try {
+    await wire.send(jid, `${BOT_PREFIX}Teste: os avisos${agent ? ` do agente "${agent.nome}"` : ''} vão chegar aqui.`)
+  } catch (e) {
+    return `Não consegui escrever ${where}: ${e instanceof Error ? e.message : e}. Nada foi liberado.`
+  }
+  store.setSetting('approvedTargets', JSON.stringify([...new Set([...approvedTargets(store), jid])]))
+  if (!agent) return `Mensagem de teste enviada ${where}. Destino liberado.`
+  // Relido depois do envio: o agente pode ter sido alterado ou apagado enquanto a mensagem de teste saía.
+  const current = store.agents().find((a) => a.nome === agent.nome)
+  if (!current) return `Mensagem de teste enviada ${where}. Destino liberado, mas o agente "${agent.nome}" não existe mais.`
+  const updated = { ...current, destinos: [...new Set([...items(current.destinos).map(toJid), jid])].join(',') }
+  store.setAgent(updated)
+  return [`Mensagem de teste enviada ${where}. Destino liberado e gravado no agente "${agent.nome}".`, ...agentWarnings(updated, serverLimits(store))].join(' ')
+}
+
+/** Tira um destino dos liberados no chat e dos agentes que o usavam. O que está em WHATSAPP_AGENT_DESTINOS não muda por aqui. */
+export function revokeTarget(store: TargetStore, destino: string): string {
+  const jid = toJid(destino)
+  const before = approvedTargets(store)
+  store.setSetting('approvedTargets', JSON.stringify(before.filter((t) => t !== jid)))
+  const users = store.agents().filter((a) => items(a.destinos).map(toJid).includes(jid))
+  for (const a of users) store.setAgent({ ...a, destinos: items(a.destinos).filter((d) => toJid(d) !== jid).join(',') })
+  if (!before.includes(jid) && !users.length) return `O destino ${jid} não estava liberado por aqui.`
+  return `Destino ${jid} revogado${users.length ? ` e tirado de: ${users.map((a) => a.nome).join(', ')}` : ''}.`
+}
+
+/** Revoga pelo nome que o dono disse ("eu" = o próprio número). Só age quando um único destino liberado casa. */
+export async function revokeTargetByName(store: TargetStore, wire: TargetWire, busca: string): Promise<string> {
+  const self = wire.self()
+  if (self && OWN.has(plain(busca).trim())) return revokeTarget(store, self)
+  // Pelo identificador (como aparece em listar_destinos) sempre dá: cobre grupo de que o dono já saiu e homônimos.
+  // Só o que tem cara de identificador: um grupo pode se chamar "Loja @ Centro".
+  if (/@(g\.us|s\.whatsapp\.net|lid)$/.test(busca.trim())) return revokeTarget(store, busca)
+  const approved = new Set(approvedTargets(store))
+  const hits = matchGroups((await wire.groups()).filter((g) => approved.has(g.jid)), busca)
+  const exact = hits.filter((g) => sameName(g.nome, busca))
+  const one = exact.length === 1 ? exact[0] : hits.length === 1 ? hits[0] : undefined
+  if (one) return revokeTarget(store, one.jid)
+  return hits.length
+    ? `Há ${hits.length} destinos liberados com esse nome; use o identificador de listar_destinos.`
+    : 'Nenhum destino liberado tem esse nome. Se o dono saiu do grupo, use o identificador de listar_destinos.'
+}
+
+/*
+ * Liberar um destino pelo nome, em dois passos que o servidor controla. O modelo do chat de configuração só
+ * repassa o que o dono disse (`findTarget`); quem procura o grupo, escreve a pergunta e confere a resposta é
+ * o servidor. O nome de um grupo é texto de terceiros (qualquer um pode pôr o dono num grupo com o nome que
+ * quiser): ele nunca entra no prompt, e um "sim" só vale se veio do dono em resposta à pergunta do servidor.
+ */
+const OWN = new Set(['eu', 'mim', 'meu numero', 'meu proprio numero'])
+const MAX_OPTIONS = 5
+/** Como o grupo aparece na pergunta ao dono: o nome e o que ajuda a reconhecê-lo (tamanho, quando e por quem foi criado). */
+const groupLabel = (g: GroupInfo): string =>
+  `o grupo "${g.nome}" (${[
+    `${g.participantes} participantes`,
+    ...(g.criadoEm ? [`criado em ${new Date(g.criadoEm * 1000).toLocaleDateString('pt-BR')}${g.criadoPorMim ? ' por você' : ''}`] : g.criadoPorMim ? ['criado por você'] : []),
+    ...(g.soAdminsEscrevem ? ['só administradores escrevem'] : []),
+  ].join(', ')})`
+const PENDING_TTL_MS = 5 * 60_000 // pergunta sem resposta caduca: um "sim" de outra conversa não libera nada
+const pendingShape = z.object({
+  /** Identifica esta pergunta: um "sim" só vale para a pergunta que foi de fato entregue ao dono. */
+  id: z.string(),
+  at: z.number(),
+  agente: z.string(),
+  /** Observação que o servidor acrescenta à pergunta (ex.: há outros grupos de nome parecido). */
+  aviso: z.string(),
+  perguntou: z.boolean(),
+  opcoes: z.array(z.object({ jid: z.string(), rotulo: z.string() })).min(1),
+})
+type Pending = z.infer<typeof pendingShape>
+function pendingTarget(store: Pick<AgentStore, 'setting'>, now: number): Pending | undefined {
+  try {
+    const p = pendingShape.safeParse(JSON.parse(store.setting('pendingTarget') || 'null'))
+    return p.success && now - p.data.at < PENDING_TTL_MS ? p.data : undefined
+  } catch {
+    return undefined
+  }
+}
+/** Há um destino à espera da resposta do dono? */
+export const hasPendingTarget = (store: Pick<AgentStore, 'setting'>, now = Date.now()): boolean => !!pendingTarget(store, now)
+
+/**
+ * Passo 1: procura o destino pelo que o dono disse e deixa a pergunta pronta para o servidor fazer.
+ * O texto devolvido vai para o modelo e nunca traz o nome de um grupo.
+ */
+export async function findTarget(store: TargetStore, wire: TargetWire, busca: string, agente = '', now = Date.now()): Promise<string> {
+  store.setSetting('pendingTarget', '')
+  if (agente && !store.agents().some((a) => a.nome === agente)) return `Não existe agente "${agente}". Crie o agente antes de liberar um destino para ele.`
+  const self = wire.self()
+  const own = OWN.has(plain(busca).trim())
+  if (own && !self) return 'O WhatsApp não está conectado: não dá para liberar o número do dono agora.'
+  // Nunca uma lista cortada: ela esconderia o grupo certo atrás de homônimos que um terceiro pode criar. Passou do
+  // teto, valem só os de nome exatamente igual ao que o dono disse; se nem assim couber, ele precisa ser mais específico.
+  const all = own ? [] : matchGroups(await wire.groups(), busca, Infinity)
+  const exact = all.filter((g) => sameName(g.nome, busca))
+  const found = all.length <= MAX_OPTIONS ? all : exact
+  if (!own && all.length > MAX_OPTIONS && (!exact.length || exact.length > MAX_OPTIONS))
+    return `${all.length} grupos do dono casam com esse nome, e não dá para saber qual é. Peça a ele o nome completo, como aparece no WhatsApp.`
+  const aviso = found.length < all.length ? ` Há mais ${all.length - found.length} grupo(s) de nome parecido, que não listei.` : ''
+  const opcoes = own ? [{ jid: self!, rotulo: 'o seu próprio número' }] : found.map((g) => ({ jid: g.jid, rotulo: groupLabel(g) }))
+  if (!opcoes.length) return 'Nenhum grupo do dono tem esse nome. Peça a ele o nome como aparece no WhatsApp.'
+  store.setSetting('pendingTarget', JSON.stringify({ id: randomUUID(), at: now, agente, aviso, perguntou: false, opcoes } satisfies Pending))
+  return `Achei ${opcoes.length} destino(s) possível(is). O servidor pergunta ao dono qual é e, com o sim dele, manda a mensagem de teste e libera. Diga só que a pergunta de confirmação vem a seguir; não diga que já liberou.`
+}
+
+/** A pergunta de confirmação, escrita pelo servidor e feita uma vez só. */
+export function targetQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, now = Date.now()): string | undefined {
+  const p = pendingTarget(store, now)
+  if (!p || p.perguntou) return undefined
+  store.setSetting('pendingTarget', JSON.stringify({ ...p, perguntou: true } satisfies Pending))
+  const para = p.agente ? ` para o agente "${p.agente}"` : ''
+  if (p.opcoes.length > 1)
+    return `Achei ${p.opcoes.length} grupos com esse nome:\n${p.opcoes.map((o, i) => `${i + 1}) ${o.rotulo}`).join('\n')}\nResponda com o número do certo: eu mando uma mensagem de teste nele e libero${para}.${p.aviso}`
+  return `Achei ${p.opcoes[0]!.rotulo}. É esse? Responda "sim": eu mando uma mensagem de teste nele e libero${para}.${p.aviso}`
+}
+
+/** Junta à resposta do modelo a pergunta do servidor, se houver: o dono lê as duas, o modelo lembra só a dele. */
+export function withTargetQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, reply: string): string | Said {
+  const question = targetQuestion(store)
+  const id = question ? pendingTarget(store, Date.now())?.id : undefined
+  return question && id
+    ? { say: `${reply}\n\n${question}`, remember: `${reply}\n\n(o servidor perguntou ao dono qual é o destino)`, asks: id }
+    : reply
+}
+
+// Só o que não deixa dúvida: "ok", "pode" e "isso" o dono também diz ao assistente por outros motivos.
+const YES = /^(sim|sim e esse|e esse|e esse mesmo|isso mesmo|confirmo|libera|pode liberar)$/
+const NO = /^(nao|n|cancela|cancelar|deixa|deixa pra la|nenhum|nenhum deles)$/
+
+/**
+ * Passo 2: a mensagem do dono logo depois da pergunta. Um sim (ou o número da opção) manda o teste e libera;
+ * devolve o que dizer a ele. Qualquer outra coisa encerra a pergunta e devolve undefined: a mensagem segue
+ * para o assistente, e nada fica à espera de um "sim" futuro. Quem garante que a mensagem chegou depois de
+ * a pergunta ter sido entregue é quem chama (`makeConfigChat`).
+ */
+export async function answerTarget(
+  store: TargetStore,
+  wire: TargetWire,
+  text: string,
+  /** A pergunta que foi entregue ao dono. Se a pendência já é outra (uma busca nova trocou o grupo), a resposta não vale. */
+  token?: string,
+  now = Date.now(),
+): Promise<string | Said | undefined> {
+  const p = pendingTarget(store, now)
+  if (!p?.perguntou || (token !== undefined && p.id !== token)) return undefined
+  store.setSetting('pendingTarget', '')
+  const said = plain(text).trim().replace(/[\s.!]+$/, '')
+  if (NO.test(said)) {
+    // Sem o destino, o agente pode ter ficado mudo (silencioso) ou sem ter para onde avisar: o dono precisa saber.
+    const agent = p.agente ? store.agents().find((a) => a.nome === p.agente) : undefined
+    return ['Certo, não liberei nada.', ...(agent ? agentWarnings(agent, serverLimits(store)) : [])].join(' ')
+  }
+  const pick = p.opcoes.length > 1 ? (/^[1-9]$/.test(said) ? Number(said) - 1 : -1) : YES.test(said) ? 0 : -1
+  const chosen = p.opcoes[pick]
+  if (!chosen) return undefined
+  try {
+    return await approveTarget(store, wire, chosen.jid, p.agente)
+  } catch (e) {
+    // Falha passageira (o WhatsApp limita a consulta de grupos): a pergunta continua valendo para a próxima mensagem.
+    store.setSetting('pendingTarget', JSON.stringify(p))
+    const say = `Não consegui confirmar agora (${e instanceof Error ? e.message : e}). Responda de novo em instantes.`
+    return { say, remember: '(o servidor não conseguiu confirmar o destino e pediu ao dono para responder de novo)', asks: p.id }
+  }
 }
 
 /** Nome do assistente: uma palavra só, porque é ela que acorda o chat. */
@@ -203,8 +474,28 @@ export async function removeStatus(store: StatusStore, wire: StatusWire, id: str
 /** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
 export const pauseKey = (chat: string): string => `pause:${chat}`
 
+/**
+ * Resposta do assistente quando o que o dono lê não é o que o modelo deve lembrar: `say` vai para o dono,
+ * `remember` entra no histórico da conversa. Serve para a pergunta do servidor, que traz o nome de um grupo.
+ */
+export type Said = {
+  say: string
+  remember: string
+  /**
+   * A resposta traz uma pergunta do servidor, identificada por este valor: a próxima mensagem do dono, e só
+   * ela, passa por `intercept`, que recebe o mesmo valor.
+   */
+  asks?: string
+}
 export type ConfigDeps = {
-  ask: (turns: Turn[]) => Promise<string | undefined>
+  ask: (turns: Turn[]) => Promise<string | Said | undefined>
+  /**
+   * Trata a resposta do dono a uma pergunta do servidor (o "sim" a qual grupo liberar), sem chamar o modelo.
+   * Só é chamado com a primeira mensagem que CHEGOU ao servidor depois de a pergunta ter sido entregue: o que
+   * já estava na fila, um áudio mandado antes e transcrito depois, ou o que vem depois de um envio que falhou,
+   * não responde a ela. `token` é o `asks` da pergunta entregue. undefined = segue para o modelo.
+   */
+  intercept?: (text: string, token: string) => Promise<string | Said | undefined>
   send: (chat: string, text: string) => Promise<unknown>
   /** Primeiras palavras que acordam o chat; sem uma delas a mensagem é uma anotação e fica intocada. */
   wakeWords: () => string[]
@@ -254,26 +545,47 @@ export function makeConfigChat(d: ConfigDeps) {
   let turns: Turn[] = []
   let activeUntil = 0
   let queue: Promise<void> = Promise.resolve() // uma conversa só: as mensagens entram em fila
+  let arrivals = 0 // mensagens do dono aceitas até agora, na ordem em que chegaram
+  // Há uma pergunta do servidor entregue: só responde a ela a mensagem que entrou na fila depois (`after`) e que
+  // chegou ao servidor depois (`at`, relógio local). `token` diz qual pergunta foi.
+  let awaiting: { after: number; at: number; token: string } | undefined
 
-  async function handle(chat: string, text: string): Promise<void> {
+  async function handle(chat: string, text: string, seq: number, receivedAt: number): Promise<void> {
     turns.push({ role: 'user', content: text })
     let reply: string
+    let remember: string
+    let asks: string | undefined
     try {
-      reply = (await d.ask(turns))?.trim() || 'Não consegui responder agora.'
+      const asked = awaiting && seq > awaiting.after && receivedAt > awaiting.at ? awaiting : undefined
+      if (asked) awaiting = undefined // uma pergunta, uma resposta
+      const direct = asked ? await d.intercept?.(text, asked.token) : undefined
+      const out = direct ?? (await d.ask(turns))
+      reply = (typeof out === 'string' ? out : out?.say)?.trim() || 'Não consegui responder agora.'
+      // O que o servidor tratou direto com o dono traz o nome de um grupo: o modelo fica só com o resumo.
+      remember = typeof out === 'object' ? out.remember : direct !== undefined ? '(o servidor tratou com o dono a confirmação do destino)' : reply
+      asks = typeof out === 'object' ? out.asks : undefined
     } catch (e) {
       logger.error(e)
-      reply = 'Erro ao falar com o Claude; veja o log do servidor.'
+      reply = remember = 'Erro ao falar com o Claude; veja o log do servidor.'
     }
-    turns.push({ role: 'assistant', content: reply })
+    turns.push({ role: 'assistant', content: remember })
     turns = turns.slice(-MAX_TURNS)
     while (turns[0]?.role === 'assistant') turns.shift() // a API exige começar por `user`
     activeUntil = now() + d.sessionMs
+    // Pergunta nova a caminho: a anterior deixa de valer já, para um "sim" não cair nela se este envio falhar.
+    if (asks) awaiting = undefined
     await d.send(chat, BOT_PREFIX + reply)
+    // Só agora, com a pergunta entregue: o que chegou até aqui não pode ser resposta a ela.
+    if (asks) awaiting = { after: arrivals, at: now(), token: asks }
   }
 
   return {
-    /** Só chame com mensagem `fromMe` do chat do dono consigo mesmo. `ts` em milissegundos. */
-    onMessage(chat: string, text: string, ts: number): void {
+    /**
+     * Só chame com mensagem `fromMe` do chat do dono consigo mesmo.
+     * `ts`: horário da mensagem no WhatsApp (ms). `receivedAt`: quando ela chegou a este servidor (ms, relógio
+     * local), antes de qualquer transcrição; é o que decide se ela pode responder a uma pergunta do servidor.
+     */
+    onMessage(chat: string, text: string, ts: number, receivedAt: number = now()): void {
       if (text.startsWith(BOT_PREFIX) || now() - ts > MAX_AGE_MS) return
       const wake = wakeRe()
       const awake = activeUntil > now()
@@ -283,7 +595,8 @@ export function makeConfigChat(d: ConfigDeps) {
       if (!awake) turns = [] // conversa nova
       activeUntil = now() + d.sessionMs
       const body = (called ? text.replace(wake, '') : text).trim() || 'oi'
-      queue = queue.then(() => handle(chat, body)).catch((e) => logger.error(e))
+      const seq = ++arrivals // numerada na chegada, não quando sai da fila
+      queue = queue.then(() => handle(chat, body, seq, receivedAt)).catch((e) => logger.error(e))
     },
     /** Resolve quando a fila esvazia (testes). */
     idle: (): Promise<void> => queue,
@@ -293,7 +606,7 @@ export function makeConfigChat(d: ConfigDeps) {
 const json = (v: unknown) => JSON.stringify(v)
 
 /** As únicas ações que o Claude do chat de configuração consegue executar. */
-export const agentTools = (store: AgentStore, status?: StatusWire) => [
+export const agentTools = (store: AgentStore, status?: StatusWire, targets?: TargetWire) => [
   betaZodTool({
     name: 'list_agents',
     description: 'Lista os agentes autônomos cadastrados, com todos os campos.',
@@ -337,10 +650,32 @@ export const agentTools = (store: AgentStore, status?: StatusWire) => [
     },
   }),
   ...(status ? statusTools(store, status) : []),
+  ...(targets ? targetTools(store, targets) : []),
 ]
 
 // Erro do WhatsApp volta como texto: o Claude conta ao dono em vez de a conversa morrer.
 const told = (run: Promise<string>) => run.catch((e) => `Falhou: ${e instanceof Error ? e.message : e}`)
+const targetTools = (store: AgentStore, wire: TargetWire) => [
+  betaZodTool({
+    name: 'procurar_destino',
+    description:
+      'Procura, pelo nome que o dono disse, o grupo onde um agente vai avisar (ou "eu", para o número do dono). Você não recebe o nome dos grupos: o servidor pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste e libera.',
+    inputSchema: z.object(findShape),
+    run: ({ busca, agente }) => told(findTarget(store, wire, busca, agente)),
+  }),
+  betaZodTool({
+    name: 'listar_destinos',
+    description: 'Identificadores dos destinos para onde os agentes podem escrever além do cliente: os liberados neste chat e os da configuração do servidor.',
+    inputSchema: z.object({}),
+    run: async () => json({ liberadosNoChat: approvedTargets(store), daConfiguracao: items(config.agentTargets.join(',')) }),
+  }),
+  betaZodTool({
+    name: 'revogar_destino',
+    description: 'Tira um destino liberado neste chat, pelo nome do grupo como o dono disse (ou "eu"), e o remove dos agentes que o usavam.',
+    inputSchema: z.object({ busca: z.string().min(2).max(60) }),
+    run: ({ busca }) => told(revokeTargetByName(store, wire, busca)),
+  }),
+]
 const statusTools = (store: AgentStore, wire: StatusWire) => [
   betaZodTool({
     name: 'publicar_status',
@@ -381,7 +716,11 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
   - sem expira: lembrança de longo prazo (algo que aconteceu, um fato, um recado sem prazo). Fica até o dono mandar tirar.
 - set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve ou não serve, escreva isso no texto.
 - Status (stories): você publica, lista e apaga o Status da conta do dono. Vai para a agenda inteira dele, então publique só quando ele pedir e com o texto que ele deu; se você redigiu ou mudou o texto, mostre e espere confirmar. Imagem, só do catálogo, pelo nome. Só enxerga e apaga o que foi publicado por aqui.
-- Você só cuida da configuração dos agentes, dos avisos e do Status. Qualquer outro pedido: diga que não faz parte.`
+- Avisar num grupo: quando o dono quiser que um agente avise num grupo, nunca peça ID nem número do grupo. Use procurar_destino com o nome do grupo como o dono falou e o nome do agente (crie o agente antes, se ele ainda não existir). Você não vê os nomes dos grupos: é o servidor que procura, pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste no grupo, libera o destino e grava no agente. Diga só que a pergunta de confirmação vem a seguir; nunca diga que o destino já está liberado, e não faça outra pergunta ao dono nessa mesma resposta: a próxima mensagem dele responde à pergunta do servidor. Para o dono ser avisado no próprio número, a busca é "eu". Para tirar um destino, revogar_destino com o nome (ou com o identificador de listar_destinos, se o nome não bastar).
+- Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.
+- Nem toda mensagem pede resposta: se o dono disser em que casos o agente deve ficar calado, escreva isso nas instruções dele; o agente sabe deixar de responder.
+- Reações com emoji: o agente reage sozinho, de vez em quando, só nas conversas em que o próprio dono costuma reagir e com os emojis que ele usa ali. Não há o que configurar; para proibir, escreva "não reaja" nas instruções do agente.
+- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos e do Status. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()): string =>
@@ -390,9 +729,9 @@ export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()):
 let client: Anthropic | undefined
 
 /** `ask` de produção: Claude com as tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
-export const claudeConfig = (store: AgentStore, status?: StatusWire) => {
-  const tools = agentTools(store, status)
-  return async (turns: Turn[]): Promise<string | undefined> => {
+export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire) => {
+  const tools = agentTools(store, status, targets)
+  return async (turns: Turn[]): Promise<string | Said | undefined> => {
     client ??= new Anthropic()
     const res = await client.beta.messages.toolRunner({
       model: config.agentModel,
@@ -406,6 +745,7 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire) => {
       logger.warn({ stop: res.stop_reason }, 'chat de configuração: resposta incompleta ou recusada')
       return undefined
     }
-    return res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+    const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+    return targets ? withTargetQuestion(store, reply) : reply
   }
 }

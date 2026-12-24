@@ -53,6 +53,11 @@ seu, com Docker.
   alguns contatos, cada qual com instruções, horário, modelo e custo próprios.
 - **Chama você quando precisa.** Se você liberar, o atendente avisa no seu número ou num grupo
   ("cliente pediu desconto") e usa as ferramentas que você escolher, como criar um evento na agenda.
+  O grupo você diz pelo nome: o assistente confirma qual é e manda uma mensagem de teste.
+- **Só observa, se você preferir.** Um atendente silencioso lê as mensagens de um contato e só
+  avisa você quando algo pede a sua atenção, sem responder a ele.
+- **Reage como você.** Nas conversas em que você costuma reagir com emoji, ele reage de vez em
+  quando, com os emojis que você usa ali.
 - **Acha o contato pelo nome.** Diga "cria um atendente só para a minha mãe": o Claude procura na
   sua agenda e confirma o número com você.
 
@@ -263,9 +268,14 @@ por 30 dias.
 **Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo, mas
 pode escrever num grupo que você liberar, por exemplo para avisar a equipe de um pedido.
 
-**O atendente me avisa quando precisa de mim?** Sim, se você liberar um destino para ele (o seu
-número ou um grupo seu) e disser nas instruções em que situação avisar. Veja
+**O atendente me avisa quando precisa de mim?** Sim. No chat com você mesmo, peça "agente, faz o
+atendente loja me avisar no grupo Pedidos": ele acha o grupo pelo nome, confirma com você, manda
+uma mensagem de teste e libera. Diga nas instruções em que situação avisar. Veja
 [agente aberto](#agente-aberto-tools-e-outros-destinos).
+
+**Dá para ele só me avisar, sem responder ao contato?** Sim: é o atendente silencioso. Ele lê as
+mensagens daquele contato, nunca escreve para ele e avisa você no destino liberado quando as
+instruções mandarem.
 
 **Dá para ter atendentes diferentes para contatos diferentes?** Sim. Quem lista o contato
 responde no lugar do atendente geral, e cada um pode usar um modelo diferente: um mais barato para
@@ -390,6 +400,11 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
   foto. Grupos ficam de fora.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio).
+- Nem toda mensagem pede resposta: se as instruções disserem em que situação ficar calado, o agente
+  não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- Reações: o agente reage com emoji só nas conversas em que você mesmo já reagiu pelo menos duas
+  vezes no período guardado, só com os emojis que você usa ali, e nunca em duas vezes seguidas.
+  Para proibir, escreva "não reaja" nas instruções do agente.
 - Enquanto a resposta é gerada, o cliente vê "digitando…"; dura o tempo que o modelo levar.
 - O agente pode errar ou ser induzido a dizer bobagem. Escreva nas instruções o que ele **não**
   pode prometer; nenhuma trava técnica cobre isso.
@@ -414,12 +429,33 @@ desconto, me avise no grupo Pedidos", "se quiserem marcar horário, crie o event
 | `destinos` | Números ou JIDs (grupos inclusive, e o seu próprio número) para onde o agente pode escrever além da conversa do cliente. |
 | `ferramentas` | Nomes exatos de tools MCP que ele pode chamar sozinho, ex. `mcp__agenda__criar_evento`. |
 
-Cada campo tem uma trava no servidor, que só você muda e nenhuma tool alcança:
+Cada campo tem uma trava no servidor, que só você muda e nenhuma tool do Claude alcança:
 
-- **Destinos:** o destino precisa estar no agente **e** em `WHATSAPP_AGENT_DESTINOS` (no plugin:
-  configuração "Destinos dos agentes"). Sem isso, uma sessão do Claude induzida por uma mensagem
-  poderia apontar um agente para o número de um estranho.
+- **Destinos:** o destino precisa estar no agente **e** liberado no servidor. Há dois jeitos de
+  liberar: confirmar no chat com você mesmo (abaixo), ou pôr em `WHATSAPP_AGENT_DESTINOS` (no
+  plugin: configuração "Destinos dos agentes") e reiniciar. Sem isso, uma sessão do Claude induzida
+  por uma mensagem poderia apontar um agente para o número de um estranho.
 - **Ferramentas:** a tool precisa estar no agente **e** existir no arquivo de MCPs abaixo.
+
+**Liberar um grupo pelo nome.** No chat com você mesmo: `agente, faz o atendente loja me avisar no
+grupo Pedidos`. O servidor procura entre os seus grupos e pergunta se é aquele, dizendo o nome,
+quantos participantes tem, quando foi criado e se foi você quem criou. Confira: qualquer pessoa
+pode pôr você num grupo com o mesmo nome. Vários parecidos: ele lista e você responde com o
+número; parecidos demais, ele pede o nome exato. Com o seu `sim`, o servidor manda uma mensagem de
+teste no grupo e, se ela sair, libera o destino e o grava no agente, sem reiniciar.
+
+- Quem procura, pergunta e confere o `sim` é o servidor. O nome do grupo nunca passa pelo modelo,
+  e só vale a primeira mensagem que você mandar depois de a pergunta chegar.
+- Por esse caminho só entra grupo de que você participa ou o seu próprio número (`me avisa no meu
+  número`). Número de outra pessoa continua só pela configuração.
+- `agente, tira o grupo Pedidos dos destinos` revoga.
+- O que uma tool do Claude envia para o seu próprio número não conta como pedido seu nesse chat, e
+  reagir com emoji à pergunta não responde a ela.
+
+**Agente silencioso.** Com `silencioso` ligado, o agente só observa: nunca envia texto, imagem,
+voz nem reação ao contato, e o contato não vê "digitando". O que ele pode fazer é avisar nos
+destinos. Serve para "leia as mensagens de Fulano e, se precisar de mim, avise no grupo". Sem um
+destino liberado ele não faz nada, e o servidor avisa disso ao salvar.
 
 Os servidores MCP vêm de um arquivo seu, no formato do `--mcp-config` do Claude Code, apontado
 por `WHATSAPP_AGENT_MCP_CONFIG` (no plugin: configuração "MCPs dos agentes"):
@@ -519,9 +555,10 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
 
 - Só mensagem enviada pela própria conta, no chat dela consigo mesma, é aceita. Quem tem um
   aparelho vinculado à conta configura os agentes.
-- O Claude desse chat só mexe em quatro coisas: os agentes (listar, salvar, ligar, desligar e
-  apagar), os avisos e lembranças, o Status da conta e o próprio nome. Não lê conversas nem escreve
-  na conversa de ninguém. O Status é a exceção que sai da sua conta: o que ele publica vai para a
+- O Claude desse chat só mexe em cinco coisas: os agentes (listar, salvar, ligar, desligar e
+  apagar), os destinos de aviso (achar um grupo seu pelo nome, testar, liberar e revogar), os
+  avisos e lembranças, o Status da conta e o próprio nome. Não lê conversas. Só escreve fora deste
+  chat em dois casos: a mensagem de teste no destino que você confirmou, e o Status, que vai para a
   agenda inteira.
 - Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
 
@@ -616,6 +653,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `list_status` | Status publicados por aqui que ainda estão no ar (24 h). |
 | `delete_status` | Apaga para todos um Status publicado por aqui. |
 | `find_contacts` | Procura contatos pelo nome ou número e devolve os JIDs. |
+| `find_groups` | Procura grupos seus pelo nome e devolve os JIDs. Não libera destino. |
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
@@ -630,6 +668,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 - O servidor não consegue saber se o usuário aprovou um envio. A aprovação é o pedido de
   permissão do Claude a cada chamada: não coloque `send_message` em "sempre permitir".
 - Todo envio é registrado em `data/sent.log`, com quem enviou (`mcp`, `config` ou o nome do agente).
+- Destino liberado no chat com você mesmo vale como a lista do servidor. Só esse chat libera, só
+  depois da mensagem de teste, e só grupo de que você participa ou o seu próprio número. Fica
+  guardado em `data/messages.db` e aparece em `whatsapp_config` (`destinosLiberadosNoChat`).
 - Agente com `destinos` ou `ferramentas` age sem aprovação fora da conversa do cliente. O limite é
   a lista de cada agente, conferida pelo servidor; o que ele faz dentro dela depende do modelo e
   pode ser induzido por quem escreve. Veja o aviso em
