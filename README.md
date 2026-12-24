@@ -242,7 +242,7 @@ basta pedir pelo nome. Comece atendendo poucos contatos e amplie depois.
 - Você respondeu pelo celular: o atendente sai daquela conversa por 30 minutos.
 - Há limite de respostas por conversa (10 por hora) e por dia (200), que também limita o custo.
 - Várias mensagens seguidas viram uma resposta só.
-- A resposta sai em uma mensagem. Se as instruções do agente pedirem ("mande em mensagens curtas separadas"), ele divide em até 10 envios.
+- A resposta sai em uma mensagem. Se as instruções do agente pedirem ("mande em mensagens curtas separadas"), ele divide em até 10 envios; o que não couber no limite por minuto vai junto no último.
 
 Detalhes e ajustes em [Modo autônomo](#modo-autônomo), na referência.
 
@@ -380,7 +380,7 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
 | `WHATSAPP_AGENT_DESTINOS` | vazia | Números ou JIDs para onde um agente pode escrever além do cliente. Ver "Agente aberto". |
 | `WHATSAPP_AGENT_MCP_CONFIG` | vazio | Arquivo JSON com os servidores MCP que os agentes podem usar. Ver "Agente aberto". |
 
-`WHATSAPP_MAX_PER_MINUTE` também vale para o agente. O que protege no lugar da aprovação:
+`WHATSAPP_MAX_PER_MINUTE` também vale para o agente: com o minuto cheio, a resposta espera a janela abrir. O que protege no lugar da aprovação:
 
 - Allowlist preenchida: o agente só responde a quem está nela. Vazia: responde a qualquer contato do
   seu escopo (é o que permite um atendente aberto ao público).

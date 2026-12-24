@@ -6,20 +6,23 @@ import { sep } from 'node:path'
 export const toJid = (chat: string): string =>
   chat.includes('@') ? chat.trim() : `${chat.replace(/\D/g, '')}@s.whatsapp.net`
 
-/** Janela deslizante por chave: devolve true (e conta o uso) enquanto houver saldo. */
+/** Janela deslizante por chave: devolve true (e conta o uso) enquanto houver saldo; `left` consulta o saldo. */
 export function makeRateLimit(max: number, windowMs: number, now: () => number = Date.now) {
   // NaN ou 0 desligariam o limite em silêncio; falha alto na subida.
   if (!Number.isInteger(max) || max < 1) throw new Error(`Limite de envio inválido: ${max}`)
   // ponytail: janela em memória, zera no restart; persistir se o limite precisar valer entre reinícios.
   const used = new Map<string, number[]>()
-  return (key = ''): boolean => {
-    const recent = (used.get(key) ?? []).filter((t) => now() - t < windowMs)
-    const ok = recent.length < max
-    if (ok) recent.push(now())
-    if (recent.length) used.set(key, recent)
+  const recent = (key: string) => (used.get(key) ?? []).filter((t) => now() - t < windowMs)
+  const take = (key = ''): boolean => {
+    const list = recent(key)
+    const ok = list.length < max
+    if (ok) list.push(now())
+    if (list.length) used.set(key, list)
     else used.delete(key) // chat que parou de escrever não ocupa memória para sempre
     return ok
   }
+  /** `left`: quantos usos ainda cabem na janela, sem gastar nenhum. */
+  return Object.assign(take, { left: (key = ''): number => max - recent(key).length })
 }
 
 /** Allowlist vazia recusa tudo: enviar exige opt-in explícito por destinatário. */

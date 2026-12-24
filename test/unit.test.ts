@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours,makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
 import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
@@ -425,6 +425,41 @@ test('agente: limite por chat e teto diário bloqueiam', async (t) => {
   h.receive({ chat: 'c@s.whatsapp.net' })
   await h.settle()
   assert.equal(h.sent.length, 3, 'teto diário atingido')
+})
+
+test('rateLimit: left informa o saldo sem gastar', () => {
+  let now = 0
+  const limit = makeRateLimit(2, 1000, () => now)
+  assert.equal(limit.left(), 2)
+  assert.ok(limit())
+  assert.equal(limit.left(), 1)
+  assert.equal(limit.left(), 1, 'consultar não gasta')
+  assert.ok(limit())
+  assert.equal(limit.left(), 0)
+  now = 1000
+  assert.equal(limit.left(), 2, 'a janela abriu')
+})
+
+test('agente: resposta em 10 partes com 5 envios por minuto sai inteira, o resto junto no último', async (t) => {
+  const dez = Array.from({ length: 10 }, (_, i) => `p${i + 1}`)
+  const h = harness(t, { ask: async () => dez.join('\n---\n'), perMinute: 5, perChatHour: 10, perDay: 200 })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['p1', 'p2', 'p3', 'p4', dez.slice(4).join('\n\n')])
+  assert.deepEqual(fitParts(['a', 'b', 'c'], 0), ['a\n\nb\n\nc'], 'sem saldo extra, tudo num envio só')
+})
+
+test('agente: minuto cheio atrasa a resposta em vez de descartar', async (t) => {
+  const h = harness(t, { perMinute: 5, perChatHour: 10, perDay: 200 })
+  for (let i = 1; i <= 6; i++) h.receive({ chat: `c${i}@s.whatsapp.net` })
+  await h.settle()
+  await new Promise(setImmediate)
+  assert.equal(h.sent.length, 5, 'o sexto espera')
+  h.advance(61_000) // a janela de um minuto abriu
+  await h.settle()
+  await h.settle() // 16 s de timers: passa dos 15 s da nova tentativa
+  await new Promise(setImmediate)
+  assert.deepEqual(h.sent.map((m) => m.chat).sort(), [1, 2, 3, 4, 5, 6].map((i) => `c${i}@s.whatsapp.net`))
 })
 
 test('agente: o eco do próprio envio não pausa o chat', async (t) => {
