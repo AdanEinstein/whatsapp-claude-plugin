@@ -505,6 +505,25 @@ test('agente: o que o dono já respondeu não volta como mensagem não lida', as
   assert.deepEqual(h.sent.map((m) => m.text), ['primeira | segunda | deixa comigo | terceira'], 'a ordem não muda: "segunda" já foi respondida pelo dono')
 })
 
+test('agente: mensagem reentregue pelo WhatsApp não é respondida de novo', async (t) => {
+  const h = harness(t)
+  h.receive({ text: 'oi' })
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: oi'])
+  h.runner.onMessage(msg('in1', 1_800_000_000, 'oi'), true) // o mesmo id, entregue de novo
+  await h.settle()
+  assert.equal(h.sent.length, 1, 'reentrega não é mensagem nova')
+})
+
+test('agente: resposta do dono que chega atrasada, já fora da pausa, ainda cala o agente', async (t) => {
+  const h = harness(t, { pauseMs: 60_000 })
+  h.receive({ text: 'quanto custa?' })
+  h.advance(90_000)
+  h.receive({ fromMe: true, text: 'já respondi por aqui', ageMs: 80_000 }) // respondeu 10 s depois do cliente; a entrega atrasou
+  await h.settle()
+  assert.deepEqual(h.sent, [], 'a última palavra é do dono')
+})
+
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
   const until = new Map<string, number>()
   const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })

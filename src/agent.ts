@@ -201,6 +201,7 @@ export function makeAgentRunner(d: Deps) {
   const typingUntil = new Map<string, number>() // o dono está digitando nesta conversa
   const waitingSince = new Map<string, number>() // desde quando a conversa espera mensagem em preparo
   const unseen = new Map<string, Set<string>>() // ids das mensagens do cliente que ainda não entraram numa resposta
+  const answered = new Set<string>() // ids que já entraram numa resposta: reentrega do WhatsApp não vira mensagem nova
   const busy = new Set<string>() // uma resposta em andamento por chat
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
@@ -249,7 +250,11 @@ export function makeAgentRunner(d: Deps) {
       const seen = [...(unseen.get(chat) ?? [])]
       const markSeen = (): void => {
         const left = unseen.get(chat)
-        for (const id of seen) left?.delete(id)
+        if (answered.size > 1000) answered.clear() // ponytail: mesma folga do ownIds; reentrega muito antiga volta a contar
+        for (const id of seen) {
+          left?.delete(id)
+          answered.add(id)
+        }
         if (left && !left.size) unseen.delete(chat)
       }
       const history = unseenLast(d.history(chat), new Set(seen))
@@ -363,11 +368,11 @@ export function makeAgentRunner(d: Deps) {
       if (m.key.fromMe) {
         if (sending.has(chat) || (m.key.id && ownIds.delete(m.key.id))) return // eco do próprio agente
         // O dono respondeu (celular ou send_message aprovado): o agente sai da conversa por um tempo.
+        unseen.delete(chat) // o dono escreveu: o que estava pendente é com ele, mesmo que a pausa já tenha vencido
         if (ts + d.pauseMs > now()) {
           pauses.set(chat, ts + d.pauseMs)
           typingUntil.delete(chat)
           waitingSince.delete(chat)
-          unseen.delete(chat) // o dono assumiu: o que estava pendente é com ele
           clearTimeout(timers.get(chat))
           timers.delete(chat)
         }
@@ -379,7 +384,7 @@ export function makeAgentRunner(d: Deps) {
       if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) return
       if (now() - ts > MAX_AGE_MS || !agentFor(chat) || paused(chat)) return
       // Não lida até entrar numa resposta: se chegar enquanto a anterior é gerada, `reply` a põe no fim do histórico.
-      if (m.key.id) unseen.set(chat, (unseen.get(chat) ?? new Set<string>()).add(m.key.id))
+      if (m.key.id && !answered.has(m.key.id)) unseen.set(chat, (unseen.get(chat) ?? new Set<string>()).add(m.key.id))
       schedule(chat) // espera o cliente parar de digitar: rajada de mensagens vira uma resposta
     },
   }
