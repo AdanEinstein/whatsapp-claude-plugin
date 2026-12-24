@@ -5,7 +5,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
-import { makeRateLimit } from './guard.ts'
+import { makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import type { Agent } from './store.ts'
 
@@ -64,6 +64,41 @@ export function setAgentActive(store: Pick<AgentStore, 'agents' | 'setAgent'>, n
   return `Agente "${nome}" ${ativo ? 'ligado' : 'desligado'}.`
 }
 export const activeShape = { nome: z.string(), ativo: z.boolean().describe('true liga, false desliga') }
+
+/** Os campos de um agente depois da validação: é o que as três entradas (tool MCP, chat, claude -p) recebem. */
+export const agentInput = z.object(agentShape)
+export type AgentInput = z.infer<typeof agentInput>
+
+/** O que este servidor deixa um agente fazer fora da conversa do cliente. Os testes passam o seu. */
+export type OpenLimits = { engine: string; mcpConfig: string; targets: readonly string[] }
+const serverLimits = (): OpenLimits => ({ engine: config.agentEngine, mcpConfig: config.agentMcpConfig, targets: config.agentTargets })
+const items = (s = ''): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
+
+/**
+ * O que foi pedido para o agente e este servidor não vai cumprir, em frases para o dono; vazio = tudo vale.
+ * Sem isto o agente é salvo, o dono conta com o aviso ou com a tool, e a recusa só aparece no log.
+ */
+export function agentWarnings(a: Pick<Agent, 'ferramentas' | 'destinos'>, limits: OpenLimits = serverLimits()): string[] {
+  const destinos = items(a.destinos)
+  const tools = items(a.ferramentas)
+  if (!destinos.length && !tools.length) return []
+  if (limits.engine !== 'claude')
+    return ['Este servidor usa a Claude API, que ignora "destinos" e "ferramentas": o agente só responde a quem escreveu. Os dois só valem no motor claude -p.']
+  const out: string[] = []
+  const permitted = new Set(items(limits.targets.join(',')).map(toJid))
+  const blocked = destinos.filter((d) => !permitted.has(toJid(d)))
+  if (blocked.length)
+    out.push(`O agente não vai escrever para ${blocked.join(', ')}: falta liberar no servidor, em "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`)
+  if (tools.length && !limits.mcpConfig)
+    out.push('O agente não vai usar as ferramentas: falta apontar o arquivo de MCPs em "MCPs dos agentes" do plugin (WHATSAPP_AGENT_MCP_CONFIG) e reiniciar.')
+  return out
+}
+
+/** Salva o agente e devolve a frase para quem pediu, com o que não vai funcionar neste servidor. */
+export function saveAgent(store: Pick<AgentStore, 'setAgent'>, a: AgentInput, limits?: OpenLimits): string {
+  store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
+  return [`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`, ...agentWarnings(a, limits)].join(' ')
+}
 
 /** Nome do assistente: uma palavra só, porque é ela que acorda o chat. */
 export const assistantNameShape = z
@@ -268,11 +303,8 @@ export const agentTools = (store: AgentStore, status?: StatusWire) => [
   betaZodTool({
     name: 'set_agent',
     description: 'Cria um agente ou substitui por inteiro o que tem o mesmo nome. Ativo = responde sozinho.',
-    inputSchema: z.object(agentShape),
-    run: async (a) => {
-      store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
-      return `Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`
-    },
+    inputSchema: agentInput,
+    run: async (a) => saveAgent(store, a),
   }),
   betaZodTool({
     name: 'set_assistant_name',
@@ -342,7 +374,7 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
-- ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado.
+- ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado. Se set_agent devolver um aviso de que algo não vai funcionar neste servidor, repasse ao dono como veio e não diga que está pronto.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
 - Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com set_avisos sem pedir confirmação e diga o que ficou guardado e até quando. Vale para todos os agentes, que repassam quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
   - com expira: coisa planejada, com fim (onde ele está hoje, quando sai ou volta, dia em que não trabalha). Ponha em expira o momento em que deixa de valer; o servidor apaga sozinho nessa hora. Sem hora de fim dita, use o fim do dia a que o aviso se refere.
