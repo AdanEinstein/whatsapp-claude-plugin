@@ -26,6 +26,8 @@ const MAX_PARTS = 10
 const MAX_AGE_MS = 10 * 60_000
 // A presença "digitando" expira em ~10 s no WhatsApp: renova antes disso enquanto o LLM pensa.
 const TYPING_REFRESH_MS = 8_000
+// Minuto cheio: a conversa tenta de novo depois disto, em vez de ficar sem resposta.
+const MINUTE_RETRY_MS = 15_000
 
 /** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
 export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
@@ -159,10 +161,14 @@ export function splitImage(reply: string, catalog: CatalogEntry[]): { text: stri
   }
 }
 
+/** No máximo `max` mensagens: o que passar disso vai junto na última, separado por linha em branco. */
+export const fitParts = (parts: string[], max: number): string[] =>
+  parts.length > max ? [...parts.slice(0, Math.max(max, 1) - 1), parts.slice(Math.max(max, 1) - 1).join('\n\n')] : parts
+
 /** Divide a resposta nas mensagens que o modelo separou com uma linha `---`. */
 export function splitParts(text: string): string[] {
   const parts = text.split(/^[ \t]*---[ \t]*$/m).map((p) => p.trim()).filter(Boolean)
-  return parts.length > MAX_PARTS ? [...parts.slice(0, MAX_PARTS - 1), parts.slice(MAX_PARTS - 1).join('\n\n')] : parts
+  return fitParts(parts, MAX_PARTS)
 }
 
 export function makeAgentRunner(d: Deps) {
@@ -208,6 +214,8 @@ export function makeAgentRunner(d: Deps) {
     try {
       const history = d.history(chat)
       if (history.at(-1)?.deMim !== 0) return // vazio, ou a última palavra já é do dono/agente
+      // O limite por minuto é ritmo, não teto: espera a janela abrir. Conferido antes dos outros para não gastar o saldo deles à toa.
+      if (!perMinute.left()) return void timers.set(chat, setTimeout(() => void reply(chat), MINUTE_RETRY_MS))
       if (!perChat(chat) || !perMinute() || !perDay()) {
         logger.warn({ chat, agent: agent.nome }, 'agente: limite de envio atingido, sem resposta')
         return
@@ -269,14 +277,16 @@ export function makeAgentRunner(d: Deps) {
             logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
           }
         }
-        for (const [i, part] of parts.entries()) {
-          // Cada envio a mais conta nos limites globais; o por-chat conta a resposta, não as partes.
-          if (i > 0 && (!perMinute() || !perDay())) {
-            logger.warn({ chat, agent: agent.nome }, 'agente: limite de envio atingido, resto da resposta descartado')
-            break
-          }
-          track(await d.send(chat, part, agent.nome))
+        // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
+        // duas conversas respondendo ao mesmo tempo não contam o mesmo saldo. Sem saldo para todos, o resto vai junto
+        // no último: a resposta encurta em número de mensagens, nunca em conteúdo.
+        let extra = 0
+        while (extra < parts.length - 1 && perMinute.left() > 0 && perDay.left() > 0) {
+          perMinute()
+          perDay()
+          extra++
         }
+        for (const part of fitParts(parts, 1 + extra)) track(await d.send(chat, part, agent.nome))
       } finally {
         sending.delete(chat)
       }
