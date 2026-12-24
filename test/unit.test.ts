@@ -366,6 +366,84 @@ test('agente: espera enquanto o dono digita; ele desistiu, responde; ele enviou,
   assert.equal(h.sent.length, 1) // o dono respondeu: pausa normal
 })
 
+test('agente: espera a mensagem que ainda está chegando e responde uma vez, com tudo', async (t) => {
+  let chegando = true // o áudio do cliente está sendo transcrito
+  const h = harness(t, { incoming: () => chegando, ask: async (_system, history) => history.map((m) => m.texto).join(' | ') })
+  h.receive({ text: 'viu meu áudio?' })
+  await h.settle()
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'enquanto o áudio não chega, o agente espera')
+  chegando = false
+  h.receive({ text: 'quero 3 pães', ageMs: 30_000 }) // o áudio, mandado antes do texto, só agora transcrito
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['quero 3 pães | viu meu áudio?'], 'uma resposta, com o áudio no histórico')
+})
+
+test('agente: mensagem que começa a chegar enquanto o LLM pensa descarta a resposta pronta', async (t) => {
+  let chegando = false
+  let chamadas = 0
+  const h = harness(t, {
+    incoming: () => chegando,
+    ask: async () => {
+      if (++chamadas === 1) chegando = true // o áudio entrou durante a primeira chamada
+      return `resposta ${chamadas}`
+    },
+  })
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'a resposta escrita sem o áudio não sai')
+  chegando = false
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['resposta 2'])
+})
+
+test('agente: a espera por mensagem em preparo tem teto; passou dele, responde ao que tem', async (t) => {
+  const h = harness(t, { incoming: () => true }) // download travado: o contador nunca desce
+  h.receive({ text: 'oi' })
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'dentro do teto, espera')
+  h.advance(6 * 60_000 + 1_000)
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: oi'], 'depois do teto, a conversa não fica calada')
+})
+
+test('agente: espera interrompida pelo dono não deixa carimbo velho; horas depois, um novo áudio é esperado', async (t) => {
+  let chegando = true
+  const h = harness(t, { incoming: () => chegando })
+  h.receive({ text: 'oi' })
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'esperando o áudio')
+  h.receive({ fromMe: true }) // o dono respondeu: pausa e cancela a espera
+  h.advance(3 * 3_600_000) // a pausa do harness (2 h) venceu
+  h.receive({ text: 'novo' }) // outro áudio em preparo, bem depois
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'a espera recomeça do zero, não herda o carimbo de 3 h atrás')
+  chegando = false
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: novo'])
+})
+
+test('agente com ferramentas: mensagem que começa a chegar enquanto o LLM pensa não descarta a resposta', async (t) => {
+  let chegando = false
+  let chamadas = 0
+  const h = harness(
+    t,
+    {
+      incoming: () => chegando,
+      ask: async () => {
+        chamadas++
+        chegando = true
+        return 'evento criado'
+      },
+    },
+    { ...AGENT, ferramentas: 'mcp__agenda__criar_evento' },
+  )
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['evento criado'])
+  assert.equal(chamadas, 1, 'as tools não rodam duas vezes')
+})
+
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
   const until = new Map<string, number>()
   const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })

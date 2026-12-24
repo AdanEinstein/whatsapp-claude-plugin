@@ -28,6 +28,9 @@ const MAX_AGE_MS = 10 * 60_000
 const TYPING_REFRESH_MS = 8_000
 // Minuto cheio: a conversa tenta de novo depois disto, em vez de ficar sem resposta.
 const MINUTE_RETRY_MS = 15_000
+// Teto da espera por mensagem em preparo: um pouco mais que uma transcrição inteira (1 min de ffmpeg + 5 de whisper).
+// Passou disso (download travado, fila de transcrição longa), o agente responde ao que tem.
+const MAX_INCOMING_WAIT_MS = 6 * 60_000
 
 /** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
 export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
@@ -83,6 +86,12 @@ export type Deps = {
   }
   /** Presente = foto sem legenda também é respondida, quando o arquivo dela foi guardado. */
   hasPhoto?: (messageId: string) => boolean
+  /**
+   * Presente = o agente espera enquanto houver mensagem do cliente desta conversa ainda em preparo
+   * (áudio sendo transcrito, foto sendo baixada). Sem isto ele responde ao que já chegou, e a que
+   * chega depois, com horário anterior à resposta, fica sem resposta.
+   */
+  incoming?: (chat: string) => boolean
   /** Presente = agente com `imagens` ligado pode mandar uma imagem do catálogo por resposta. */
   images?: {
     list: () => CatalogEntry[]
@@ -180,6 +189,7 @@ export function makeAgentRunner(d: Deps) {
   const memory = new Map<string, number>()
   const pauses = d.pauses ?? { get: (chat: string) => memory.get(chat) ?? 0, set: (chat: string, until: number) => void memory.set(chat, until) }
   const typingUntil = new Map<string, number>() // o dono está digitando nesta conversa
+  const waitingSince = new Map<string, number>() // desde quando a conversa espera mensagem em preparo
   const busy = new Set<string>() // uma resposta em andamento por chat
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
@@ -196,6 +206,16 @@ export function makeAgentRunner(d: Deps) {
   // A pausa pode ter sido posta pelo outro endereço do contato (tool com o número, conversa por LID).
   const paused = (chat: string) => Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat)) > now()
   const ownerTyping = (chat: string) => (typingUntil.get(chat) ?? 0) - now()
+  // Ainda vale esperar a mensagem em preparo desta conversa? Depois do teto, não: download travado não pode calar a conversa.
+  const awaiting = (chat: string): boolean => {
+    if (!d.incoming?.(chat)) {
+      waitingSince.delete(chat)
+      return false
+    }
+    const since = waitingSince.get(chat) ?? now()
+    waitingSince.set(chat, since)
+    return now() - since < MAX_INCOMING_WAIT_MS
+  }
 
   function schedule(chat: string): void {
     clearTimeout(timers.get(chat))
@@ -206,9 +226,10 @@ export function makeAgentRunner(d: Deps) {
     timers.delete(chat)
     if (busy.has(chat)) return schedule(chat) // chegou mais mensagem durante a resposta anterior
     const agent = agentFor(chat)
-    if (!agent || paused(chat)) return
+    if (!agent || paused(chat)) return void waitingSince.delete(chat) // a espera acabou aqui: o carimbo não pode sobrar para a próxima
     const hold = ownerTyping(chat)
     if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
+    if (awaiting(chat)) return schedule(chat) // ainda vem mensagem desta conversa: espera por ela
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     try {
@@ -232,7 +253,9 @@ export function makeAgentRunner(d: Deps) {
       if ((!text && !image && !extras.length) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
       // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
       // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
-      if (ownerTyping(chat) > 0) return schedule(chat)
+      // Idem se chegou a entrar mensagem nova do cliente (áudio em transcrição): a resposta nasceu velha.
+      // Agente com ferramentas não descarta: a nova tentativa repetiria o que as tools já fizeram.
+      if (ownerTyping(chat) > 0 || (!agent.ferramentas && awaiting(chat))) return schedule(chat)
       const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
@@ -323,6 +346,7 @@ export function makeAgentRunner(d: Deps) {
         if (ts + d.pauseMs > now()) {
           pauses.set(chat, ts + d.pauseMs)
           typingUntil.delete(chat)
+          waitingSince.delete(chat)
           clearTimeout(timers.get(chat))
           timers.delete(chat)
         }
