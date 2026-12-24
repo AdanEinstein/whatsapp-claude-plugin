@@ -158,6 +158,9 @@ export function openStore(path: string) {
     },
     // node:sqlite devolve linhas sem protótipo; o spread as torna objetos comuns.
     unreadChats: (): UnreadChat[] => unread.all().map((r) => ({ ...r }) as UnreadChat),
+    /** Como `read`, sem marcar como lida: quem só consulta (o agente) não tira a conversa das pendentes. */
+    peek: (chat: string, limit: number): StoredMessage[] =>
+      latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse(),
     /** Últimas `limit` mensagens da conversa, da mais antiga para a mais nova; marca como lidas aqui. */
     read(chat: string, limit: number): StoredMessage[] {
       const rows = latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse()
