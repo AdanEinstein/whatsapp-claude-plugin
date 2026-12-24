@@ -82,6 +82,8 @@ evento. O **quando** vai nas instruções, em texto livre ("se pedirem desconto,
   escrever nele: explique que o usuário precisa incluí-lo na configuração "Destinos dos agentes"
   do plugin (`WHATSAPP_AGENT_DESTINOS`) e reiniciar. Você não consegue mudar essa lista, de
   propósito.
+- **`set_agent` avisa na resposta** quando um destino ou uma ferramenta salva não vai funcionar
+  neste servidor. Repasse o aviso ao usuário com o que falta liberar; não diga que está pronto.
 - **Nome exato da tool**, como aparece no servidor MCP do arquivo: `mcp__servidor__tool`. Sem
   curinga. Se o usuário não souber o nome, peça; não adivinhe.
 - **Avise o risco antes de salvar**, em uma frase: quem escreve para o agente pode tentar

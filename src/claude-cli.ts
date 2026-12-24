@@ -7,16 +7,19 @@ import { tmpdir } from 'node:os'
 import { z } from 'zod'
 import {
   agentShape,
+  agentWarnings,
   assistantName,
   assistantNameShape,
   avisos,
   avisosShape,
   publishStatus,
   removeStatus,
+  saveAgent,
   statuses,
   statusShape,
   systemPrompt,
   type AgentStore,
+  type OpenLimits,
   type StatusWire,
   type Turn,
 } from './config-chat.ts'
@@ -231,7 +234,7 @@ export async function applyStatus(output: unknown, store: AgentStore, wire: Stat
 }
 
 /** Aplica o que o Claude pediu; devolve a resposta ao dono, com aviso do que não deu para aplicar. */
-export function applyConfig(output: unknown, store: AgentStore): string | undefined {
+export function applyConfig(output: unknown, store: AgentStore, limits?: OpenLimits): string | undefined {
   const parsed = configOutput.safeParse(output)
   if (!parsed.success) {
     logger.warn({ issues: parsed.error.issues }, 'chat de configuração: saída inválida do claude -p')
@@ -240,9 +243,14 @@ export function applyConfig(output: unknown, store: AgentStore): string | undefi
   const { resposta, salvar, apagar, nome_assistente, avisos: notes } = parsed.data
   if (notes !== null) store.setSetting('avisos', JSON.stringify(notes))
   if (nome_assistente) store.setSetting('assistantName', nome_assistente)
-  for (const a of salvar) store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
+  // Aqui o modelo fala das ações como feitas: o que não vai funcionar segue junto, para o dono ver.
+  const warnings = salvar.flatMap((a) => {
+    saveAgent(store, a, limits)
+    return agentWarnings(a, limits).map((w) => `Agente "${a.nome}": ${w}`)
+  })
   const missing = apagar.filter((nome) => !store.deleteAgent(nome))
-  return missing.length ? `${resposta}\n\n(Não existe agente: ${missing.join(', ')}.)` : resposta
+  const extra = [...warnings, ...(missing.length ? [`Não existe agente: ${missing.join(', ')}.`] : [])]
+  return extra.length ? `${resposta}\n\n(${extra.join(' ')})` : resposta
 }
 
 /** `ask` do chat de configuração pelo `claude -p`. */

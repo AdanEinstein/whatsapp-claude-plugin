@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { extraSends, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
-import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, agentTools, agentWarnings, saveAgent, assistantName,avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -272,6 +272,29 @@ test('agente aberto: ferramentas aceita só nome exato de tool MCP; store guarda
   s.setAgent(cheio)
   assert.deepEqual(s.agents(), [cheio]) // cada campo volta na sua coluna
   s.close()
+})
+
+test('agente aberto: salvar avisa o que este servidor não vai cumprir', () => {
+  const servidor = { engine: 'claude', mcpConfig: '', targets: ['5511988880000'] }
+  const pede = (destinos = '', ferramentas = '') => ({ destinos, ferramentas })
+  assert.deepEqual(agentWarnings(pede(), servidor), [])
+  assert.deepEqual(agentWarnings(pede('+55 11 98888-0000'), servidor), [], 'destino liberado no servidor')
+  assert.match(agentWarnings(pede('5511977770000'), servidor).join(' '), /5511977770000.*WHATSAPP_AGENT_DESTINOS/)
+  assert.match(agentWarnings(pede('', 'mcp__a__b'), servidor).join(' '), /WHATSAPP_AGENT_MCP_CONFIG/)
+  assert.deepEqual(agentWarnings(pede('', 'mcp__a__b'), { ...servidor, mcpConfig: '/x.json' }), [])
+  assert.match(agentWarnings(pede('5511988880000'), { ...servidor, engine: 'api' }).join(' '), /Claude API/)
+
+  const s = openStore(':memory:')
+  const comAviso = saveAgent(s, agentInput.parse({ nome: 'loja', instrucoes: 'Atenda.', destinos: '5511977770000' }), servidor)
+  assert.match(comAviso, /^Agente "loja" salvo, inativo\. .*5511977770000/)
+  assert.equal(s.agents()[0]!.destinos, '5511977770000', 'salva mesmo assim: o dono pode liberar depois')
+  assert.equal(saveAgent(s, agentInput.parse({ nome: 'loja', instrucoes: 'Atenda.' }), servidor), 'Agente "loja" salvo, inativo.')
+  s.close()
+
+  // Motor claude -p: o aviso vai junto da resposta.
+  const fake = { agents: () => [], setAgent: () => {}, deleteAgent: () => true, setting: () => undefined, setSetting: () => {} }
+  const reply = applyConfig({ resposta: 'Pronto.', salvar: [{ nome: 'loja', instrucoes: 'x', destinos: '5511977770000' }] }, fake, servidor)
+  assert.match(String(reply), /^Pronto\.\n\n\(Agente "loja": .*WHATSAPP_AGENT_DESTINOS/)
 })
 
 test('claude -p: fechado não carrega MCP; aberto carrega só o arquivo do dono e libera só as tools listadas', () => {

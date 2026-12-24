@@ -6,7 +6,7 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, publishStatus, removeStatus, setAgentActive, statuses, statusShape } from './config-chat.ts'
+import { activeShape, agentShape, assistantName, assistantNameShape, autonomousOn, pauseKey, publishStatus, removeStatus, saveAgent, setAgentActive, statuses, statusShape } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { connect, ensureConnected, getState, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
@@ -393,9 +393,9 @@ export function buildServer(): McpServer {
       inputSchema: agentShape,
     },
     async (a) => {
-      store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens })
+      const saved = saveAgent(store, a)
       const off = a.ativo && !autonomousOn(store) ? offNote() : ''
-      return text(`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.${off}`)
+      return text(saved + off)
     },
   )
 
