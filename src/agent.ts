@@ -277,17 +277,16 @@ export function makeAgentRunner(d: Deps) {
             logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
           }
         }
-        // O primeiro envio já foi contado; cada envio a mais gasta saldo. Sem saldo para todos, o resto vai junto no último:
-        // a resposta encurta em número de mensagens, nunca em conteúdo.
-        const fitted = fitParts(parts, 1 + Math.max(0, Math.min(perMinute.left(), perDay.left())))
-        for (const [i, part] of fitted.entries()) {
-          // Cada envio a mais conta nos limites globais; o por-chat conta a resposta, não as partes.
-          if (i > 0 && (!perMinute() || !perDay())) {
-            logger.warn({ chat, agent: agent.nome }, 'agente: limite de envio atingido, resto da resposta descartado')
-            break
-          }
-          track(await d.send(chat, part, agent.nome))
+        // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
+        // duas conversas respondendo ao mesmo tempo não contam o mesmo saldo. Sem saldo para todos, o resto vai junto
+        // no último: a resposta encurta em número de mensagens, nunca em conteúdo.
+        let extra = 0
+        while (extra < parts.length - 1 && perMinute.left() > 0 && perDay.left() > 0) {
+          perMinute()
+          perDay()
+          extra++
         }
+        for (const part of fitParts(parts, 1 + extra)) track(await d.send(chat, part, agent.nome))
       } finally {
         sending.delete(chat)
       }

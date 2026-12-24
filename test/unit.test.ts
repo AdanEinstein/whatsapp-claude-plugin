@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, fitParts, inHours,makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
 import { agentShape, agentTools, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent } from '../src/store.ts'
@@ -447,6 +447,22 @@ test('agente: resposta em 10 partes com 5 envios por minuto sai inteira, o resto
   await h.settle()
   assert.deepEqual(h.sent.map((m) => m.text), ['p1', 'p2', 'p3', 'p4', dez.slice(4).join('\n\n')])
   assert.deepEqual(fitParts(['a', 'b', 'c'], 0), ['a\n\nb\n\nc'], 'sem saldo extra, tudo num envio só')
+})
+
+test('agente: duas respostas em partes ao mesmo tempo não perdem conteúdo', async (t) => {
+  const h = harness(t, {
+    ask: async (_system, history) => [1, 2, 3, 4].map((i) => `${history.at(-1)!.texto}${i}`).join('\n---\n'),
+    perMinute: 5,
+    perChatHour: 10,
+    perDay: 200,
+  })
+  h.receive({ chat: 'x@s.whatsapp.net', text: 'a' })
+  h.receive({ chat: 'y@s.whatsapp.net', text: 'b' })
+  await h.settle()
+  await new Promise(setImmediate)
+  const tudo = h.sent.map((m) => m.text).join('\n')
+  for (const p of ['a1', 'a2', 'a3', 'a4', 'b1', 'b2', 'b3', 'b4']) assert.ok(tudo.includes(p), `${p} foi enviado`)
+  assert.equal(h.sent.length, 5, 'cinco envios: o limite por minuto continua valendo')
 })
 
 test('agente: minuto cheio atrasa a resposta em vez de descartar', async (t) => {
