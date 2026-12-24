@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, fitParts, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, agentTools, agentWarnings, saveAgent, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
-import { messageText, openStore, type Agent } from '../src/store.ts'
+import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applyStatus, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
@@ -442,6 +442,67 @@ test('agente com ferramentas: mensagem que começa a chegar enquanto o LLM pensa
   await h.settle()
   assert.deepEqual(h.sent.map((m) => m.text), ['evento criado'])
   assert.equal(chamadas, 1, 'as tools não rodam duas vezes')
+})
+
+test('agente: mensagem não lida vai para o fim do histórico; as do agente e as já lidas ficam onde estão', () => {
+  const m = (id: string, deMim = 0): StoredMessage => ({ id, deMim, remetente: '', nome: null, ts: 0, texto: id })
+  const ids = (h: StoredMessage[]) => h.map((x) => x.id)
+  const h = [m('c1'), m('c2'), m('a1', 1), m('c3')]
+  assert.deepEqual(ids(unseenLast(h, new Set())), ['c1', 'c2', 'a1', 'c3'])
+  assert.deepEqual(ids(unseenLast(h, new Set(['c2']))), ['c1', 'a1', 'c3', 'c2'])
+  assert.deepEqual(ids(unseenLast(h, new Set(['c2', 'c3']))), ['c1', 'a1', 'c2', 'c3'])
+  assert.deepEqual(ids(unseenLast(h, new Set(['a1']))), ['c1', 'c2', 'a1', 'c3'], 'mensagem do agente nunca é movida')
+})
+
+test('agente: mensagem que chega enquanto o LLM pensa também é respondida', async (t) => {
+  let soltar!: (s: string) => void
+  let chamadas = 0
+  const h = harness(t, {
+    ask: async (_system, history) => {
+      if (++chamadas === 1) return new Promise<string>((r) => (soltar = r)) // a primeira resposta demora
+      return `re: ${history.at(-1)!.texto}`
+    },
+  })
+  h.receive({ text: 'primeira' })
+  await h.settle() // o agente começou a gerar a resposta
+  h.advance(2_000)
+  h.receive({ text: 'segunda' }) // chega no meio
+  h.advance(3_000)
+  soltar('re: primeira')
+  await h.settle()
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: primeira', 're: segunda'])
+})
+
+test('agente: áudio que entra depois da resposta, com horário anterior, também é respondido', async (t) => {
+  const h = harness(t)
+  h.receive({ text: 'viu meu áudio?' })
+  h.advance(1_000)
+  await h.settle()
+  h.advance(20_000)
+  h.receive({ text: 'quero 3 pães', ageMs: 40_000 }) // mandado antes do texto, transcrito só agora
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: viu meu áudio?', 're: quero 3 pães'])
+})
+
+test('agente: o que o dono já respondeu não volta como mensagem não lida', async (t) => {
+  let soltar!: (s: string) => void
+  let chamadas = 0
+  const h = harness(t, {
+    ask: async (_system, history) =>
+      ++chamadas === 1 ? new Promise<string>((r) => (soltar = r)) : history.map((m) => m.texto).join(' | '),
+  })
+  h.receive({ text: 'primeira' })
+  await h.settle()
+  h.receive({ text: 'segunda' }) // chega enquanto o LLM pensa
+  h.receive({ fromMe: true, text: 'deixa comigo' }) // o dono assume
+  soltar('descartada')
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'o dono respondeu: a resposta pronta não sai')
+  h.advance(3 * 3_600_000) // a pausa do harness (2 h) venceu
+  h.receive({ text: 'terceira' })
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['primeira | segunda | deixa comigo | terceira'], 'a ordem não muda: "segunda" já foi respondida pelo dono')
 })
 
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {

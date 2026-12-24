@@ -180,6 +180,16 @@ export function splitParts(text: string): string[] {
   return fitParts(parts, MAX_PARTS)
 }
 
+/**
+ * Põe no fim do histórico as mensagens do cliente que o agente ainda não leu, na ordem em que estavam.
+ * O histórico vem por horário de envio; a mensagem que chegou enquanto a resposta anterior era gerada ou
+ * enviada (ou o áudio transcrito depois dela) fica antes dessa resposta e nunca seria "a última palavra".
+ */
+export function unseenLast(history: StoredMessage[], unseen: ReadonlySet<string>): StoredMessage[] {
+  const late = (m: StoredMessage) => !m.deMim && unseen.has(m.id)
+  return [...history.filter((m) => !late(m)), ...history.filter(late)]
+}
+
 export function makeAgentRunner(d: Deps) {
   const now = d.now ?? Date.now
   const perChat = makeRateLimit(d.perChatHour, 3_600_000, now)
@@ -190,6 +200,7 @@ export function makeAgentRunner(d: Deps) {
   const pauses = d.pauses ?? { get: (chat: string) => memory.get(chat) ?? 0, set: (chat: string, until: number) => void memory.set(chat, until) }
   const typingUntil = new Map<string, number>() // o dono está digitando nesta conversa
   const waitingSince = new Map<string, number>() // desde quando a conversa espera mensagem em preparo
+  const unseen = new Map<string, Set<string>>() // ids das mensagens do cliente que ainda não entraram numa resposta
   const busy = new Set<string>() // uma resposta em andamento por chat
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
@@ -233,8 +244,16 @@ export function makeAgentRunner(d: Deps) {
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     try {
-      const history = d.history(chat)
-      if (history.at(-1)?.deMim !== 0) return // vazio, ou a última palavra já é do dono/agente
+      // O que este histórico inclui e o agente ainda não tinha lido. Só sai de `unseen` quando a resposta é aceita:
+      // se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
+      const seen = [...(unseen.get(chat) ?? [])]
+      const markSeen = (): void => {
+        const left = unseen.get(chat)
+        for (const id of seen) left?.delete(id)
+        if (left && !left.size) unseen.delete(chat)
+      }
+      const history = unseenLast(d.history(chat), new Set(seen))
+      if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
       // O limite por minuto é ritmo, não teto: espera a janela abrir. Conferido antes dos outros para não gastar o saldo deles à toa.
       if (!perMinute.left()) return void timers.set(chat, setTimeout(() => void reply(chat), MINUTE_RETRY_MS))
       if (!perChat(chat) || !perMinute() || !perDay()) {
@@ -250,12 +269,13 @@ export function makeAgentRunner(d: Deps) {
       const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
       const { text, image } = splitImage(answer.texto, catalog)
       const extras = extraSends(agent, answer.enviar, targets)
-      if ((!text && !image && !extras.length) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
+      if ((!text && !image && !extras.length) || paused(chat)) return void markSeen() // o dono respondeu enquanto o LLM pensava
       // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
       // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
       // Idem se chegou a entrar mensagem nova do cliente (áudio em transcrição): a resposta nasceu velha.
       // Agente com ferramentas não descarta: a nova tentativa repetiria o que as tools já fizeram.
       if (ownerTyping(chat) > 0 || (!agent.ferramentas && awaiting(chat))) return schedule(chat)
+      markSeen() // a resposta vai sair: o que chegar daqui em diante é mensagem nova
       const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
@@ -347,6 +367,7 @@ export function makeAgentRunner(d: Deps) {
           pauses.set(chat, ts + d.pauseMs)
           typingUntil.delete(chat)
           waitingSince.delete(chat)
+          unseen.delete(chat) // o dono assumiu: o que estava pendente é com ele
           clearTimeout(timers.get(chat))
           timers.delete(chat)
         }
@@ -357,6 +378,8 @@ export function makeAgentRunner(d: Deps) {
       // Mídia sem legenda não tem o que responder, salvo foto que o agente consegue ver.
       if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) return
       if (now() - ts > MAX_AGE_MS || !agentFor(chat) || paused(chat)) return
+      // Não lida até entrar numa resposta: se chegar enquanto a anterior é gerada, `reply` a põe no fim do histórico.
+      if (m.key.id) unseen.set(chat, (unseen.get(chat) ?? new Set<string>()).add(m.key.id))
       schedule(chat) // espera o cliente parar de digitar: rajada de mensagens vira uma resposta
     },
   }
