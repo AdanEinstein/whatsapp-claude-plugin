@@ -31,7 +31,7 @@ if (config.agentEnabled) {
   const runner = makeAgentRunner({
     // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
     agents: () => (autonomousOn(store) ? store.agents() : []),
-    history: (chat) => store.read(chat, 20),
+    history: (chat) => store.peek(chat, 20),
     ask: viaCli ? cliReply : claudeReply,
     send: sendText,
     debounceMs: 8_000,

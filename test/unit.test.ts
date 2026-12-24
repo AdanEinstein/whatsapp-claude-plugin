@@ -64,6 +64,16 @@ test('store: responder ou ler pelo celular limpa a pendência', () => {
   s.close()
 })
 
+test('store: peek devolve o mesmo que read, sem marcar como lida', () => {
+  const s = openStore(':memory:')
+  s.save(msg('1', 100, 'oi'), true)
+  assert.deepEqual(s.peek(CHAT, 10).map((m) => m.texto), ['oi'])
+  assert.equal(s.unreadChats().length, 1)
+  assert.deepEqual(s.read(CHAT, 10).map((m) => m.texto), ['oi'])
+  assert.equal(s.unreadChats().length, 0)
+  s.close()
+})
+
 test('toJid aceita número formatado ou JID', () => {
   assert.equal(toJid('+55 (11) 90000-0000'), '5511900000000@s.whatsapp.net')
   assert.equal(toJid(' 123@g.us '), '123@g.us')
@@ -168,7 +178,7 @@ function harness(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null =
   const sent: { chat: string; text: string }[] = []
   const runner = makeAgentRunner({
     agents: s.agents,
-    history: (chat) => s.read(chat, 20),
+    history: (chat) => s.peek(chat, 20),
     ask: async (_system, history) => `re: ${history.at(-1)!.texto}`,
     send: async (chat, text) => {
       sent.push({ chat, text })
@@ -187,6 +197,7 @@ function harness(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null =
   return {
     sent,
     runner,
+    store: s,
     advance: (ms: number) => void (now += ms),
     /** Entrega uma mensagem como o Baileys faria: salva no store e avisa o runner. */
     receive(m: Partial<WAMessage> & { text?: string; fromMe?: boolean; chat?: string; live?: boolean; ageMs?: number; alt?: string }) {
@@ -366,6 +377,25 @@ test('agente: erro ao gerar a resposta desliga o "digitando" e não trava a conv
   h.receive({})
   await h.settle()
   assert.deepEqual(h.sent.map((m) => m.text), ['voltei'])
+})
+
+test('agente: conversa sem resposta continua não lida; respondida, sai das pendentes', async (t) => {
+  let falhar = true
+  const h = harness(t, {
+    ask: async () => {
+      if (falhar) throw new Error('modelo fora')
+      return 'voltei'
+    },
+  })
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 0)
+  assert.equal(h.store.unreadChats().length, 1, 'sem resposta: o dono ainda vê a conversa')
+  falhar = false
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  assert.deepEqual(h.store.unreadChats(), [], 'o envio do agente limpa a pendência')
 })
 
 test('agente: allowlist preenchida limita quem recebe resposta; vazia não limita', async (t) => {
