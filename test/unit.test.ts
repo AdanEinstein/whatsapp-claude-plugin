@@ -332,6 +332,37 @@ test('agente: espera enquanto o dono digita; ele desistiu, responde; ele enviou,
   assert.equal(h.sent.length, 1) // o dono respondeu: pausa normal
 })
 
+test('agente: espera a mensagem que ainda está chegando e responde uma vez, com tudo', async (t) => {
+  let chegando = true // o áudio do cliente está sendo transcrito
+  const h = harness(t, { incoming: () => chegando, ask: async (_system, history) => history.map((m) => m.texto).join(' | ') })
+  h.receive({ text: 'viu meu áudio?' })
+  await h.settle()
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'enquanto o áudio não chega, o agente espera')
+  chegando = false
+  h.receive({ text: 'quero 3 pães', ageMs: 30_000 }) // o áudio, mandado antes do texto, só agora transcrito
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['quero 3 pães | viu meu áudio?'], 'uma resposta, com o áudio no histórico')
+})
+
+test('agente: mensagem que começa a chegar enquanto o LLM pensa descarta a resposta pronta', async (t) => {
+  let chegando = false
+  let chamadas = 0
+  const h = harness(t, {
+    incoming: () => chegando,
+    ask: async () => {
+      if (++chamadas === 1) chegando = true // o áudio entrou durante a primeira chamada
+      return `resposta ${chamadas}`
+    },
+  })
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'a resposta escrita sem o áudio não sai')
+  chegando = false
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['resposta 2'])
+})
+
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
   const until = new Map<string, number>()
   const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })

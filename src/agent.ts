@@ -81,6 +81,12 @@ export type Deps = {
   }
   /** Presente = foto sem legenda também é respondida, quando o arquivo dela foi guardado. */
   hasPhoto?: (messageId: string) => boolean
+  /**
+   * Presente = o agente espera enquanto houver mensagem do cliente desta conversa ainda em preparo
+   * (áudio sendo transcrito, foto sendo baixada). Sem isto ele responde ao que já chegou, e a que
+   * chega depois, com horário anterior à resposta, fica sem resposta.
+   */
+  incoming?: (chat: string) => boolean
   /** Presente = agente com `imagens` ligado pode mandar uma imagem do catálogo por resposta. */
   images?: {
     list: () => CatalogEntry[]
@@ -203,6 +209,7 @@ export function makeAgentRunner(d: Deps) {
     if (!agent || paused(chat)) return
     const hold = ownerTyping(chat)
     if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
+    if (d.incoming?.(chat)) return schedule(chat) // ainda vem mensagem desta conversa: espera por ela
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     try {
@@ -224,7 +231,8 @@ export function makeAgentRunner(d: Deps) {
       if ((!text && !image && !extras.length) || paused(chat)) return // o dono respondeu enquanto o LLM pensava
       // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
       // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
-      if (ownerTyping(chat) > 0) return schedule(chat)
+      // Idem se chegou a entrar mensagem nova do cliente (áudio em transcrição): a resposta nasceu velha.
+      if (ownerTyping(chat) > 0 || d.incoming?.(chat)) return schedule(chat)
       const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.

@@ -50,6 +50,11 @@ const withTranscript = config.whisperModel
     })
   : undefined
 
+// Conversas com mensagem de cliente ainda em preparo (áudio em transcrição, foto baixando), e quantas.
+const arriving = new Map<string, number>()
+/** Ainda vem mensagem recebida desta conversa? O agente espera por ela antes de responder. */
+export const hasArriving = (chat: string): boolean => arriving.has(chat)
+
 type UpsertHook =(messages: WAMessage[], live: boolean) => void
 let upsertHook: UpsertHook | undefined
 /** Observador das mensagens que chegam, chamado depois de salvas no store (modo autônomo). */
@@ -91,20 +96,31 @@ export async function connect(): Promise<void> {
   sock = s
   s.ev.on('creds.update', auth.saveCreds)
   s.ev.on('messages.upsert', async ({ messages: raw, type }) => {
-    // Áudio vira texto antes de salvar; `withTranscript` nunca rejeita.
-    // Áudio meu só interessa no chat comigo mesmo (comando por voz); o resto seria CPU jogada fora,
-    // inclusive o eco das mensagens de voz que o próprio agente envia.
-    const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid)
-    const messages = withTranscript
-      ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
-      : raw
-    // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
-    if (config.agentEnabled) await Promise.all(raw.map((m) => keepPhoto(m, (x) => downloadMediaMessage(x, 'buffer', {}))))
-    saveAll(messages, type === 'notify')
+    // Só mensagem recebida conta: a resposta do dono tem de pausar o agente na hora.
+    const chats = raw.flatMap((m) => (!m.key?.fromMe && m.key?.remoteJid ? [m.key.remoteJid] : []))
+    for (const chat of chats) arriving.set(chat, (arriving.get(chat) ?? 0) + 1)
     try {
-      upsertHook?.(messages, type === 'notify')
-    } catch (e) {
-      logger.error(e)
+      // Áudio vira texto antes de salvar; `withTranscript` nunca rejeita.
+      // Áudio meu só interessa no chat comigo mesmo (comando por voz); o resto seria CPU jogada fora,
+      // inclusive o eco das mensagens de voz que o próprio agente envia.
+      const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid)
+      const messages = withTranscript
+        ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
+        : raw
+      // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
+      if (config.agentEnabled) await Promise.all(raw.map((m) => keepPhoto(m, (x) => downloadMediaMessage(x, 'buffer', {}))))
+      saveAll(messages, type === 'notify')
+      try {
+        upsertHook?.(messages, type === 'notify')
+      } catch (e) {
+        logger.error(e)
+      }
+    } finally {
+      for (const chat of chats) {
+        const left = (arriving.get(chat) ?? 1) - 1
+        if (left > 0) arriving.set(chat, left)
+        else arriving.delete(chat)
+      }
     }
   })
   // A agenda chega no pareamento (histórico) e depois em pedaços, quando um contato muda.
