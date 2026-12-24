@@ -363,6 +363,37 @@ test('agente: mensagem que começa a chegar enquanto o LLM pensa descarta a resp
   assert.deepEqual(h.sent.map((m) => m.text), ['resposta 2'])
 })
 
+test('agente: a espera por mensagem em preparo tem teto; passou dele, responde ao que tem', async (t) => {
+  const h = harness(t, { incoming: () => true }) // download travado: o contador nunca desce
+  h.receive({ text: 'oi' })
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'dentro do teto, espera')
+  h.advance(6 * 60_000 + 1_000)
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: oi'], 'depois do teto, a conversa não fica calada')
+})
+
+test('agente com ferramentas: mensagem que começa a chegar enquanto o LLM pensa não descarta a resposta', async (t) => {
+  let chegando = false
+  let chamadas = 0
+  const h = harness(
+    t,
+    {
+      incoming: () => chegando,
+      ask: async () => {
+        chamadas++
+        chegando = true
+        return 'evento criado'
+      },
+    },
+    { ...AGENT, ferramentas: 'mcp__agenda__criar_evento' },
+  )
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['evento criado'])
+  assert.equal(chamadas, 1, 'as tools não rodam duas vezes')
+})
+
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
   const until = new Map<string, number>()
   const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })
