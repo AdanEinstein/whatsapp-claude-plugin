@@ -524,6 +524,28 @@ test('agente: resposta do dono que chega atrasada, já fora da pausa, ainda cala
   assert.deepEqual(h.sent, [], 'a última palavra é do dono')
 })
 
+test('agente: mensagem antiga do dono, entregue tarde, não apaga a pendência mais nova', async (t) => {
+  let soltar!: (s: string) => void
+  let chamadas = 0
+  const h = harness(t, {
+    pauseMs: 60_000,
+    ask: async (_system, history) => {
+      if (++chamadas === 1) return new Promise<string>((r) => (soltar = r))
+      return `re: ${history.at(-1)!.texto}`
+    },
+  })
+  h.receive({ text: 'primeira' })
+  await h.settle()
+  h.advance(2_000)
+  h.receive({ text: 'segunda' }) // chega enquanto o LLM pensa
+  h.receive({ fromMe: true, text: 'recado de uma hora atrás', ageMs: 3_600_000, live: false }) // histórico entregue agora
+  h.advance(3_000)
+  soltar('re: primeira')
+  await h.settle()
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: primeira', 're: segunda'])
+})
+
 test('agente: pausa posta de fora (set_chat_pause) vale pelo número mesmo com a conversa em LID, e retomar libera', async (t) => {
   const until = new Map<string, number>()
   const h = harness(t, { pauses: { get: (c) => until.get(c) ?? 0, set: (c, u) => void until.set(c, u) } })

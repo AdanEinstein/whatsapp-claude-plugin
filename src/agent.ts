@@ -200,7 +200,7 @@ export function makeAgentRunner(d: Deps) {
   const pauses = d.pauses ?? { get: (chat: string) => memory.get(chat) ?? 0, set: (chat: string, until: number) => void memory.set(chat, until) }
   const typingUntil = new Map<string, number>() // o dono está digitando nesta conversa
   const waitingSince = new Map<string, number>() // desde quando a conversa espera mensagem em preparo
-  const unseen = new Map<string, Set<string>>() // ids das mensagens do cliente que ainda não entraram numa resposta
+  const unseen = new Map<string, Map<string, number>>() // por conversa: id -> horário (ms) das mensagens do cliente que ainda não entraram numa resposta
   const answered = new Set<string>() // ids que já entraram numa resposta: reentrega do WhatsApp não vira mensagem nova
   const busy = new Set<string>() // uma resposta em andamento por chat
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
@@ -247,7 +247,7 @@ export function makeAgentRunner(d: Deps) {
     try {
       // O que este histórico inclui e o agente ainda não tinha lido. Só sai de `unseen` quando a resposta é aceita:
       // se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
-      const seen = [...(unseen.get(chat) ?? [])]
+      const seen = [...(unseen.get(chat)?.keys() ?? [])]
       const markSeen = (): void => {
         const left = unseen.get(chat)
         if (answered.size > 1000) answered.clear() // ponytail: mesma folga do ownIds; reentrega muito antiga volta a contar
@@ -368,7 +368,14 @@ export function makeAgentRunner(d: Deps) {
       if (m.key.fromMe) {
         if (sending.has(chat) || (m.key.id && ownIds.delete(m.key.id))) return // eco do próprio agente
         // O dono respondeu (celular ou send_message aprovado): o agente sai da conversa por um tempo.
-        unseen.delete(chat) // o dono escreveu: o que estava pendente é com ele, mesmo que a pausa já tenha vencido
+        // O dono escreveu: o que o cliente mandou até aquele horário é com ele. O que veio depois continua pendente.
+        const pending = unseen.get(chat)
+        if (pending)
+          for (const [id, at] of pending)
+            if (at <= ts) {
+              pending.delete(id)
+              answered.add(id)
+            }
         if (ts + d.pauseMs > now()) {
           pauses.set(chat, ts + d.pauseMs)
           typingUntil.delete(chat)
@@ -384,7 +391,7 @@ export function makeAgentRunner(d: Deps) {
       if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) return
       if (now() - ts > MAX_AGE_MS || !agentFor(chat) || paused(chat)) return
       // Não lida até entrar numa resposta: se chegar enquanto a anterior é gerada, `reply` a põe no fim do histórico.
-      if (m.key.id && !answered.has(m.key.id)) unseen.set(chat, (unseen.get(chat) ?? new Set<string>()).add(m.key.id))
+      if (m.key.id && !answered.has(m.key.id)) unseen.set(chat, (unseen.get(chat) ?? new Map<string, number>()).set(m.key.id, ts))
       schedule(chat) // espera o cliente parar de digitar: rajada de mensagens vira uma resposta
     },
   }
