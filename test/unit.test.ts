@@ -373,6 +373,22 @@ test('agente: a espera por mensagem em preparo tem teto; passou dele, responde a
   assert.deepEqual(h.sent.map((m) => m.text), ['re: oi'], 'depois do teto, a conversa não fica calada')
 })
 
+test('agente: espera interrompida pelo dono não deixa carimbo velho; horas depois, um novo áudio é esperado', async (t) => {
+  let chegando = true
+  const h = harness(t, { incoming: () => chegando })
+  h.receive({ text: 'oi' })
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'esperando o áudio')
+  h.receive({ fromMe: true }) // o dono respondeu: pausa e cancela a espera
+  h.advance(3 * 3_600_000) // a pausa do harness (2 h) venceu
+  h.receive({ text: 'novo' }) // outro áudio em preparo, bem depois
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'a espera recomeça do zero, não herda o carimbo de 3 h atrás')
+  chegando = false
+  await h.settle()
+  assert.deepEqual(h.sent.map((m) => m.text), ['re: novo'])
+})
+
 test('agente com ferramentas: mensagem que começa a chegar enquanto o LLM pensa não descarta a resposta', async (t) => {
   let chegando = false
   let chamadas = 0

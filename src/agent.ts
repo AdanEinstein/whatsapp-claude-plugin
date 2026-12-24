@@ -220,7 +220,7 @@ export function makeAgentRunner(d: Deps) {
     timers.delete(chat)
     if (busy.has(chat)) return schedule(chat) // chegou mais mensagem durante a resposta anterior
     const agent = agentFor(chat)
-    if (!agent || paused(chat)) return
+    if (!agent || paused(chat)) return void waitingSince.delete(chat) // a espera acabou aqui: o carimbo não pode sobrar para a próxima
     const hold = ownerTyping(chat)
     if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
     if (awaiting(chat)) return schedule(chat) // ainda vem mensagem desta conversa: espera por ela
@@ -336,6 +336,7 @@ export function makeAgentRunner(d: Deps) {
         if (ts + d.pauseMs > now()) {
           pauses.set(chat, ts + d.pauseMs)
           typingUntil.delete(chat)
+          waitingSince.delete(chat)
           clearTimeout(timers.get(chat))
           timers.delete(chat)
         }
