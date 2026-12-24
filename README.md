@@ -386,7 +386,8 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
   seu escopo (é o que permite um atendente aberto ao público).
 - A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem
   tools. A exceção é o agente em que você preencheu `destinos` ou `ferramentas` (abaixo).
-- Só conversa individual, mensagem de texto, recebida há menos de 10 minutos. Grupos ficam de fora.
+- Só conversa individual, com mensagem recebida há menos de 10 minutos: texto, áudio transcrito ou
+  foto. Grupos ficam de fora.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio).
 - Enquanto a resposta é gerada, o cliente vê "digitando…"; dura o tempo que o modelo levar.
@@ -518,8 +519,10 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
 
 - Só mensagem enviada pela própria conta, no chat dela consigo mesma, é aceita. Quem tem um
   aparelho vinculado à conta configura os agentes.
-- O Claude desse chat só tem quatro ações: listar, salvar e apagar agente, e trocar o próprio nome.
-  Não lê conversas nem envia mensagem a terceiros.
+- O Claude desse chat só mexe em quatro coisas: os agentes (listar, salvar, ligar, desligar e
+  apagar), os avisos e lembranças, o Status da conta e o próprio nome. Não lê conversas nem escreve
+  na conversa de ninguém. O Status é a exceção que sai da sua conta: o que ele publica vai para a
+  agenda inteira.
 - Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
 
 ### Áudios
@@ -650,7 +653,8 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   no pareamento). Contato novo ou renomeado chega sozinho depois. Se a busca por nome não achar
   alguém que está na sua agenda, veja o log do servidor; parear de novo também traz tudo.
 - `destinos`, `ferramentas` só valem no motor `claude -p`. O atendente não responde dentro de grupos.
-- Uma conta por instância; só texto e áudio transcrito (outras mídias aparecem como `[tipo]`).
+- Uma conta por instância; texto, áudio transcrito e, no modo autônomo, foto (outras mídias
+  aparecem como `[tipo]`).
 
 ## Desenvolvimento
 
