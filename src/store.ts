@@ -152,6 +152,7 @@ export function openStore(path: string) {
   )
   const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name IS NULL, name, notify')
   const agenda = db.prepare('SELECT jid FROM contacts WHERE name IS NOT NULL')
+  const contactRows = db.prepare('SELECT jid, name AS nome, alt FROM contacts WHERE jid = ?1 OR alt = ?1')
   const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
   // Ordem de criação: quando dois agentes casam com o mesmo contato, vence o mais antigo.
@@ -230,6 +231,14 @@ export function openStore(path: string) {
         if (c.alt) byJid.set(c.alt, c)
       }
       return out.slice(0, limit)
+    },
+    /**
+     * O contato dono deste endereço: o nome que o dono salvou na agenda e os endereços dele (número e LID).
+     * O apelido fica de fora: quem o escolhe é o próprio contato.
+     */
+    contactOf(jid: string): { nome: string | null; jids: string[] } {
+      const rows = contactRows.all(jid).map((r) => ({ ...r }) as { jid: string; nome: string | null; alt: string | null })
+      return { nome: rows.find((r) => r.nome)?.nome ?? null, jids: [...new Set([jid, ...rows.flatMap((r) => [r.jid, ...(r.alt ? [r.alt] : [])])])] }
     },
     /** Quem o dono salvou na agenda: é quem recebe o Status. Quem só escreveu e não foi salvo fica de fora. */
     agendaJids: (): string[] => agenda.all().map((r) => String(r.jid)),

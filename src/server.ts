@@ -9,7 +9,7 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type TargetWire } from './config-chat.ts'
+import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
@@ -72,8 +72,10 @@ if (config.agentEnabled) {
   })
   // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
   const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
+  // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
+  const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
   const configChat = makeConfigChat({
-    ask: viaCli ? cliConfig(store, statusWire, targetWire) : claudeConfig(store, statusWire, targetWire),
+    ask: viaCli ? cliConfig(store, statusWire, targetWire, sendWire) : claudeConfig(store, statusWire, targetWire, sendWire),
     // O "sim" do dono à pergunta de qual grupo liberar é conferido pelo servidor, sem passar pelo modelo.
     intercept: (text, token) => answerTarget(store, targetWire, text, token),
     send: (chat, text) => sendText(chat, text, 'config'),

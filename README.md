@@ -54,6 +54,9 @@ seu, com Docker.
 - **Chama você quando precisa.** Se você liberar, o atendente avisa no seu número ou num grupo
   ("cliente pediu desconto") e usa as ferramentas que você escolher, como criar um evento na agenda.
   O grupo você diz pelo nome: o assistente confirma qual é e manda uma mensagem de teste.
+- **Escreve primeiro, quando você manda.** No chat com você mesmo: "agente, avisa o João que o
+  pedido dele chegou". O atendente daquele contato redige no tom dele, envia e você recebe de
+  volta o texto que saiu.
 - **Só observa, se você preferir.** Um atendente silencioso lê as mensagens de um contato e só
   avisa você quando algo pede a sua atenção, sem responder a ele.
 - **Reage como você.** Nas conversas em que você costuma reagir com emoji, ele reage de vez em
@@ -237,8 +240,31 @@ pode chamar. Um atendente que lista o contato ganha do atendente geral (sem cont
 ter um geral para todo mundo e outro só para alguns números. Para ligar ou desligar um deles,
 basta pedir pelo nome. Comece atendendo poucos contatos e amplie depois.
 
+**Mandar o atendente escrever primeiro.** O atendente só responde a quem escreveu. Para ele
+puxar a conversa, peça no chat com você mesmo, em texto ou áudio:
+
+```
+agente, avisa o João Silva que o pedido dele chegou
+agente, pede pro atendente vendas mandar o cardápio pra Maria
+```
+
+O assistente de configuração não escreve a ninguém: ele repassa o pedido, e quem redige e envia
+é o atendente daquele contato, com as instruções dele e a conversa que já teve com a pessoa. Em
+seguida você recebe, no mesmo chat, o texto que saiu.
+
+- Só vale para contato que está na lista de contatos de um atendente ligado (o atendente geral,
+  que atende todo mundo, não conta) e que não seja silencioso. Para alcançar alguém novo, ponha o
+  contato num atendente antes.
+- O contato é achado pelo nome que você salvou na agenda, ou pelo número. Dois parecidos: ele
+  pergunta qual é, e nada sai.
+- O envio sai na hora, sem outra confirmação, e conta nos mesmos limites das respostas.
+- Se você respondeu naquela conversa há pouco, ela está em pausa: a mensagem sai mesmo assim, e
+  ele avisa até que horas o atendente fica sem responder ali.
+
 **O que protege você**, no lugar da aprovação:
 
+- O atendente só escreve sem ter recebido mensagem quando você manda, no chat com você mesmo, e
+  só para um contato que você pôs na lista de contatos dele.
 - Por padrão, a resposta vai só para quem escreveu: o atendente não escolhe destinatário nem
   executa ações. Isso só muda no atendente em que você liberar destinos ou ferramentas
   ([agente aberto](#agente-aberto-tools-e-outros-destinos)).
@@ -272,6 +298,11 @@ pode escrever num grupo que você liberar, por exemplo para avisar a equipe de u
 atendente loja me avisar no grupo Pedidos": ele acha o grupo pelo nome, confirma com você, manda
 uma mensagem de teste e libera. Diga nas instruções em que situação avisar. Veja
 [agente aberto](#agente-aberto-tools-e-outros-destinos).
+
+**O atendente consegue mandar a primeira mensagem?** Sim, a seu pedido. No chat com você mesmo:
+"agente, avisa o João que o pedido chegou". Quem escreve é o atendente que tem o João na lista de
+contatos; você recebe de volta o texto enviado. Veja
+[atendente automático](#atendente-automático).
 
 **Dá para ele só me avisar, sem responder ao contato?** Sim: é o atendente silencioso. Ele lê as
 mensagens daquele contato, nunca escreve para ele e avisa você no destino liberado quando as
@@ -671,6 +702,11 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 - Destino liberado no chat com você mesmo vale como a lista do servidor. Só esse chat libera, só
   depois da mensagem de teste, e só grupo de que você participa ou o seu próprio número. Fica
   guardado em `data/messages.db` e aparece em `whatsapp_config` (`destinosLiberadosNoChat`).
+- Envio a pedido do dono (o atendente escreve primeiro): só o chat com você mesmo pede, e só
+  para contato listado em `contatos` de um agente ligado e não silencioso; o servidor é quem
+  procura o contato, pelo nome da agenda (nunca pelo apelido que o contato escolheu) ou pelo
+  número. O texto que o agente escreveu é mostrado a você pelo servidor e não volta para o modelo
+  do chat de configuração, que tem tools.
 - Agente com `destinos` ou `ferramentas` age sem aprovação fora da conversa do cliente. O limite é
   a lista de cada agente, conferida pelo servidor; o que ele faz dentro dela depende do modelo e
   pode ser induzido por quem escreve. Veja o aviso em
@@ -716,8 +752,8 @@ src/
   http.ts      transporte HTTP com token
   store.ts     mensagens em SQLite
   guard.ts     allowlist e limite de envio
-  agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites
-  config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente
+  agent.ts     modo autônomo: decisão de responder, chamada ao LLM, pausas e limites; envio a pedido do dono
+  config-chat.ts  chat de configuração no WhatsApp: Claude com as tools de agente e o pedido de envio
   claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
   cleanup.ts      faxina diária: retenção de mensagens, corte de log, sobras
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
