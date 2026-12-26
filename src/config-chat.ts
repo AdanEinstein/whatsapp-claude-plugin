@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { config } from './config.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
+import type { WriteResult } from './agent.ts'
 import type { Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
@@ -371,6 +372,125 @@ export async function answerTarget(
   }
 }
 
+/*
+ * Escrever primeiro a um contato, a pedido do dono no chat de configuração. O assistente não escreve a ninguém:
+ * ele repassa o pedido, e quem redige e envia é o agente daquele contato, pelo mesmo caminho das respostas
+ * (limites, eco, histórico). Só alcança contato que o dono listou em `contatos` de um agente ligado.
+ */
+export const sendShape = {
+  contato: z
+    .string()
+    .max(60)
+    .default('')
+    .describe('Para quem: o nome do contato como o dono falou (é o da agenda dele) ou o número com DDI; vazio = o único contato do agente indicado'),
+  agente: z.string().max(60).default('').describe('Nome do agente que deve escrever, se o dono disse qual; vazio = o agente que tem esse contato'),
+  pedido: z.string().min(1).max(2000).describe('O que o dono quer que o agente diga ou faça nessa mensagem, fiel ao que ele pediu'),
+}
+/** O que fala com os agentes e com a agenda para um envio a pedido do dono. */
+export type SendWire = {
+  /** O modo autônomo está valendo? Desligado, nenhum agente escreve. */
+  on: () => boolean
+  /** O nome que o dono deu ao contato na agenda e os endereços dele. Nunca o apelido, que é texto do contato. */
+  contact: (jid: string) => { nome: string | null; jids: string[] }
+  /** Pede ao agente que escreva (`write` do runner). Nunca rejeita. */
+  write: (chats: string[], pedido: string, agente: string) => Promise<WriteResult>
+}
+export type Recipient = { jids: string[]; rotulo: string }
+
+/**
+ * Acha, pelo que o dono disse, para quem um agente vai escrever. Só entra quem está em `contatos` de um agente
+ * ligado: a lista de candidatos é a que o próprio dono montou, e um nome parecido na agenda não basta.
+ */
+export function findRecipient(agents: Agent[], contact: SendWire['contact'], contato: string, agente = ''): Recipient | { erro: string } {
+  const named = agente ? agents.find((a) => a.nome === agente) : undefined
+  if (agente && !named) return { erro: `Não existe agente "${agente}".` }
+  if (named && !named.ativo) return { erro: `O agente "${agente}" está desligado: desligado, ele não escreve a ninguém.` }
+  const people: { nome: string | null; jids: string[] }[] = []
+  for (const a of named ? [named] : agents.filter((x) => x.ativo))
+    for (const jid of items(a.contatos).map(toJid)) {
+      if (!/@(s\.whatsapp\.net|lid)$/.test(jid)) continue
+      const c = contact(jid)
+      // O mesmo contato pode estar em dois agentes, num pelo número e no outro pelo LID: é uma pessoa só.
+      const same = people.find((p) => p.jids.some((j) => c.jids.includes(j)))
+      if (!same) people.push({ nome: c.nome, jids: c.jids })
+      else {
+        same.nome ??= c.nome
+        same.jids = [...new Set([...same.jids, ...c.jids])]
+      }
+    }
+  const scope = named ? `na lista de contatos do agente "${agente}"` : 'na lista de contatos de um agente ligado'
+  if (!people.length) return { erro: `Não há contato ${scope}. Só dá para escrever a quem está ${scope}.` }
+  const phone = (p: { jids: string[] }) => p.jids.find((j) => j.endsWith('@s.whatsapp.net'))?.split('@')[0]
+  const label = (p: { nome: string | null; jids: string[] }) => {
+    const n = phone(p)
+    return p.nome ? `${p.nome}${n ? ` (final ${n.slice(-4)})` : ''}` : n ? `+${n}` : 'contato sem nome na agenda'
+  }
+  const said = contato.trim()
+  // Sem dizer para quem, só vale o agente indicado: um envio nunca sai para "o único contato que havia".
+  if (!said && !named) return { erro: 'Falta dizer para quem: o nome do contato, o número dele ou o agente que cuida dele.' }
+  const digits = said.replace(/\D/g, '')
+  const words = plain(said).split(/\s+/).filter((w) => w && !FILLER.has(w))
+  // Cada palavra dita tem de começar uma palavra do nome: "Ana" acha "Ana Paula", nunca "Mariana". Aqui um engano manda mensagem à pessoa errada.
+  const matches = (nome: string) => {
+    const parts = plain(nome).split(/\s+/)
+    return words.length > 0 && words.every((w) => parts.some((part) => part.startsWith(w)))
+  }
+  const hits = !said
+    ? people
+    : said.includes('@')
+      ? people.filter((p) => p.jids.includes(said))
+      : digits.length >= 8 && !/\p{L}/u.test(said)
+        ? people.filter((p) => p.jids.some((j) => j.split('@')[0]!.endsWith(digits))) // com ou sem DDI
+        : people.filter((p) => p.nome && matches(p.nome))
+  // "Ana" não pode ficar em dúvida entre "Ana" e "Ana Paula": o nome dito por inteiro ganha.
+  const exact = hits.filter((p) => p.nome && sameName(p.nome, said))
+  const one = hits.length === 1 ? hits[0] : exact.length === 1 ? exact[0] : undefined
+  if (one) return { jids: one.jids, rotulo: label(one) }
+  if (!said) return { erro: `O agente "${agente}" tem ${people.length} contatos: diga para qual deles (${people.map(label).join('; ')}).` }
+  if (hits.length) return { erro: `Mais de um contato casa com "${said}": ${hits.map(label).join('; ')}. Peça ao dono o nome completo ou o número.` }
+  return { erro: `Não achei "${said}" ${scope}. Só dá para escrever a quem está ${scope}; o nome é o que o dono salvou na agenda (ou use o número).` }
+}
+
+/** `dizer`: o que aconteceu, sem o texto enviado. `mostrar`: o texto que o agente escreveu, só para o dono ler. */
+export type SendOutcome = { dizer: string; mostrar?: string }
+
+/**
+ * Repassa o pedido do dono ao agente do contato e conta o que aconteceu. O texto que o agente escreveu vai em
+ * `mostrar`, à parte: ele nasce de um modelo que leu mensagens de terceiros e nunca volta para o modelo do
+ * chat de configuração, que tem tools; o servidor o mostra direto ao dono.
+ */
+export async function sendViaAgent(
+  store: Pick<AgentStore, 'agents'>,
+  wire: SendWire,
+  ask: { contato?: string; agente?: string; pedido: string },
+): Promise<SendOutcome> {
+  try {
+    if (!wire.on()) return { dizer: 'Nada foi enviado: o modo autônomo está desligado, e desligado nenhum agente escreve.' }
+    const to = findRecipient(store.agents(), wire.contact, ask.contato ?? '', ask.agente ?? '')
+    if ('erro' in to) return { dizer: `Nada foi enviado. ${to.erro}` }
+    const sent = await wire.write(to.jids, ask.pedido, ask.agente ?? '')
+    if ('erro' in sent) return { dizer: `Nada foi enviado a ${to.rotulo}. ${sent.erro}` }
+    const until = sent.pausadaAte && new Date(sent.pausadaAte).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    const pause = until
+      ? ` Essa conversa está em pausa até ${until}, porque o dono escreveu nela: se o contato responder antes disso, o agente não responde.`
+      : ''
+    const partial = sent.incompleto ? ` O envio parou no meio (${sent.incompleto}): só saiu o que o servidor mostra.` : ''
+    return {
+      dizer: `O agente "${sent.agente}" escreveu a ${to.rotulo} e a mensagem saiu.${partial}${pause}`,
+      mostrar: `Texto enviado a ${to.rotulo}:\n${sent.mensagens.join('\n')}`,
+    }
+  } catch (e) {
+    return { dizer: `Falhou: ${e instanceof Error ? e.message : e}` }
+  }
+}
+
+/** Junta à resposta o que o servidor mostra direto ao dono (o texto que um agente enviou): o dono lê, o modelo não lembra. */
+export function withShown(out: string | Said, shown: readonly string[]): string | Said {
+  if (!shown.length) return out
+  const base = typeof out === 'string' ? { say: out, remember: out } : out
+  return { ...base, say: `${base.say}\n\n${shown.join('\n\n')}`.trim(), remember: `${base.remember}\n\n(o servidor mostrou ao dono o texto que o agente enviou)`.trim() }
+}
+
 /** Nome do assistente: uma palavra só, porque é ela que acorda o chat. */
 export const assistantNameShape = z
   .string()
@@ -605,8 +725,8 @@ export function makeConfigChat(d: ConfigDeps) {
 
 const json = (v: unknown) => JSON.stringify(v)
 
-/** As únicas ações que o Claude do chat de configuração consegue executar. */
-export const agentTools = (store: AgentStore, status?: StatusWire, targets?: TargetWire) => [
+/** As únicas ações que o Claude do chat de configuração consegue executar. `show`: o que o servidor mostra direto ao dono. */
+export const agentTools = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: { wire: SendWire; show: (text: string) => void }) => [
   betaZodTool({
     name: 'list_agents',
     description: 'Lista os agentes autônomos cadastrados, com todos os campos.',
@@ -651,6 +771,7 @@ export const agentTools = (store: AgentStore, status?: StatusWire, targets?: Tar
   }),
   ...(status ? statusTools(store, status) : []),
   ...(targets ? targetTools(store, targets) : []),
+  ...(sender ? sendTools(store, sender.wire, sender.show) : []),
 ]
 
 // Erro do WhatsApp volta como texto: o Claude conta ao dono em vez de a conversa morrer.
@@ -674,6 +795,20 @@ const targetTools = (store: AgentStore, wire: TargetWire) => [
     description: 'Tira um destino liberado neste chat, pelo nome do grupo como o dono disse (ou "eu"), e o remove dos agentes que o usavam.',
     inputSchema: z.object({ busca: z.string().min(2).max(60) }),
     run: ({ busca }) => told(revokeTargetByName(store, wire, busca)),
+  }),
+]
+const sendTools = (store: AgentStore, wire: SendWire, show: (text: string) => void) => [
+  betaZodTool({
+    name: 'enviar_pelo_agente',
+    description:
+      'Pede ao agente de um contato que escreva a ele agora, sem esperar mensagem dele. Só para contato que está na lista de contatos de um agente ligado. O agente redige com as instruções dele e envia na hora, sem outra confirmação. Você não recebe o texto enviado: o servidor o mostra ao dono junto da sua resposta.',
+    inputSchema: z.object(sendShape),
+    run: async (ask) => {
+      const out = await sendViaAgent(store, wire, ask)
+      if (!out.mostrar) return out.dizer
+      show(out.mostrar)
+      return `${out.dizer} O servidor mostra o texto enviado ao dono junto da sua resposta: não repita nem invente o texto.`
+    },
   }),
 ]
 const statusTools = (store: AgentStore, wire: StatusWire) => [
@@ -720,7 +855,8 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.
 - Nem toda mensagem pede resposta: se o dono disser em que casos o agente deve ficar calado, escreva isso nas instruções dele; o agente sabe deixar de responder.
 - Reações com emoji: o agente reage sozinho, de vez em quando, só nas conversas em que o próprio dono costuma reagir e com os emojis que ele usa ali. Não há o que configurar; para proibir, escreva "não reaja" nas instruções do agente.
-- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos e do Status. Qualquer outro pedido: diga que não faz parte.`
+- Escrever a um contato: você não escreve a ninguém, mas o agente de um contato escreve. Quando o dono pedir para mandar mensagem a alguém, use enviar_pelo_agente com o contato como ele falou (o nome que está na agenda dele, ou o número), o que ele quer que seja dito e, se ele citou, o nome do agente. Só funciona para quem está na lista de contatos de um agente ligado e que não seja silencioso; quem procura o contato e confere isso é o servidor, então não peça número nem ID antes de tentar. O agente redige no tom dele e envia na hora, sem outra confirmação: só use quando o dono pediu o envio nesta conversa, e passe o pedido fiel ao que ele disse, sem acrescentar preço, prazo ou promessa. Se ficou dúvida sobre para quem ou sobre o que dizer (áudio mal transcrito, pedido vago), pergunte antes de enviar. Você não vê o texto que o agente escreveu: o servidor o mostra ao dono junto da sua resposta, então não o repita nem invente; diga só para quem foi e por qual agente. Se nada foi enviado, repasse o motivo como veio. Um pedido, um envio: nunca reenvie o que a conversa já mostra como enviado, a não ser que o dono peça de novo.
+- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos, do Status e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()): string =>
@@ -729,23 +865,33 @@ export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()):
 let client: Anthropic | undefined
 
 /** `ask` de produção: Claude com as tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
-export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire) => {
-  const tools = agentTools(store, status, targets)
+export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) => {
+  // O que os agentes enviaram a pedido do dono nesta resposta. Uma conversa só, em fila: zera a cada pergunta.
+  const shown: string[] = []
+  const tools = agentTools(store, status, targets, sender && { wire: sender, show: (text) => void shown.push(text) })
   return async (turns: Turn[]): Promise<string | Said | undefined> => {
     client ??= new Anthropic()
-    const res = await client.beta.messages.toolRunner({
-      model: config.agentModel,
-      max_tokens: 16000,
-      max_iterations: 8,
-      system: systemPrompt(assistantName(store), avisos(store)),
-      tools,
-      messages: turns,
-    })
-    if (res.stop_reason !== 'end_turn') {
-      logger.warn({ stop: res.stop_reason }, 'chat de configuração: resposta incompleta ou recusada')
-      return undefined
+    shown.length = 0
+    try {
+      const res = await client.beta.messages.toolRunner({
+        model: config.agentModel,
+        max_tokens: 16000,
+        max_iterations: 8,
+        system: systemPrompt(assistantName(store), avisos(store)),
+        tools,
+        messages: turns,
+      })
+      if (res.stop_reason !== 'end_turn') {
+        logger.warn({ stop: res.stop_reason }, 'chat de configuração: resposta incompleta ou recusada')
+        // Mensagem que já saiu para um contato não pode sumir atrás de um "não consegui responder".
+        return shown.length ? withShown('Não consegui terminar a resposta, mas este envio saiu.', shown) : undefined
+      }
+      const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+      return withShown(targets ? withTargetQuestion(store, reply) : reply, shown)
+    } catch (e) {
+      if (!shown.length) throw e
+      logger.error(e)
+      return withShown('Erro ao falar com o Claude depois deste envio, que saiu; veja o log do servidor.', shown)
     }
-    const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
-    return targets ? withTargetQuestion(store, reply) : reply
   }
 }

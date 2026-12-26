@@ -20,14 +20,18 @@ import {
   removeStatus,
   revokeTargetByName,
   saveAgent,
+  sendShape,
+  sendViaAgent,
   serverLimits,
   statuses,
   statusShape,
   systemPrompt,
+  withShown,
   withTargetQuestion,
   type AgentStore,
   type OpenLimits,
   type Said,
+  type SendWire,
   type StatusWire,
   type TargetWire,
   type Turn,
@@ -236,12 +240,18 @@ const configOutput = z.object({
     .default(null)
     .describe('Grupo (pelo nome que o dono disse) ou "eu", onde um agente vai avisar; o servidor confirma com o dono. null = nenhum'),
   destino_revogar: z.array(z.string()).default([]).describe('Nomes, como o dono disse, dos destinos a revogar'),
+  enviar_pelo_agente: z
+    .array(z.object(sendShape))
+    .max(3)
+    .default([])
+    .describe('Pedidos para o agente de um contato escrever a ele agora; vazio na maioria das vezes'),
 })
 
 const CLI_RULES = `
 Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; no lugar de set_avisos, a lista completa em "avisos". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.
 Status: os que estão no ar vêm em <status>. Para publicar, "status_publicar"; para apagar, os ids em "status_apagar".
-Destinos: no lugar de procurar_destino, ponha em "destino_procurar" o nome do grupo como o dono falou (ou "eu") e o nome do agente; no lugar de revogar_destino, os nomes em "destino_revogar". Os identificadores já liberados vêm em <destinos>. A busca é feita depois da sua resposta, e a pergunta de confirmação do servidor vai junto dela. Um agente novo e o destino dele podem ir na mesma resposta ("salvar" é aplicado antes).`
+Destinos: no lugar de procurar_destino, ponha em "destino_procurar" o nome do grupo como o dono falou (ou "eu") e o nome do agente; no lugar de revogar_destino, os nomes em "destino_revogar". Os identificadores já liberados vêm em <destinos>. A busca é feita depois da sua resposta, e a pergunta de confirmação do servidor vai junto dela. Um agente novo e o destino dele podem ir na mesma resposta ("salvar" é aplicado antes).
+Escrever a um contato: no lugar da tool enviar_pelo_agente, ponha em "enviar_pelo_agente" o contato, o pedido e, se o dono disse, o agente. O envio é feito depois da sua resposta, e o resultado e o texto enviado vão junto dela: diga só que pediu ao agente; nunca que a mensagem já chegou, nem qual foi o texto.`
 
 /** Publica e apaga o Status que o Claude pediu; devolve o que aconteceu, para ir junto da resposta. */
 export async function applyStatus(output: unknown, store: AgentStore, wire: StatusWire): Promise<string> {
@@ -279,6 +289,22 @@ export async function applyTargets(output: unknown, store: AgentStore, wire: Tar
   return done.join(' ')
 }
 
+/**
+ * Repassa aos agentes os envios que o Claude pediu. `done`: o que aconteceu com cada um, para ir junto da
+ * resposta; `shown`: o texto que cada agente escreveu, que só o dono lê.
+ */
+export async function applySend(output: unknown, store: AgentStore, wire: SendWire): Promise<{ done: string; shown: string[] }> {
+  const parsed = configOutput.safeParse(output)
+  const done: string[] = []
+  const shown: string[] = []
+  for (const ask of parsed.success ? parsed.data.enviar_pelo_agente : []) {
+    const out = await sendViaAgent(store, wire, ask)
+    done.push(out.dizer)
+    if (out.mostrar) shown.push(out.mostrar)
+  }
+  return { done: done.join(' '), shown }
+}
+
 /** Aplica o que o Claude pediu; devolve a resposta ao dono, com aviso do que não deu para aplicar. */
 export function applyConfig(output: unknown, store: AgentStore, given?: OpenLimits): string | undefined {
   const parsed = configOutput.safeParse(output)
@@ -306,7 +332,7 @@ export function applyConfig(output: unknown, store: AgentStore, given?: OpenLimi
 
 /** `ask` do chat de configuração pelo `claude -p`. */
 export const cliConfig =
-  (store: AgentStore, status?: StatusWire, targets?: TargetWire) =>
+  (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) =>
   async (turns: Turn[]): Promise<string | Said | undefined> => {
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
     // Em <destinos> vão só identificadores: o nome de um grupo é texto de terceiros e nunca entra neste prompt.
@@ -316,7 +342,9 @@ export const cliConfig =
     const reply = applyConfig(out, store)
     if (reply === undefined) return reply
     // O modelo fala das ações como feitas; o resultado real vai junto, para o dono ver o id ou a falha.
-    const done = [status ? await applyStatus(out, store, status) : '', targets ? await applyTargets(out, store, targets) : ''].filter(Boolean)
+    // Por último, e depois de "salvar": o agente que vai escrever pode ter sido criado ou ligado nesta mesma resposta.
+    const sent = sender ? await applySend(out, store, sender) : { done: '', shown: [] }
+    const done = [status ? await applyStatus(out, store, status) : '', targets ? await applyTargets(out, store, targets) : '', sent.done].filter(Boolean)
     const full = done.length ? `${reply}\n\n(${done.join(' ')})` : reply
-    return targets ? withTargetQuestion(store, full) : full
+    return withShown(targets ? withTargetQuestion(store, full) : full, sent.shown)
   }

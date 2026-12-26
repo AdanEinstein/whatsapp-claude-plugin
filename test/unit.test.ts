@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, fitParts, inHours, makeAgentRunner, pickAgent, splitImage, splitParts, splitReaction, splitSilence, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findTarget, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
+import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
-import { applyConfig, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
+import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
@@ -1881,4 +1881,186 @@ test('agente: texto que começa com "[reagiu" é mensagem do contato, não reaç
   h.receive({ text: '[reagiu x] preciso falar com você' })
   await h.settle()
   assert.equal(h.sent.length, 1)
+})
+
+// Envio a pedido do dono: o chat de configuração repassa, o agente do contato redige e envia.
+const JOAO = '5511900000001@s.whatsapp.net'
+const DE_JOAO: Agent = { ...AGENT, nome: 'vendas', contatos: '5511900000001' }
+
+test('envio a pedido do dono: o agente do contato escreve primeiro, com o pedido no prompt e sem pausar a própria conversa', async (t) => {
+  const asked: { system: string; history: StoredMessage[] }[] = []
+  const h = harness(t, { ask: async (system, history) => (asked.push({ system, history }), asked.length === 1 ? 'Oi João, seu pedido chegou.' : 'Até as 18h.') }, DE_JOAO)
+  const out = await h.runner.write([JOAO], 'avise que o pedido dele chegou')
+  assert.deepEqual(out, { agente: 'vendas', chat: JOAO, mensagens: ['Oi João, seu pedido chegou.'] })
+  assert.deepEqual(h.sent, [{ chat: JOAO, text: 'Oi João, seu pedido chegou.' }])
+  assert.match(asked[0]!.system, /Pedido do dono, feito agora por ele mesmo[\s\S]*avise que o pedido dele chegou/)
+  assert.equal(asked[0]!.history.at(-1)!.texto, OWNER_ORDER, 'a conversa termina na marca do servidor, não no pedido')
+  assert.equal(asked[0]!.history.at(-1)!.deMim, 0)
+  assert.doesNotMatch(JSON.stringify(asked[0]!.history), /avise que o pedido/, 'o pedido do dono não entra como mensagem de terceiro')
+  h.runner.onMessage(msg('out1', 1_800_000_000, 'Oi João, seu pedido chegou.', true, JOAO), true) // eco do envio
+  h.receive({ chat: JOAO, text: 'que horas fecha?' })
+  await h.settle()
+  assert.equal(h.sent.length, 2, 'o eco não pausou a conversa: o agente segue respondendo')
+  assert.deepEqual(asked[1]!.history.map((m) => m.texto), ['Oi João, seu pedido chegou.', 'que horas fecha?'], 'a marca do pedido não fica no histórico')
+  assert.doesNotMatch(asked[1]!.system, /Pedido do dono/)
+})
+
+test('envio a pedido do dono: só agente ligado, não silencioso, que lista o contato; limites e allowlist valem', async (t) => {
+  const recusa = async (agent: Agent | null, over: Partial<Deps> = {}, nome = '', chats = [JOAO]) => {
+    const h = harness(t, over, agent)
+    const out = await h.runner.write(chats, 'diga oi', nome)
+    assert.deepEqual(h.sent, [])
+    t.mock.timers.reset()
+    return 'erro' in out ? out.erro : ''
+  }
+  assert.match(await recusa(AGENT), /Nenhum agente ligado tem esse contato/, 'agente geral não basta: o contato tem de estar listado')
+  assert.match(await recusa({ ...DE_JOAO, ativo: 0 }), /Nenhum agente ligado/)
+  assert.match(await recusa(null), /Nenhum agente ligado/)
+  assert.match(await recusa({ ...DE_JOAO, silencioso: 1 }), /silencioso/)
+  assert.match(await recusa(DE_JOAO, {}, 'outro'), /"outro" não está ligado ou não tem esse contato/)
+  assert.match(await recusa(DE_JOAO, {}, '', ['123@g.us']), /conversa individual/)
+  assert.match(await recusa(DE_JOAO, { allowlist: ['5511900000009'] }), /WHATSAPP_ALLOWLIST/)
+  assert.match(await recusa(DE_JOAO, { ask: async () => undefined }), /não escreveu nada/)
+  assert.match(await recusa(DE_JOAO, { ask: async () => '[sem resposta]' }), /não escreveu nada/)
+  assert.match(await recusa(DE_JOAO, { ask: async () => Promise.reject(new Error('API fora')) }), /não conseguiu escrever: API fora/)
+
+  const h = harness(t, { ask: async () => 'oi' }, DE_JOAO) // perChatHour: 2
+  await h.runner.write([JOAO], 'diga oi')
+  await h.runner.write([JOAO], 'diga oi de novo')
+  const terceiro = await h.runner.write([JOAO], 'e de novo')
+  assert.match('erro' in terceiro ? terceiro.erro : '', /Limite de envios/)
+  assert.equal(h.sent.length, 2)
+})
+
+test('envio a pedido do dono: vai pelo endereço em que a conversa corre, inclui o que estava sem resposta e avisa da pausa', async (t) => {
+  const LID = '777@lid'
+  const h = harness(t, { ask: async (_s, history) => `vi: ${history.filter((m) => !m.deMim).map((m) => m.texto).join(' | ')}` }, DE_JOAO)
+  h.receive({ chat: LID, alt: JOAO, text: 'chegou meu pedido?' }) // a conversa corre pelo LID; o agente lista o número
+  const out = await h.runner.write([JOAO], 'avise que chegou')
+  assert.ok(!('erro' in out))
+  assert.equal(out.chat, LID)
+  assert.deepEqual(h.sent, [{ chat: LID, text: `vi: chegou meu pedido? | ${OWNER_ORDER}` }])
+  await h.settle()
+  assert.equal(h.sent.length, 1, 'a mensagem que esperava resposta entrou neste envio: não é respondida de novo')
+
+  h.receive({ chat: LID, fromMe: true, text: 'deixa comigo' }) // o dono escreveu pelo celular: pausa
+  const pausada = await h.runner.write([JOAO], 'avise que saiu para entrega')
+  assert.ok(!('erro' in pausada) && pausada.pausadaAte! > 1_800_000_000_000, 'o envio sai, e quem pediu fica sabendo da pausa')
+  assert.equal(h.sent.length, 2)
+})
+
+test('envio a pedido do dono: agente com imagens manda uma do catálogo; avisos em outros destinos ficam de fora', async (t) => {
+  const pictures: { nome: string; caption: string }[] = []
+  const h = harness(
+    t,
+    {
+      ask: async () => ({ texto: 'Segue o cardápio.\n[imagem: cardapio]', enviar: [{ destino: '5511977776666', texto: 'mandei o cardápio' }] }),
+      images: { list: () => CATALOG, send: async (_c, nome, caption) => (pictures.push({ nome, caption }), 'img1') },
+      targets: ['5511977776666'],
+    },
+    { ...DE_JOAO, imagens: 1, destinos: '5511977776666' },
+  )
+  const out = await h.runner.write([JOAO], 'mande o cardápio')
+  assert.deepEqual(pictures, [{ nome: 'cardapio', caption: 'Segue o cardápio.' }])
+  assert.deepEqual(out, { agente: 'vendas', chat: JOAO, mensagens: ['[imagem: cardapio] Segue o cardápio.'] })
+  assert.deepEqual(h.sent, [], 'nada além da imagem para o contato')
+})
+
+function sendHarness(t: TestContext, over: Partial<Deps> = {}) {
+  const h = harness(t, { ask: async () => 'Oi! Seu pedido chegou.', ...over }, DE_JOAO)
+  h.store.saveContact({ id: JOAO, name: 'João Silva', lid: '111@lid' })
+  h.store.saveContact({ id: '5511900000002@s.whatsapp.net', name: 'João Souza' })
+  h.store.saveContact({ id: '5511900000003@s.whatsapp.net', notify: 'João Silva' }) // apelido, escolhido pelo contato
+  h.store.saveContact({ id: '5511900000004@s.whatsapp.net', name: 'Maria' }) // na agenda, em nenhum agente
+  h.store.setAgent({ ...AGENT, nome: 'suporte', contatos: '5511900000002, 5511900000003' })
+  h.store.setAgent({ ...AGENT, nome: 'parado', ativo: 0, contatos: '5511900000004' })
+  h.store.setAgent({ ...AGENT, nome: 'geral' })
+  let on = true
+  const wire: SendWire = { on: () => on, contact: h.store.contactOf, write: h.runner.write }
+  return { ...h, wire, turnOff: () => void (on = false) }
+}
+
+test('envio a pedido do dono: o contato é achado pelo nome da agenda ou pelo número, só entre os contatos dos agentes ligados', (t) => {
+  const h = sendHarness(t)
+  const find = (contato: string, agente = '') => findRecipient(h.store.agents(), h.wire.contact, contato, agente)
+  const erro = (contato: string, agente = '') => {
+    const r = find(contato, agente)
+    return 'erro' in r ? r.erro : ''
+  }
+  assert.deepEqual(find('joao silva'), { jids: [JOAO, '111@lid'], rotulo: 'João Silva (final 0001)' }, 'sem acento; o apelido igual de outro contato não confunde')
+  assert.match(erro('João'), /Mais de um contato casa com "João": João Silva \(final 0001\); João Souza \(final 0002\)/)
+  assert.deepEqual(find('joão', 'vendas'), { jids: [JOAO, '111@lid'], rotulo: 'João Silva (final 0001)' }, 'o agente dito desempata')
+  assert.equal((find('(11) 90000-0002') as { rotulo: string }).rotulo, 'João Souza (final 0002)', 'número sem DDI')
+  assert.equal((find('5511900000003') as { rotulo: string }).rotulo, '+5511900000003', 'sem nome na agenda, vale o número')
+  assert.equal((find('', 'vendas') as { rotulo: string }).rotulo, 'João Silva (final 0001)', 'agente de um contato só dispensa o nome')
+  assert.match(erro('', 'suporte'), /tem 2 contatos: diga para qual deles/)
+  assert.match(erro(''), /Falta dizer para quem/)
+  assert.match(erro('Maria'), /Não achei "Maria" na lista de contatos de um agente ligado/, 'estar na agenda ou num agente desligado não basta')
+  assert.match(erro('5511900000004'), /Não achei/)
+  assert.equal((find('silva') as { rotulo: string }).rotulo, 'João Silva (final 0001)', 'vale qualquer palavra do nome')
+  assert.match(erro('ilva'), /Não achei "ilva"/, 'pedaço do meio de um nome não casa: "Ana" não é "Mariana"')
+  assert.match(erro('joão', 'parado'), /está desligado/)
+  assert.match(erro('joão', 'fantasma'), /Não existe agente "fantasma"/)
+  assert.match(erro('joão', 'geral'), /Não há contato na lista de contatos do agente "geral"/, 'agente que atende todos não tem lista')
+})
+
+test('envio a pedido do dono: a tool do assistente envia, e o texto que o agente escreveu só o dono lê', async (t) => {
+  const h = sendHarness(t)
+  const shown: string[] = []
+  const tool = agentTools(h.store, undefined, undefined, { wire: h.wire, show: (text) => void shown.push(text) }).find((x) => x.name === 'enviar_pelo_agente')!
+  const visto = String(await tool.run({ contato: 'João Silva', agente: '', pedido: 'avise que o pedido chegou' } as never))
+  assert.deepEqual(h.sent, [{ chat: JOAO, text: 'Oi! Seu pedido chegou.' }])
+  assert.match(visto, /O agente "vendas" escreveu a João Silva \(final 0001\) e a mensagem saiu\./)
+  assert.doesNotMatch(visto, /Seu pedido chegou/, 'o texto do agente não volta para o modelo que tem tools')
+  assert.deepEqual(shown, ['Texto enviado a João Silva (final 0001):\nOi! Seu pedido chegou.'])
+
+  assert.match(String(await tool.run({ contato: 'Maria', agente: '', pedido: 'oi' } as never)), /^Nada foi enviado\. Não achei "Maria"/)
+  assert.equal(agentTools(h.store).some((x) => x.name === 'enviar_pelo_agente'), false, 'sem os agentes ligados ao chat, a tool não existe')
+  h.turnOff()
+  assert.match(String(await tool.run({ contato: 'João Silva', agente: '', pedido: 'oi' } as never)), /modo autônomo está desligado/)
+  assert.equal(h.sent.length, 1)
+  assert.equal(shown.length, 1)
+})
+
+test('envio a pedido do dono: no claude -p o envio sai depois da resposta; o dono lê o texto e o modelo não o lembra', async (t) => {
+  const h = sendHarness(t)
+  const out = { resposta: 'Pedi ao agente.', enviar_pelo_agente: [{ contato: 'joão silva', pedido: 'avise que chegou' }, { contato: 'Maria', pedido: 'oi' }] }
+  const sent = await applySend(out, h.store, h.wire)
+  assert.equal(sent.done, 'O agente "vendas" escreveu a João Silva (final 0001) e a mensagem saiu. Nada foi enviado. Não achei "Maria" na lista de contatos de um agente ligado. Só dá para escrever a quem está na lista de contatos de um agente ligado; o nome é o que o dono salvou na agenda (ou use o número).')
+  assert.deepEqual(sent.shown, ['Texto enviado a João Silva (final 0001):\nOi! Seu pedido chegou.'])
+  assert.deepEqual(await applySend({ resposta: 'x' }, h.store, h.wire), { done: '', shown: [] }, 'sem pedido, nada sai')
+  assert.deepEqual(await applySend({ resposta: 1 }, h.store, h.wire), { done: '', shown: [] }, 'saída inválida não envia')
+  assert.equal(h.sent.length, 1)
+
+  assert.equal(withShown('ok', []), 'ok')
+  assert.deepEqual(withShown({ say: 'a', remember: 'b', asks: 'p1' }, ['x']), { say: 'a\n\nx', remember: 'b\n\n(o servidor mostrou ao dono o texto que o agente enviou)', asks: 'p1' })
+  const c = configHarness({
+    ask: async (turns) => {
+      c.asked.push(turns.map((x) => ({ ...x })))
+      return c.asked.length === 1 ? withShown(`Pedi ao agente.\n\n(${sent.done})`, sent.shown) : 'de nada'
+    },
+  })
+  await c.say('agente, avisa o João Silva que o pedido chegou')
+  await c.say('obrigado')
+  assert.match(c.sent[0]!.text, /Texto enviado a João Silva \(final 0001\):\nOi! Seu pedido chegou\.$/)
+  assert.doesNotMatch(JSON.stringify(c.asked[1]), /Seu pedido chegou/, 'o texto do agente não entra na memória do assistente')
+  assert.match(c.asked[1]![1]!.content, /o servidor mostrou ao dono o texto que o agente enviou/)
+})
+
+test('envio a pedido do dono: envio que falha no meio conta o que saiu, em vez de dizer que nada foi enviado', async (t) => {
+  let n = 0
+  const h = sendHarness(t, {
+    ask: async () => 'Primeira parte.\n---\nSegunda parte.',
+    send: async () => (++n === 1 ? 'out1' : Promise.reject(new Error('WhatsApp não conectado'))),
+  })
+  assert.deepEqual(await sendViaAgent(h.store, h.wire, { contato: 'joão silva', pedido: 'explique em duas mensagens' }), {
+    dizer: 'O agente "vendas" escreveu a João Silva (final 0001) e a mensagem saiu. O envio parou no meio (WhatsApp não conectado): só saiu o que o servidor mostra.',
+    mostrar: 'Texto enviado a João Silva (final 0001):\nPrimeira parte.',
+  })
+})
+
+test('envio a pedido do dono: falha do agente volta como motivo, sem texto a mostrar', async (t) => {
+  const h = sendHarness(t, { ask: async () => undefined })
+  assert.deepEqual(await sendViaAgent(h.store, h.wire, { contato: 'joão silva', pedido: 'oi' }), { dizer: 'Nada foi enviado a João Silva (final 0001). O agente "vendas" não escreveu nada.' })
+  assert.deepEqual(h.sent, [])
 })

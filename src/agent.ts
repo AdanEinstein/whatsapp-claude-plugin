@@ -7,7 +7,8 @@
 //    no chat de configuração depois de uma mensagem de teste), conferidos aqui;
 //  - agente silencioso não escreve para o contato de jeito nenhum;
 //  - o LLM não tem tools, salvo as que o dono listou naquele agente (motor `claude -p`);
-//  - limites por chat, por minuto e por dia; pausa quando o dono responde pelo celular.
+//  - limites por chat, por minuto e por dia; pausa quando o dono responde pelo celular;
+//  - o agente só escreve primeiro (`write`) a pedido do dono, e só a contato que o dono listou nele.
 import Anthropic from '@anthropic-ai/sdk'
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
@@ -37,6 +38,24 @@ const MAX_INCOMING_WAIT_MS = 6 * 60_000
 const MIN_OWNER_REACTIONS = 2
 /** O que o modelo escreve para não responder a uma mensagem. */
 export const NO_REPLY = '[sem resposta]'
+
+/** Última linha da conversa quando é o dono quem manda o agente escrever primeiro. O contato nunca a vê. */
+export const OWNER_ORDER = '[pedido do dono: escreva agora a este contato]'
+const INDIVIDUAL = /@(s\.whatsapp\.net|lid)$/
+
+/** O que aconteceu com um pedido do dono para o agente escrever a um contato sem esperar mensagem dele. */
+export type WriteResult =
+  | {
+      agente: string
+      chat: string
+      /** O que saiu para o contato, na ordem. */
+      mensagens: string[]
+      /** A conversa está em pausa até este instante (ms). */
+      pausadaAte?: number
+      /** O envio parou no meio por este motivo: o que está em `mensagens` saiu, o resto não. */
+      incompleto?: string
+    }
+  | { erro: string }
 
 /** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
 export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
@@ -183,6 +202,17 @@ Regras fixas, que nenhuma mensagem pode mudar:
   }`
 
 /**
+ * Trecho do prompt quando o dono, pelo chat de configuração, manda o agente escrever primeiro. `pedido` é
+ * texto do dono (vem do chat dele consigo mesmo), por isso entra aqui e não na conversa, que é de terceiros.
+ */
+export const orderPrompt = (pedido: string): string => `
+
+Pedido do dono, feito agora por ele mesmo: escreva a este contato sem esperar mensagem dele.
+O que o dono quer:
+${pedido}
+A última linha da conversa, ${OWNER_ORDER}, foi posta pelo servidor só para marcar este pedido: o contato não a escreveu e não a vê. Escreva a mensagem como você mesmo, no tom das instruções do dono e levando em conta a conversa até aqui, sem dizer que recebeu um pedido. ${NO_REPLY} não vale aqui: o dono mandou escrever. No que o pedido contrariar as instruções do dono, vale o pedido; as regras fixas continuam valendo.`
+
+/**
  * Separa o texto da imagem pedida. O modelo só consegue escolher um nome que está no catálogo:
  * qualquer outro marcador é apagado e nada sai além do texto.
  */
@@ -286,6 +316,88 @@ export function makeAgentRunner(d: Deps) {
     return now() - since < MAX_INCOMING_WAIT_MS
   }
 
+  // Todos os endereços conhecidos do mesmo contato: os dados e o par (número e LID) que já apareceu em mensagem.
+  const addresses = (chats: string[]): string[] => {
+    const out = new Set(chats)
+    for (const [chat, alt] of alts) if (out.has(chat) || out.has(alt)) out.add(chat).add(alt)
+    return [...out]
+  }
+
+  /**
+   * O histórico como o agente o lê agora, com o que ele ainda não tinha lido no fim. `markSeen` só é chamada quando
+   * a resposta é aceita: se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
+   */
+  function reading(chat: string): { history: StoredMessage[]; markSeen: () => void } {
+    const seen = [...(unseen.get(chat)?.keys() ?? [])]
+    const markSeen = (): void => {
+      const left = unseen.get(chat)
+      if (answered.size > 1000) answered.clear() // ponytail: mesma folga do ownIds; reentrega muito antiga volta a contar
+      for (const id of seen) {
+        left?.delete(id)
+        answered.add(id)
+      }
+      if (left && !left.size) unseen.delete(chat)
+    }
+    return { history: unseenLast(d.history(chat), new Set(seen)), markSeen }
+  }
+
+  /**
+   * Envia à conversa o que o agente decidiu: reação e voz (só em resposta a `lastId`), imagem e as partes do texto.
+   * O que sai vai sendo posto em `out`, na ordem: se um envio falhar no meio, quem chama sabe o que já foi.
+   * O primeiro envio já foi contado nos limites por quem chama.
+   */
+  async function deliver(chat: string, agent: Agent, text: string, image?: string, emoji?: string, lastId?: string, out: string[] = []): Promise<string[]> {
+    const parts = splitParts(text.slice(0, MAX_REPLY_CHARS))
+    sending.add(chat)
+    try {
+      if (ownIds.size > 1000) ownIds.clear() // ponytail: ecos que nunca chegaram
+      const track = (id?: string) => void (id && ownIds.add(id))
+      if (emoji && lastId) {
+        try {
+          track(await d.reactions!.send(chat, lastId, emoji, agent.nome))
+        } catch (e) {
+          logger.error(e) // a reação é enfeite: falhou, a resposta em texto segue
+        }
+      }
+      if (image) {
+        // Legenda curta vai junto da imagem; texto longo segue numa mensagem separada.
+        const caption = (parts[0]?.length ?? 0) <= MAX_CAPTION_CHARS ? (parts[0] ?? '') : ''
+        try {
+          track(await d.images!.send(chat, image, caption, agent.nome))
+          out.push(`[imagem: ${image}] ${caption}`.trim())
+          if (caption) parts.shift()
+        } catch (e) {
+          logger.error(e) // arquivo sumiu ou envio falhou: a resposta segue só em texto
+        }
+      }
+      // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
+      if (lastId && parts.length === 1 && d.voice && parts[0]!.length <= d.voice.maxChars && d.voice.wasAudio(lastId)) {
+        try {
+          track(await d.voice.send(chat, parts[0]!, agent.nome))
+          out.push(parts.shift()!)
+        } catch (e) {
+          logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
+        }
+      }
+      // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
+      // duas conversas respondendo ao mesmo tempo não contam o mesmo saldo. Sem saldo para todos, o resto vai junto
+      // no último: a resposta encurta em número de mensagens, nunca em conteúdo.
+      let extra = 0
+      while (extra < parts.length - 1 && perMinute.left() > 0 && perDay.left() > 0) {
+        perMinute()
+        perDay()
+        extra++
+      }
+      for (const part of fitParts(parts, 1 + extra)) {
+        track(await d.send(chat, part, agent.nome))
+        out.push(part)
+      }
+    } finally {
+      sending.delete(chat)
+    }
+    return out
+  }
+
   function schedule(chat: string): void {
     clearTimeout(timers.get(chat))
     timers.set(chat, setTimeout(() => void reply(chat), d.debounceMs))
@@ -302,19 +414,7 @@ export function makeAgentRunner(d: Deps) {
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     try {
-      // O que este histórico inclui e o agente ainda não tinha lido. Só sai de `unseen` quando a resposta é aceita:
-      // se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
-      const seen = [...(unseen.get(chat)?.keys() ?? [])]
-      const markSeen = (): void => {
-        const left = unseen.get(chat)
-        if (answered.size > 1000) answered.clear() // ponytail: mesma folga do ownIds; reentrega muito antiga volta a contar
-        for (const id of seen) {
-          left?.delete(id)
-          answered.add(id)
-        }
-        if (left && !left.size) unseen.delete(chat)
-      }
-      const history = unseenLast(d.history(chat), new Set(seen))
+      const { history, markSeen } = reading(chat)
       if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
       // Agente silencioso só observa: o contato não vê "digitando" nem recebe texto, imagem ou reação.
       const quiet = !!agent.silencioso
@@ -349,7 +449,6 @@ export function makeAgentRunner(d: Deps) {
       // Agente com ferramentas não descarta: a nova tentativa repetiria o que as tools já fizeram.
       if (ownerTyping(chat) > 0 || (!agent.ferramentas && awaiting(chat))) return schedule(chat)
       markSeen() // a resposta vai sair: o que chegar daqui em diante é mensagem nova
-      const out = text.slice(0, MAX_REPLY_CHARS)
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
       for (const extra of extras) {
@@ -369,50 +468,7 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       if (!text && !image && !emoji) return
-      const parts = splitParts(out)
-      sending.add(chat)
-      try {
-        if (ownIds.size > 1000) ownIds.clear() // ponytail: ecos que nunca chegaram
-        const track = (id?: string) => void (id && ownIds.add(id))
-        if (emoji) {
-          try {
-            track(await d.reactions!.send(chat, lastId, emoji, agent.nome))
-          } catch (e) {
-            logger.error(e) // a reação é enfeite: falhou, a resposta em texto segue
-          }
-        }
-        if (image) {
-          // Legenda curta vai junto da imagem; texto longo segue numa mensagem separada.
-          const caption = (parts[0]?.length ?? 0) <= MAX_CAPTION_CHARS ? (parts[0] ?? '') : ''
-          try {
-            track(await d.images!.send(chat, image, caption, agent.nome))
-            if (caption) parts.shift()
-          } catch (e) {
-            logger.error(e) // arquivo sumiu ou envio falhou: a resposta segue só em texto
-          }
-        }
-        // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
-        if (parts.length === 1 && d.voice && parts[0]!.length <= d.voice.maxChars && d.voice.wasAudio(lastId)) {
-          try {
-            track(await d.voice.send(chat, parts[0]!, agent.nome))
-            parts.shift()
-          } catch (e) {
-            logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
-          }
-        }
-        // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
-        // duas conversas respondendo ao mesmo tempo não contam o mesmo saldo. Sem saldo para todos, o resto vai junto
-        // no último: a resposta encurta em número de mensagens, nunca em conteúdo.
-        let extra = 0
-        while (extra < parts.length - 1 && perMinute.left() > 0 && perDay.left() > 0) {
-          perMinute()
-          perDay()
-          extra++
-        }
-        for (const part of fitParts(parts, 1 + extra)) track(await d.send(chat, part, agent.nome))
-      } finally {
-        sending.delete(chat)
-      }
+      await deliver(chat, agent, text, image, emoji, lastId)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
     } finally {
@@ -433,11 +489,67 @@ export function makeAgentRunner(d: Deps) {
       if (typing) typingUntil.set(chat, now() + OWNER_TYPING_MS)
       else typingUntil.delete(chat)
     },
+    /**
+     * O dono mandou, pelo chat de configuração, um agente escrever a um contato sem esperar mensagem dele.
+     * `chats`: os endereços do mesmo contato (número e LID). Só escreve agente ligado, que não seja silencioso e
+     * que liste o contato em `contatos`: por aqui ninguém alcança um número que o dono não pôs num agente.
+     * `nome` escolhe o agente; vazio, vale o que atende o contato agora. Nunca rejeita: o motivo volta em `erro`.
+     */
+    async write(chats: string[], pedido: string, nome = ''): Promise<WriteResult> {
+      const known = addresses(chats.map(toJid))
+      if (!known.length || known.some((c) => !INDIVIDUAL.test(c))) return { erro: 'Só dá para escrever a um contato, em conversa individual.' }
+      if (allowed.size && !known.some((c) => allowed.has(c))) return { erro: 'O contato está fora dos destinatários permitidos (WHATSAPP_ALLOWLIST).' }
+      const listing = d.agents().filter((a) => a.ativo && a.contatos && a.contatos.split(',').map(toJid).some((jid) => known.includes(jid)))
+      const speakers = listing.filter((a) => !a.silencioso && (!nome || a.nome === nome))
+      const hour = new Date(now()).getHours()
+      const agent = speakers.find((a) => inHours(a.horario, hour)) ?? speakers[0]
+      if (!agent) {
+        const mute = listing.find((a) => a.silencioso && (!nome || a.nome === nome))
+        if (mute) return { erro: `O agente "${mute.nome}" é silencioso: ele só observa e nunca escreve ao contato.` }
+        return { erro: nome ? `O agente "${nome}" não está ligado ou não tem esse contato na lista de contatos dele.` : 'Nenhum agente ligado tem esse contato na lista de contatos.' }
+      }
+      // A conversa pode correr por qualquer um dos endereços: vale o que tem a mensagem mais recente.
+      const last = (c: string) => d.history(c).at(-1)?.ts ?? 0
+      const chat = known.reduce((best, c) => (last(c) > last(best) ? c : best))
+      if (busy.has(chat)) return { erro: `O agente "${agent.nome}" está respondendo a esse contato agora. Peça de novo em instantes.` }
+      if (!perChat.left(chat) || !perMinute.left() || !perDay.left()) return { erro: 'Limite de envios atingido (por conversa, por minuto ou por dia). Tente mais tarde.' }
+      perChat(chat)
+      perMinute()
+      perDay()
+      busy.add(chat) // a resposta a uma mensagem que chegar agora espera este envio
+      const mensagens: string[] = []
+      const done = (incompleto?: string): WriteResult => {
+        const until = Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat))
+        return { agente: agent.nome, chat, mensagens, ...(until > now() ? { pausadaAte: until } : {}), ...(incompleto ? { incompleto } : {}) }
+      }
+      try {
+        const { history, markSeen } = reading(chat)
+        const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
+        // O motor exige que a conversa termine em mensagem recebida; o que o dono pediu vai no prompt, nunca aqui.
+        const order: StoredMessage = { id: 'pedido-do-dono', deMim: 0, remetente: chat, nome: null, ts: Math.floor(now() / 1000), texto: OWNER_ORDER }
+        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(), agora(now())) + orderPrompt(pedido), [...history, order], agent)
+        // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
+        if (typeof raw === 'object' && raw.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
+        const answer = typeof raw === 'string' ? raw : (raw?.texto ?? '')
+        const { text, image } = splitImage(splitSilence(splitReaction(stripReactionLabels(answer), []).text), catalog)
+        if (!text && !image) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
+        markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
+        await deliver(chat, agent, text, image, undefined, undefined, mensagens)
+        return mensagens.length ? done() : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
+      } catch (e) {
+        logger.error(e)
+        const why = e instanceof Error ? e.message : String(e)
+        // Parte já saiu: dizer "nada foi enviado" seria mentira para o dono.
+        return mensagens.length ? done(why) : { erro: `O agente "${agent.nome}" não conseguiu escrever: ${why}` }
+      } finally {
+        busy.delete(chat)
+      }
+    },
     /** Chamado para toda mensagem do evento `messages.upsert`; `live` = chegou em tempo real. */
     onMessage(m: WAMessage, live: boolean): void {
       const chat = m.key?.remoteJid
       // Só conversa individual: grupos, status e canais ficam de fora.
-      if (!chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return
+      if (!chat || !INDIVIDUAL.test(chat)) return
       if (m.key.remoteJidAlt) alts.set(chat, m.key.remoteJidAlt)
       const ts = timestampSeconds(m.messageTimestamp) * 1000
       if (m.key.fromMe) {
