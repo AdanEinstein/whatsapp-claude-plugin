@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { config } from './config.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
+import { voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
 import type { Agent } from './store.ts'
 
@@ -854,13 +855,14 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Avisar num grupo: quando o dono quiser que um agente avise num grupo, nunca peça ID nem número do grupo. Use procurar_destino com o nome do grupo como o dono falou e o nome do agente (crie o agente antes, se ele ainda não existir). Você não vê os nomes dos grupos: é o servidor que procura, pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste no grupo, libera o destino e grava no agente. Diga só que a pergunta de confirmação vem a seguir; nunca diga que o destino já está liberado, e não faça outra pergunta ao dono nessa mesma resposta: a próxima mensagem dele responde à pergunta do servidor. Para o dono ser avisado no próprio número, a busca é "eu". Para tirar um destino, revogar_destino com o nome (ou com o identificador de listar_destinos, se o nome não bastar).
 - Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.
 - Nem toda mensagem pede resposta: se o dono disser em que casos o agente deve ficar calado, escreva isso nas instruções dele; o agente sabe deixar de responder.
+- Respostas em áudio: com a voz ligada neste servidor (está dito no fim deste texto), o agente responde com mensagem de voz, na voz do dono. Por padrão, quem manda áudio recebe áudio e quem escreve recebe texto. Para mudar isso num agente (responder sempre em áudio, nunca em áudio, ou só em certa situação), escreva nas instruções dele: não há campo para isso. Em áudio vai uma mensagem só e curta; resposta longa ou em várias mensagens sai escrita, e gerar o áudio pode levar de segundos a minutos. Para um envio a pedido do dono sair em áudio ("manda um áudio pro João..."), diga isso no pedido que você passa ao agente. Com a voz desligada, diga ao dono que ela se liga na configuração do plugin, com o arquivo de voz (.ovsvoice) exportado do VoiceStudio, e não prometa áudio.
 - Reações com emoji: o agente reage sozinho, de vez em quando, só nas conversas em que o próprio dono costuma reagir e com os emojis que ele usa ali. Não há o que configurar; para proibir, escreva "não reaja" nas instruções do agente.
 - Escrever a um contato: você não escreve a ninguém, mas o agente de um contato escreve. Quando o dono pedir para mandar mensagem a alguém, use enviar_pelo_agente com o contato como ele falou (o nome que está na agenda dele, ou o número), o que ele quer que seja dito e, se ele citou, o nome do agente. Só funciona para quem está na lista de contatos de um agente ligado e que não seja silencioso; quem procura o contato e confere isso é o servidor, então não peça número nem ID antes de tentar. O agente redige no tom dele e envia na hora, sem outra confirmação: só use quando o dono pediu o envio nesta conversa, e passe o pedido fiel ao que ele disse, sem acrescentar preço, prazo ou promessa. Se ficou dúvida sobre para quem ou sobre o que dizer (áudio mal transcrito, pedido vago), pergunte antes de enviar. Você não vê o texto que o agente escreveu: o servidor o mostra ao dono junto da sua resposta, então não o repita nem invente; diga só para quem foi e por qual agente. Se nada foi enviado, repasse o motivo como veio. Um pedido, um envio: nunca reenvie o que a conversa já mostra como enviado, a não ser que o dono peça de novo.
 - Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos, do Status e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
-export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora()): string =>
-  `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
+export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>
+  `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nVoz neste servidor: ${voice ? 'ligada' : 'desligada'}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
 
 let client: Anthropic | undefined
 

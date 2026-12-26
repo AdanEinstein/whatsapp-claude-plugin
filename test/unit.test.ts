@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
@@ -14,7 +14,7 @@ import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRule
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
-import { synthesize } from '../src/voice.ts'
+import { isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -2063,4 +2063,116 @@ test('envio a pedido do dono: falha do agente volta como motivo, sem texto a mos
   const h = sendHarness(t, { ask: async () => undefined })
   assert.deepEqual(await sendViaAgent(h.store, h.wire, { contato: 'joão silva', pedido: 'oi' }), { dizer: 'Nada foi enviado a João Silva (final 0001). O agente "vendas" não escreveu nada.' })
   assert.deepEqual(h.sent, [])
+})
+
+test('voz: [voz] manda em áudio quem escreveu, [texto] manda escrito quem mandou áudio, e o marcador nunca vai ao contato', async (t) => {
+  assert.deepEqual(splitVoice('Pode vir.\n[voz]'), { text: 'Pode vir.', voice: true })
+  assert.deepEqual(splitVoice('Segue o endereço.\n[TEXTO]'), { text: 'Segue o endereço.', voice: false })
+  assert.deepEqual(splitVoice('Pode vir.'), { text: 'Pode vir.' }, 'sem marcador, decide quem chama')
+  assert.match(systemPrompt(AGENT, [], '', undefined, [], 500), /\[voz\] para mandar em áudio, ou \[texto\] para mandar escrito[\s\S]*até 500 caracteres/)
+  assert.doesNotMatch(systemPrompt(AGENT), /\[voz\]/, 'servidor sem voz: o agente nem fica sabendo do marcador')
+
+  const systems: string[] = []
+  const replies = ['Pode vir.\n[voz]', 'Rua das Flores, 10.\n[texto]', 'Parte um.\n---\nParte dois.\n[voz]']
+  const h = { spoken: [] as string[] }
+  const falante = harness(t, {
+    ask: async (system) => (systems.push(system), replies[systems.length - 1]!),
+    voice: { wasAudio: (id) => id === 'in2', send: async (_c, text) => (h.spoken.push(text), 'voz1'), maxChars: 500 },
+  })
+  falante.receive({ text: 'posso ir aí?' }) // in1: texto
+  await falante.settle()
+  assert.deepEqual(h.spoken, ['Pode vir.'], 'texto respondido em voz porque as instruções mandaram')
+  assert.deepEqual(falante.sent, [])
+  assert.match(systems[0]!, /Mensagem de voz: você pode responder em áudio/)
+  falante.receive({ text: 'qual o endereço?' }) // in2: chegou como áudio
+  await falante.settle()
+  assert.deepEqual(falante.sent, [{ chat: CHAT, text: 'Rua das Flores, 10.' }], 'áudio respondido por escrito')
+  assert.equal(h.spoken.length, 1)
+  t.mock.timers.reset()
+
+  const partes = harness(t, { ask: async () => replies[2]!, voice: { wasAudio: () => false, send: async (_c, text) => (h.spoken.push(text), 'voz2'), maxChars: 500 }, perChatHour: 5, perDay: 10 })
+  partes.receive({})
+  await partes.settle()
+  assert.deepEqual(partes.sent.map((m) => m.text), ['Parte um.', 'Parte dois.'], 'em várias mensagens não dá para falar: vai escrito, sem o marcador')
+  t.mock.timers.reset()
+
+  const mudo = harness(t, { ask: async () => 'Pode vir.\n[voz]' })
+  mudo.receive({})
+  await mudo.settle()
+  assert.deepEqual(mudo.sent, [{ chat: CHAT, text: 'Pode vir.' }], 'servidor sem voz: o marcador some e o texto vai')
+})
+
+test('voz: envio a pedido do dono só sai em áudio quando o agente marca [voz]', async (t) => {
+  const spoken: string[] = []
+  const replies = ['Oi João, seu pedido chegou.\n[voz]', 'Oi João, seu pedido chegou.']
+  const systems: string[] = []
+  const h = harness(
+    t,
+    { ask: async (system) => (systems.push(system), replies[systems.length - 1]!), voice: { wasAudio: () => true, send: async (_c, text) => (spoken.push(text), 'voz1'), maxChars: 500 }, perChatHour: 5 },
+    DE_JOAO,
+  )
+  assert.deepEqual(await h.runner.write([JOAO], 'mande um áudio avisando que o pedido chegou'), { agente: 'vendas', chat: JOAO, mensagens: ['Oi João, seu pedido chegou.'] })
+  assert.deepEqual(spoken, ['Oi João, seu pedido chegou.'])
+  assert.deepEqual(h.sent, [])
+  assert.match(systems[0]!, /Mensagem de voz[\s\S]*Pedido do dono/)
+  await h.runner.write([JOAO], 'avise que o pedido chegou')
+  assert.equal(spoken.length, 1, 'sem o marcador vai escrito: não há áudio a responder')
+  assert.deepEqual(h.sent, [{ chat: JOAO, text: 'Oi João, seu pedido chegou.' }])
+})
+
+test('voz: arquivo .ovsvoice é importado no servidor de fala uma vez, e reimportado se a voz sumir de lá ou o arquivo mudar', async (t) => {
+  assert.equal(isVoiceFile('/dados/Minha Voz.ovsvoice'), true)
+  assert.equal(isVoiceFile('antiga.OMNIVOICE'), true)
+  assert.equal(isVoiceFile('Minha Voz'), false, 'sem a extensão é o nome de uma voz já salva no servidor')
+  assert.equal(voiceFilePath('~/vozes/eu.ovsvoice'), join(homedir(), 'vozes/eu.ovsvoice'))
+  assert.equal(voiceFilePath('/abs/eu.ovsvoice'), '/abs/eu.ovsvoice')
+
+  const dir = mkdtempSync(join(tmpdir(), 'wa-voz-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'Minha Voz.ovsvoice')
+  writeFileSync(file, 'pacote-de-voz-1')
+  Object.assign(config, { ttsUrl: 'http://voz.test:3900', ttsVoice: file, ttsApiKey: 'k' })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsVoice: '', ttsApiKey: '' }))
+
+  let onServer: string[] = []
+  const imports: { name: string; content: string; auth: string }[] = []
+  let refuse = false
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit = {}) => {
+    const auth = (init.headers as Record<string, string>).authorization ?? ''
+    if (url.pathname === '/v1/audio/voices') return Response.json({ voices: [{ voice_id: 'alloy', id: 'alloy' }, ...onServer.map((id) => ({ voice_id: id, id }))] })
+    if (url.pathname === '/personas/import') {
+      if (refuse) return Response.json({ detail: 'File must be a .ovsvoice or .omnivoice bundle' }, { status: 400 })
+      const sent = (init.body as FormData).get('file') as File
+      imports.push({ name: sent.name, content: await sent.text(), auth })
+      onServer.push(`voz${imports.length}`)
+      return Response.json({ success: true, profile_id: `voz${imports.length}`, name: 'Minha Voz' })
+    }
+    throw new Error(`rota inesperada: ${url.pathname}`)
+  })
+  let memory: string | undefined
+  const voiceId = makeVoiceId({ get: () => memory, set: (v) => void (memory = v) })
+
+  assert.deepEqual(await Promise.all([voiceId(), voiceId()]), ['voz1', 'voz1'], 'duas respostas ao mesmo tempo: uma importação só')
+  assert.deepEqual(imports, [{ name: 'Minha Voz.ovsvoice', content: 'pacote-de-voz-1', auth: 'Bearer k' }])
+  assert.equal(await voiceId(), 'voz1')
+  assert.equal(await makeVoiceId({ get: () => memory, set: (v) => void (memory = v) })(), 'voz1', 'depois de reiniciar, vale o id guardado')
+  assert.equal(imports.length, 1)
+
+  onServer = [] // a voz foi apagada no VoiceStudio: pedir o id antigo faria o servidor falar com a voz padrão
+  assert.equal(await voiceId(), 'voz2')
+  writeFileSync(file, 'pacote-de-voz-2') // o dono exportou a voz de novo
+  assert.equal(await voiceId(), 'voz3')
+  assert.equal(imports.at(-1)!.content, 'pacote-de-voz-2')
+  Object.assign(config, { ttsUrl: 'http://outra.test:3900' }) // outro servidor não tem a voz
+  onServer = []
+  assert.equal(await voiceId(), 'voz4')
+
+  refuse = true
+  writeFileSync(file, 'isto não é um pacote')
+  await assert.rejects(voiceId(), /recusou o arquivo de voz \(400\): .*File must be/)
+  Object.assign(config, { ttsVoice: join(dir, 'sumiu.ovsvoice') })
+  await assert.rejects(voiceId(), /ENOENT/)
+  Object.assign(config, { ttsVoice: 'Minha Voz' })
+  assert.equal(await voiceId(), 'Minha Voz', 'nome de voz passa direto, sem falar com o servidor')
+  assert.equal(imports.length, 4)
 })

@@ -1,7 +1,7 @@
 {
   "name": "whatsapp",
   "displayName": "WhatsApp Claude Plugin",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "Lê e responde mensagens do WhatsApp com a sua aprovação, e cria atendentes automáticos com IA (agentes) por contato, horário e modelo. Via Baileys, login por QR, com lista de destinatários permitidos.",
   "author": {
     "name": "AdanEinstein",
@@ -52,6 +52,22 @@
       "type": "string",
       "title": "Pausa quando você responde, em minutos (opcional)",
       "description": "Quantos minutos o agente fica fora de uma conversa depois que você responde nela. Número inteiro a partir de 1. Vazio = 30."
+    },
+    "voz": {
+      "type": "string",
+      "title": "Voz para responder em áudio (opcional)",
+      "description": "Caminho de um arquivo de voz .ovsvoice exportado do VoiceStudio, ou o nome de uma voz já salva nele. O VoiceStudio precisa estar aberto nesta máquina, ou indique o servidor abaixo. Vazio = os agentes só respondem em texto."
+    },
+    "voz_servidor": {
+      "type": "string",
+      "title": "Servidor de voz (opcional)",
+      "description": "Endereço do VoiceStudio quando ele roda em outra máquina, ex. http://minha-gpu:3900. Vazio = o VoiceStudio desta máquina (http://127.0.0.1:3900)."
+    },
+    "voz_chave": {
+      "type": "string",
+      "title": "Chave do servidor de voz (opcional)",
+      "description": "A chave de API do VoiceStudio (OMNIVOICE_API_KEY), quando ele roda em outra máquina ou no Docker. Na mesma máquina não precisa.",
+      "sensitive": true
     }
   },
   "mcpServers": {
@@ -67,7 +83,10 @@
         "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
         "WHATSAPP_AGENT_MCP_CONFIG": "${user_config.mcp_agentes}",
         "WHATSAPP_AGENT_DESTINOS": "${user_config.destinos_agentes}",
-        "WHATSAPP_AGENT_PAUSE_MINUTES": "${user_config.pausa_minutos}"
+        "WHATSAPP_AGENT_PAUSE_MINUTES": "${user_config.pausa_minutos}",
+        "WHATSAPP_TTS_VOICE": "${user_config.voz}",
+        "WHATSAPP_TTS_URL": "${user_config.voz_servidor}",
+        "WHATSAPP_TTS_API_KEY": "${user_config.voz_chave}"
       }
     }
   }

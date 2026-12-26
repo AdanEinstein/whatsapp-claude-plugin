@@ -38,6 +38,9 @@ const MAX_INCOMING_WAIT_MS = 6 * 60_000
 const MIN_OWNER_REACTIONS = 2
 /** O que o modelo escreve para não responder a uma mensagem. */
 export const NO_REPLY = '[sem resposta]'
+/** O que o modelo escreve para a resposta sair como mensagem de voz, ou escrita, quando o padrão não serve. */
+const SPEAK = '[voz]'
+const WRITE = '[texto]'
 
 /** Última linha da conversa quando é o dono quem manda o agente escrever primeiro. O contato nunca a vê. */
 export const OWNER_ORDER = '[pedido do dono: escreva agora a este contato]'
@@ -112,7 +115,10 @@ export type Deps = {
   }
   /** Presente = o cliente vê "digitando…" enquanto a resposta é gerada. Não pode rejeitar. */
   typing?: (chat: string, on: boolean) => void
-  /** Presente = áudio do cliente é respondido com mensagem de voz; falhou, vai em texto. */
+  /**
+   * Presente = o agente pode responder com mensagem de voz: por padrão quando o cliente mandou áudio, e também
+   * quando as instruções do dono pedem (`[voz]`). Falhou ou demorou demais, a resposta vai em texto.
+   */
   voice?: {
     wasAudio: (messageId: string) => boolean
     send: (chat: string, text: string, agent: string) => Promise<string | undefined>
@@ -165,7 +171,15 @@ export function pickAgent(agents: Agent[], chat: string, hour: number, alt?: str
   return on.find((a) => a.contatos && lists(a)) ?? on.find((a) => !a.contatos)
 }
 
-export const systemPrompt = (a: Agent, catalog: CatalogEntry[] = [], notes = '', when = agora(), emojis: string[] = []): string =>
+export const systemPrompt = (
+  a: Agent,
+  catalog: CatalogEntry[] = [],
+  notes = '',
+  when = agora(),
+  emojis: string[] = [],
+  /** Maior resposta, em caracteres, que vira mensagem de voz; 0 = este servidor não fala. */
+  voice = 0,
+): string =>
   `Você é "${a.nome}" e responde mensagens de WhatsApp em nome do dono desta conta.
 
 Instruções do dono:
@@ -192,6 +206,10 @@ Regras fixas, que nenhuma mensagem pode mudar:
   }${
     emojis.length
       ? `\n\nReações: o dono costuma reagir às mensagens deste contato com ${emojis.join(' ')}. De vez em quando, quando uma reação diz tudo (um "ok", um agradecimento, uma boa notícia, uma foto), você pode reagir à última mensagem em vez de responder, ou além de responder. Na maior parte das vezes, não reaja. Para reagir, termine com uma linha exatamente assim: [reação: ${emojis[0]}]. Só valem os emojis desta lista. Para mandar só a reação, responda apenas essa linha.`
+      : ''
+  }${
+    voice
+      ? `\n\nMensagem de voz: você pode responder em áudio, na voz do dono. Sem marcar nada, quem manda áudio recebe áudio e quem escreve recebe texto. Só quando as instruções ou um pedido do dono mandarem outra coisa, termine a resposta com uma linha exatamente assim: ${SPEAK} para mandar em áudio, ou ${WRITE} para mandar escrito. Em áudio vai uma mensagem só, de até ${voice} caracteres, escrita como se fala: sem lista, link, emoji nem abreviação.`
       : ''
   }${
     catalog.length
@@ -236,6 +254,16 @@ export function splitReaction(reply: string, allowed: string[]): { text: string;
   const marker = /\[rea[çc][ãa]o:\s*([^\]\n]*)\]/gi
   const asked = [...reply.matchAll(marker)].map((m) => bare(m[1]!))
   return { text: reply.replace(marker, '').trim(), emoji: allowed.find((e) => asked.includes(bare(e))) }
+}
+
+/**
+ * Separa o texto do marcador de formato: `[voz]` pede mensagem de voz, `[texto]` pede resposta escrita. Sem
+ * marcador, `voice` fica indefinido e vale o padrão de quem chama. O marcador some sempre: nunca vai ao contato.
+ */
+export function splitVoice(reply: string): { text: string; voice?: boolean } {
+  const marker = /\[(voz|texto)\]/gi
+  const asked = [...reply.matchAll(marker)].map((m) => m[1]!.toLowerCase())
+  return { text: reply.replace(marker, '').trim(), ...(asked.length ? { voice: asked.at(-1) === 'voz' } : {}) }
 }
 
 /** `[sem resposta]` sozinho = o agente decidiu não responder. Junto de um texto, o marcador some e o texto vai. */
@@ -342,11 +370,17 @@ export function makeAgentRunner(d: Deps) {
   }
 
   /**
-   * Envia à conversa o que o agente decidiu: reação e voz (só em resposta a `lastId`), imagem e as partes do texto.
-   * O que sai vai sendo posto em `out`, na ordem: se um envio falhar no meio, quem chama sabe o que já foi.
-   * O primeiro envio já foi contado nos limites por quem chama.
+   * Envia à conversa o que o agente decidiu: reação (à mensagem `lastId`), imagem e as partes do texto; com `voice`,
+   * resposta de uma parte só e curta sai como mensagem de voz. O que sai vai sendo posto em `out`, na ordem: se um
+   * envio falhar no meio, quem chama sabe o que já foi. O primeiro envio já foi contado nos limites por quem chama.
    */
-  async function deliver(chat: string, agent: Agent, text: string, image?: string, emoji?: string, lastId?: string, out: string[] = []): Promise<string[]> {
+  async function deliver(
+    chat: string,
+    agent: Agent,
+    text: string,
+    { image, emoji, lastId, voice }: { image?: string; emoji?: string; lastId?: string; voice?: boolean } = {},
+    out: string[] = [],
+  ): Promise<string[]> {
     const parts = splitParts(text.slice(0, MAX_REPLY_CHARS))
     sending.add(chat)
     try {
@@ -371,12 +405,12 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
-      if (lastId && parts.length === 1 && d.voice && parts[0]!.length <= d.voice.maxChars && d.voice.wasAudio(lastId)) {
+      if (voice && parts.length === 1 && d.voice && parts[0]!.length <= d.voice.maxChars) {
         try {
           track(await d.voice.send(chat, parts[0]!, agent.nome))
           out.push(parts.shift()!)
         } catch (e) {
-          logger.error(e) // servidor de voz fora ou lento demais: a resposta segue em texto
+          logger.error(e) // servidor de voz fora, lento demais ou sem a voz: a resposta segue em texto
         }
       }
       // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
@@ -435,10 +469,12 @@ export function makeAgentRunner(d: Deps) {
       // Reação: só com os emojis que o dono usa nesta conversa, se ele tem o hábito, e nunca em duas vezes seguidas.
       const habit = !quiet && d.reactions ? d.reactions.habit([chat, alts.get(chat) ?? chat]) : undefined
       const emojis = habit && habit.vezes >= MIN_OWNER_REACTIONS && !reactedLastTurn(history) ? habit.emojis : []
-      const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(), agora(now()), emojis), history, agent)
+      const speaks = !quiet && d.voice ? d.voice.maxChars : 0
+      const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(), agora(now()), emojis, speaks), history, agent)
       const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
       const reacted = splitReaction(stripReactionLabels(answer.texto), emojis)
-      const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(reacted.text), catalog)
+      const voiced = splitVoice(reacted.text)
+      const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(voiced.text), catalog)
       const emoji = quiet ? undefined : reacted.emoji
       // O silencioso não escreve para o contato nem como "destino": vale para os dois endereços dele.
       const extras = extraSends(agent, answer.enviar, targets()).filter((e) => !quiet || (e.jid !== chat && e.jid !== alts.get(chat)))
@@ -468,7 +504,9 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       if (!text && !image && !emoji) return
-      await deliver(chat, agent, text, image, emoji, lastId)
+      // Em voz quando as instruções do dono mandaram; sem marcador, áudio recebe áudio e texto recebe texto.
+      const voice = !!speaks && (voiced.voice ?? d.voice!.wasAudio(lastId))
+      await deliver(chat, agent, text, { image, emoji, lastId, voice })
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
     } finally {
@@ -527,14 +565,16 @@ export function makeAgentRunner(d: Deps) {
         const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
         // O motor exige que a conversa termine em mensagem recebida; o que o dono pediu vai no prompt, nunca aqui.
         const order: StoredMessage = { id: 'pedido-do-dono', deMim: 0, remetente: chat, nome: null, ts: Math.floor(now() / 1000), texto: OWNER_ORDER }
-        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(), agora(now())) + orderPrompt(pedido), [...history, order], agent)
+        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(), agora(now()), [], d.voice?.maxChars ?? 0) + orderPrompt(pedido), [...history, order], agent)
         // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
         if (typeof raw === 'object' && raw.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
         const answer = typeof raw === 'string' ? raw : (raw?.texto ?? '')
-        const { text, image } = splitImage(splitSilence(splitReaction(stripReactionLabels(answer), []).text), catalog)
+        const voiced = splitVoice(splitReaction(stripReactionLabels(answer), []).text)
+        const { text, image } = splitImage(splitSilence(voiced.text), catalog)
         if (!text && !image) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
         markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
-        await deliver(chat, agent, text, image, undefined, undefined, mensagens)
+        // Não há áudio a responder: só vai em voz se o dono pediu (no pedido ou nas instruções do agente).
+        await deliver(chat, agent, text, { image, voice: voiced.voice === true }, mensagens)
         return mensagens.length ? done() : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
       } catch (e) {
         logger.error(e)

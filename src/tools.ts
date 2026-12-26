@@ -8,6 +8,7 @@ import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { activeShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, matchGroups, pauseKey, publishStatus, removeStatus, saveAgent, serverTargets, setAgentActive, statuses, statusShape } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
+import { isVoiceFile, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
@@ -81,7 +82,13 @@ export function buildServer(): McpServer {
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
-          voz: { ligada: !!(config.ttsUrl && config.ttsVoice), voz: config.ttsVoice || null },
+          voz: {
+            ligada: voiceOn(),
+            servidor: voiceOn() ? config.ttsUrl : null,
+            voz: isVoiceFile() ? null : config.ttsVoice || null,
+            arquivoDeVoz: isVoiceFile() ? voiceFilePath() : null,
+            segundosDeEspera: config.ttsTimeoutSeconds,
+          },
           retencaoDeMensagensEmDias: config.retentionDays,
           maximoDeImagensNoCatalogo: config.maxImages,
           senhaHttpDefinida: !!config.httpToken,

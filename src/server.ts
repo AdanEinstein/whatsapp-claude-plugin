@@ -13,7 +13,7 @@ import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig,
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
-import { synthesize } from './voice.ts'
+import { isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
 import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
@@ -28,6 +28,10 @@ if (config.agentEnabled) {
   const viaCli = config.agentEngine === 'claude'
   if (config.agentMcpConfig && !existsSync(config.agentMcpConfig))
     logger.warn(`WHATSAPP_AGENT_MCP_CONFIG aponta para ${config.agentMcpConfig}, que não existe: agentes com ferramentas vão falhar`)
+  if (isVoiceFile() && !existsSync(voiceFilePath()))
+    logger.warn(`WHATSAPP_TTS_VOICE aponta para ${voiceFilePath()}, que não existe: as respostas vão em texto`)
+  // O id que o servidor de fala deu à voz do arquivo fica no banco: ela é importada uma vez, não a cada subida.
+  const voiceId = makeVoiceId({ get: () => store.setting('ttsVoiceImport'), set: (value) => store.setSetting('ttsVoiceImport', value) })
   const runner = makeAgentRunner({
     // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
     agents: () => (autonomousOn(store) ? store.agents() : []),
@@ -61,14 +65,13 @@ if (config.agentEnabled) {
         return sendImage(chat, loaded.image, loaded.mime, caption, via)
       },
     },
-    voice:
-      config.ttsUrl && config.ttsVoice
-        ? {
-            wasAudio,
-            send: async (chat, text, via) => sendVoice(chat, await synthesize(text), text, via),
-            maxChars: 500,
-          }
-        : undefined,
+    voice: voiceOn()
+      ? {
+          wasAudio,
+          send: async (chat, text, via) => sendVoice(chat, await synthesize(text, await voiceId()), text, via),
+          maxChars: 500,
+        }
+      : undefined,
   })
   // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
   const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
