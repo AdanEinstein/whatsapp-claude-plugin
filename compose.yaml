@@ -24,13 +24,35 @@ services:
       # Sem chave de API: CLAUDE_CLI=1 no build e o token de `claude setup-token` aqui (README).
       WHATSAPP_AGENT_ENGINE: ${WHATSAPP_AGENT_ENGINE:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      # Respostas em voz (README): servidor de fala com GPU, ex. VoiceStudio.
+      # Respostas em voz (README): WHATSAPP_TTS_VOICE é o nome de uma voz salva no VoiceStudio ou o caminho,
+      # dentro do contêiner, de um arquivo .ovsvoice (ex. /data/voz.ovsvoice). Com o perfil `voz` abaixo,
+      # WHATSAPP_TTS_URL=http://voicestudio:3900.
       WHATSAPP_TTS_URL: ${WHATSAPP_TTS_URL:-}
       WHATSAPP_TTS_VOICE: ${WHATSAPP_TTS_VOICE:-}
       WHATSAPP_TTS_API_KEY: ${WHATSAPP_TTS_API_KEY:-}
+      WHATSAPP_TTS_TIMEOUT_SECONDS: ${WHATSAPP_TTS_TIMEOUT_SECONDS:-}
       TZ: ${TZ:-America/Sao_Paulo} # o horário dos agentes usa o fuso do servidor
     volumes: [whatsapp-data:/data] # sessão pareada e mensagens: sobrevive a restart e rebuild
 
+  # Opcional: o VoiceStudio na mesma máquina, para as respostas em voz. Só sobe com
+  # `docker compose --profile voz up -d`. Assim roda na CPU (a fala leva minutos); com placa NVIDIA
+  # e o NVIDIA Container Toolkit, descomente `gpus: all`. A chave é obrigatória: é com ela que este
+  # servidor importa o arquivo de voz. Na primeira subida ele baixa alguns GB de modelos.
+  voicestudio:
+    profiles: [voz]
+    image: ghcr.io/voicestudio-labs/voicestudio:stable
+    restart: unless-stopped
+    # gpus: all
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    ports: ["127.0.0.1:3900:3900"] # a interface do VoiceStudio, só nesta máquina
+    environment:
+      OMNIVOICE_API_KEY: ${WHATSAPP_TTS_API_KEY:-}
+      OMNIVOICE_DATA_DIR: /app/omnivoice_data
+    volumes: [voicestudio-data:/app/omnivoice_data] # vozes e modelos baixados
+
 volumes:
+  voicestudio-data:
   whatsapp-data:
     name: whatsapp-data # nome fixo: o mesmo volume de quem subiu com `docker run`, sem novo QR

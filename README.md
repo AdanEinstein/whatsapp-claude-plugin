@@ -48,7 +48,9 @@ seu, com Docker.
   terceiros, e respondidos como qualquer mensagem.
 - **Manda imagens.** Cardápio, tabela de preços, foto da fachada: você guarda no catálogo e o
   atendente envia a certa quando o cliente pede. Dá para puxar do seu Google Drive.
-- **Responde com a sua voz** (opcional, exige uma máquina com placa de vídeo).
+- **Responde em áudio, com a sua voz.** Exporte a sua voz clonada do VoiceStudio (arquivo
+  `.ovsvoice`), aponte o plugin para ela e o atendente responde com mensagem de voz. Com placa de
+  vídeo sai em segundos; sem, funciona igual, mais devagar.
 - **Vários atendentes, cada um com o seu público.** Um geral para todo mundo e outro só para
   alguns contatos, cada qual com instruções, horário, modelo e custo próprios.
 - **Chama você quando precisa.** Se você liberar, o atendente avisa no seu número ou num grupo
@@ -126,6 +128,8 @@ Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo
    - **Chave da Claude API**: opcional.
    - **Destinos dos agentes** e **MCPs dos agentes**: opcionais, só para o
      [agente aberto](#agente-aberto-tools-e-outros-destinos).
+   - **Voz para responder em áudio**: opcional, o arquivo `.ovsvoice` do VoiceStudio. Veja
+     [respostas em voz](#respostas-em-voz).
 
    Para rever ou mudar depois, peça ao Claude "como está a configuração do WhatsApp?": a skill
    `whatsapp-config` mostra o que está valendo e diz onde alterar.
@@ -303,6 +307,11 @@ uma mensagem de teste e libera. Diga nas instruções em que situação avisar. 
 "agente, avisa o João que o pedido chegou". Quem escreve é o atendente que tem o João na lista de
 contatos; você recebe de volta o texto enviado. Veja
 [atendente automático](#atendente-automático).
+
+**Dá para ele responder em áudio, com a minha voz?** Sim. Exporte a voz clonada do VoiceStudio
+(arquivo `.ovsvoice`) e aponte o plugin para ela. Por padrão ele responde em áudio a quem manda
+áudio; para responder sempre em áudio, escreva isso nas instruções do atendente. Não precisa de
+placa de vídeo, só demora mais sem ela. Veja [respostas em voz](#respostas-em-voz).
 
 **Dá para ele só me avisar, sem responder ao contato?** Sim: é o atendente silencioso. Ele lê as
 mensagens daquele contato, nunca escreve para ele e avisa você no destino liberado quando as
@@ -617,28 +626,91 @@ o agente responde ao que foi entendido.
 
 #### Respostas em voz
 
-Quando o cliente manda áudio, o agente pode responder com mensagem de voz, na voz que você
-escolher. A fala é gerada por um servidor compatível com a API de fala da OpenAI
-(`POST /v1/audio/speech`), como o [VoiceStudio](https://github.com/VoiceStudio-Labs/VoiceStudio)
-com uma voz clonada salva nele. Sem as duas variáveis abaixo, tudo segue em texto.
+O agente pode responder com mensagem de voz, numa voz clonada. Quem gera a fala é o
+[VoiceStudio](https://github.com/VoiceStudio-Labs/VoiceStudio), na sua máquina ou em outra, com
+placa de vídeo ou só na CPU: este servidor manda o texto para ele (`POST /v1/audio/speech`),
+recebe o áudio e o envia como mensagem de voz. Sem voz configurada, tudo segue em texto.
+
+**Como ligar**
+
+1. No VoiceStudio, abra a voz e use **Export persona**. Sai um arquivo `Nome da voz.ovsvoice`.
+   Deixe marcado "Include voice clip", para a voz sair fiel.
+2. Diga ao plugin onde está o arquivo:
+   - **Plugin local**: na configuração do plugin, campo **Voz para responder em áudio**, escreva o
+     caminho do arquivo (ex. `~/vozes/Minha Voz.ovsvoice`). Deixe o VoiceStudio aberto: o plugin
+     fala com ele em `http://127.0.0.1:3900`.
+   - **Docker**: veja [abaixo](#voz-no-docker).
+3. Reinicie. Na primeira resposta em áudio o servidor importa o arquivo no VoiceStudio sozinho e
+   guarda qual voz é. Se você exportar a voz de novo, ou apagá-la no VoiceStudio, ele importa outra vez.
+
+A voz já está salva no VoiceStudio que o plugin alcança? Dispensa o arquivo: escreva o nome dela
+no mesmo campo.
+
+**Quando ele responde em áudio**
+
+- Por padrão, quem manda áudio recebe áudio e quem escreve recebe texto. Para o agente saber que
+  a mensagem era áudio, a [transcrição](#áudios) precisa estar ligada.
+- Para mudar, escreva nas instruções do atendente: "responda sempre em áudio", "nunca responda em
+  áudio", "explique o caminho em áudio". Pelo WhatsApp: `agente, faz o atendente loja responder
+  sempre em áudio`.
+- No [envio a seu pedido](#atendente-automático): `agente, manda um áudio pro João avisando que o
+  pedido chegou`.
+- Em áudio vai uma mensagem só, de até 500 caracteres. Resposta mais longa, ou dividida em várias
+  mensagens, sai escrita.
+
+**Com ou sem placa de vídeo**
+
+Com placa de vídeo a fala sai em segundos. Só na CPU funciona igual, mais devagar: pode levar
+minutos por resposta, e o contato vê "digitando" enquanto isso. Passou de
+`WHATSAPP_TTS_TIMEOUT_SECONDS` (5 minutos), a resposta sai em texto; numa CPU lenta, aumente (o
+VoiceStudio desiste por conta própria aos 10 minutos). Servidor de voz fechado, sem a voz ou com
+erro: a resposta também sai em texto, nunca fica sem resposta.
 
 | Variável | Padrão | Função |
 |---|---|---|
-| `WHATSAPP_TTS_URL` | ausente | Endereço do servidor de voz, ex. `http://minha-gpu:3900`. |
-| `WHATSAPP_TTS_VOICE` | ausente | Nome ou id da voz salva nesse servidor. |
-| `WHATSAPP_TTS_API_KEY` | ausente | Chave do servidor, enviada como `Authorization: Bearer`. |
+| `WHATSAPP_TTS_VOICE` | ausente | Caminho de um arquivo `.ovsvoice` (ou do antigo `.omnivoice`), ou o nome ou id de uma voz já salva no servidor. Ausente = só texto. |
+| `WHATSAPP_TTS_URL` | `http://127.0.0.1:3900` | Endereço do servidor de voz, ex. `http://minha-gpu:3900`. |
+| `WHATSAPP_TTS_API_KEY` | ausente | Chave do servidor (`OMNIVOICE_API_KEY` no VoiceStudio), enviada como `Authorization: Bearer`. Na mesma máquina não precisa; em outra máquina ou no Docker, sim. |
 | `WHATSAPP_TTS_MODEL` | ausente | Motor de fala, se o servidor tiver mais de um. |
 | `WHATSAPP_TTS_LANG` | `pt` | Idioma da fala. |
-| `WHATSAPP_TTS_TIMEOUT_SECONDS` | `120` | Passou disso, a resposta vai em texto. |
+| `WHATSAPP_TTS_TIMEOUT_SECONDS` | `300` | Passou disso, a resposta vai em texto. |
 
-- **Precisa de GPU no servidor de voz.** Em CPU, a clonagem com qualidade leva minutos por frase.
-  No VoiceStudio: importe o `.ovsvoice` na máquina com GPU e libere o acesso em
-  `voicestudio sharing`.
-- Só responde em voz a quem mandou áudio, e só respostas de até 500 caracteres. Texto recebe texto.
-- Servidor de voz fora do ar ou lento: a resposta sai em texto, nunca fica sem resposta.
-- Requer a transcrição de áudios ligada (é ela que sabe que a mensagem era áudio).
-- O cliente ouve uma voz sintética parecida com a sua. Faça o agente se apresentar como assistente
+No plugin local, os três primeiros têm campo na configuração (**Voz para responder em áudio**,
+**Servidor de voz**, **Chave do servidor de voz**).
+
+<a id="voz-no-docker"></a>
+**Voz no Docker.** O `compose.yaml` traz o VoiceStudio como serviço opcional (perfil `voz`), na
+CPU; com placa NVIDIA e o NVIDIA Container Toolkit, descomente `gpus: all` nele.
+
+1. No `.env`:
+
+   ```
+   WHATSAPP_TTS_URL=http://voicestudio:3900
+   WHATSAPP_TTS_VOICE=/data/voz.ovsvoice
+   WHATSAPP_TTS_API_KEY=uma-chave-longa   # ex.: openssl rand -hex 32
+   ```
+
+2. Suba com o perfil e copie o arquivo de voz para o volume:
+
+   ```bash
+   docker compose --profile voz up -d
+   ```
+
+   ```bash
+   docker compose cp "Minha Voz.ovsvoice" whatsapp:/data/voz.ovsvoice
+   ```
+
+3. Abra `http://localhost:3900` e entre com a chave. Na primeira subida o VoiceStudio baixa alguns
+   GB de modelos (`docker compose logs -f voicestudio`). Depois, `docker compose restart whatsapp`.
+
+A chave é obrigatória aqui: sem ela o VoiceStudio não aceita a importação do arquivo vinda de outro
+contêiner. Um VoiceStudio em outra máquina funciona igual, com o endereço e a chave dele.
+
+- Só outro servidor compatível com a API de fala da OpenAI, sem ser o VoiceStudio? Funciona com o
+  nome da voz em `WHATSAPP_TTS_VOICE`; importar arquivo `.ovsvoice` é só do VoiceStudio.
+- O contato ouve uma voz sintética parecida com a sua. Faça o agente se apresentar como assistente
   automático, e confira se a licença da voz e do motor permite uso comercial.
+- O arquivo `.ovsvoice` carrega a gravação da sua voz: guarde como guarda uma senha.
 
 ### Armazenamento
 
@@ -757,7 +829,7 @@ src/
   claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
   cleanup.ts      faxina diária: retenção de mensagens, corte de log, sobras
   transcribe.ts   áudio para texto com ffmpeg + whisper.cpp, local
-  voice.ts        texto para mensagem de voz, via servidor de fala externo
+  voice.ts        texto para mensagem de voz, via VoiceStudio; importa o arquivo de voz .ovsvoice
 test/          unit.test.ts, smoke.test.ts
 skills/        skills whatsapp-reply, whatsapp-agents e whatsapp-config
 assets/logo/   logo, ícone e guia de uso (assets/logo/README.md)

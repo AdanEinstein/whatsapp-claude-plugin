@@ -56,6 +56,16 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 | Destinos dos agentes | `WHATSAPP_AGENT_DESTINOS` | Números ou JIDs para onde um agente pode escrever além do cliente. |
 | MCPs dos agentes | `WHATSAPP_AGENT_MCP_CONFIG` | Caminho de um arquivo JSON de servidores MCP. |
 | Pausa quando você responde | `WHATSAPP_AGENT_PAUSE_MINUTES` | Minutos que o agente fica fora da conversa depois que o dono responde. Inteiro a partir de 1; vazio = 30. Valor inválido impede o servidor de subir. |
+| Voz para responder em áudio | `WHATSAPP_TTS_VOICE` | Caminho de um arquivo `.ovsvoice` exportado do VoiceStudio, ou o nome de uma voz já salva nele. Vazio = só texto. |
+| Servidor de voz | `WHATSAPP_TTS_URL` | Endereço do VoiceStudio. Vazio = o desta máquina, `http://127.0.0.1:3900`. |
+| Chave do servidor de voz | `WHATSAPP_TTS_API_KEY` | Só quando o VoiceStudio está em outra máquina ou no Docker. |
+
+**Voz que não sai.** `whatsapp_config` mostra `voz.ligada`, o `servidor` e o `arquivoDeVoz`. Ligada
+e mesmo assim a resposta vem em texto: o VoiceStudio precisa estar aberto e alcançável nesse
+endereço, o arquivo precisa existir nesse caminho, e a fala pode ter passado do tempo de espera
+(`segundosDeEspera`; sem placa de vídeo leva minutos). O motivo exato fica no log do servidor. Por
+padrão só quem manda áudio recebe áudio; para responder sempre em áudio, isso vai nas instruções
+do agente (skill `whatsapp-agents`).
 
 ## Demais variáveis (sem campo no plugin local; valem no modo 24 horas)
 
@@ -70,7 +80,7 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 | `WHATSAPP_RETENTION_DAYS` | `30` | Dias que o texto das mensagens fica guardado. |
 | `WHATSAPP_MAX_IMAGES` | `50` | Tamanho do catálogo de imagens. |
 | `WHATSAPP_WHISPER_MODEL` | vazio | Caminho do modelo de transcrição. Vazio = áudio não é entendido. |
-| `WHATSAPP_TTS_URL`, `WHATSAPP_TTS_VOICE` | vazios | Servidor e voz para responder em áudio. |
+| `WHATSAPP_TTS_TIMEOUT_SECONDS` | `300` | Espera pela fala; passou disso, a resposta vai em texto. |
 | `TZ` | do sistema | Fuso usado no `horario` dos agentes. |
 
 Número, limite ou valor que não esteja nestas tabelas: diga que não sabe e aponte o README; não

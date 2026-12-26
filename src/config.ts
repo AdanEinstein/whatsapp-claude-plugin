@@ -52,13 +52,16 @@ export const config = {
   maxImages: positiveInt('WHATSAPP_MAX_IMAGES', 50),
   /** Pasta de onde `send_image` pode ler arquivos. Vazia = qualquer caminho (só faz sentido local). */
   mediaDir: env.WHATSAPP_MEDIA_DIR ?? (env.PORT ? join(env.WHATSAPP_DATA_DIR || 'data', 'media') : ''),
-  /** Servidor de fala compatível com OpenAI (ex.: http://gpu:3900 do VoiceStudio). Vazio = só texto. */
-  ttsUrl: env.WHATSAPP_TTS_URL ?? '',
-  /** Nome ou id da voz salva nesse servidor. */
-  ttsVoice: env.WHATSAPP_TTS_VOICE ?? '',
+  /** Servidor de fala compatível com OpenAI. Padrão: o VoiceStudio desta máquina. Só é usado com uma voz definida. */
+  ttsUrl: env.WHATSAPP_TTS_URL || 'http://127.0.0.1:3900',
+  /**
+   * A voz das respostas em áudio: nome ou id de uma voz salva nesse servidor, ou o caminho de um arquivo
+   * `.ovsvoice` exportado do VoiceStudio, que é importado lá no primeiro uso. Vazio = só texto.
+   */
+  ttsVoice: (env.WHATSAPP_TTS_VOICE ?? '').trim(),
   ttsApiKey: env.WHATSAPP_TTS_API_KEY ?? '',
   ttsModel: env.WHATSAPP_TTS_MODEL ?? '',
   ttsLang: env.WHATSAPP_TTS_LANG || 'pt',
-  /** Passou disso, a resposta vai em texto. */
-  ttsTimeoutSeconds: positiveInt('WHATSAPP_TTS_TIMEOUT_SECONDS', 120),
+  /** Passou disso, a resposta vai em texto. Folgado de propósito: sem placa de vídeo a fala leva minutos. */
+  ttsTimeoutSeconds: positiveInt('WHATSAPP_TTS_TIMEOUT_SECONDS', 300),
 } as const
