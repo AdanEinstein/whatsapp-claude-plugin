@@ -41,6 +41,11 @@ function preencher(m: Mundo, quantas: number, cada: number, contatos = NOMES.len
     m.store.recordActivity({ ts: agora - 2 * MINUTO - i * cada * MINUTO, chat: i % 23 === 7 ? '187654321098765@lid' : numero((i * 7) % contatos), agent: outcome === 'fora_do_escopo' ? '' : agenteDe(i), outcome, reason, detail })
   }
 }
+/** Conversas com algo sem resposta, como no servidor de verdade; o texto fica no banco de exemplo e a rota não o mostra. */
+function esperar(m: Mundo, quais: number[]): void {
+  for (const i of quais) m.store.save({ key: { remoteJid: numero(i), id: `espera-${i}` }, message: { conversation: 'exemplo' }, messageTimestamp: Math.floor(Date.now() / 1000) }, true)
+  m.pedemODono = quais.length
+}
 const agora = (m: Mundo, chat: string, outcome: Outcome, reason = '', detail = '') => {
   const e: ActivityEntry = { ts: Date.now(), chat, agent: outcome === 'fora_do_escopo' ? '' : 'padaria', outcome, reason, detail }
   m.store.recordActivity(e)
@@ -52,12 +57,13 @@ export const cenarios: Cenarios = {
   'atividade-dia': (m) => {
     comContatos(m)
     preencher(m, 40, 31)
-    m.pedemODono = 2
+    esperar(m, [0, 11])
   },
   // Uma linha nova a cada 5 s, e uma "sem resposta" que vira "respondida".
   'atividade-ao-vivo': (m) => {
     comContatos(m)
     preencher(m, 24, 31)
+    esperar(m, [1])
     agora(m, numero(1), 'sem_resposta', 'erro_motor', 'O modelo demorou demais e a resposta foi cancelada.')
     const [linha] = m.store.activity(1)
     // O servidor de hoje grava a resposta em outra linha; a troca na mesma linha é só daqui, e some ao recarregar.
@@ -74,7 +80,7 @@ export const cenarios: Cenarios = {
     preencher(m, 300, 17, 17)
     m.store.recordActivity({ ts: Date.now(), chat: numero(0), agent: 'atendimento-da-padaria-do-bairro-aos-sabados', outcome: 'sem_resposta', reason: 'erro_motor', detail: 'Claude Code não encontrado neste servidor (comando "claude"). Instale-o ou defina a chave da Claude API.' })
     setChatPause(m.store, numero(0), true, 20 * 24 * 60)
-    m.pedemODono = 1_284
+    esperar(m, [0, 1, 2, 3, 4, 5])
   },
   pausas: (m) => {
     comContatos(m)

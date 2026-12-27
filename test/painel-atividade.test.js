@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { duracao, enderecoDoFiltro, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { duracao, enderecoDoFiltro, juntar, lerFiltro, lerMinutos, letreiroDa, listarNomes, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -15,7 +15,7 @@ test('atividade: cada situação cabe em 14 palhetas; a que ninguém conhece cai
     assert.equal(lerFiltro(enderecoDoFiltro(situacao).split('=')[1]), situacao)
   }
   assert.deepEqual(letreiroDa({ situacao: 'novidade' }), { texto: 'Outra situação', tom: undefined })
-  assert.deepEqual([letreiroDa({ situacao: 'sem_resposta' }).tom, letreiroDa({ situacao: 'sem_resposta', respondidaDepois: true }).tom], ['ambar', undefined])
+  assert.deepEqual([letreiroDa({ situacao: 'sem_resposta' }).tom, letreiroDa({ situacao: 'sem_resposta' }, false).tom, letreiroDa({ situacao: 'calado' }, false).tom], ['ambar', undefined, 'apagado'])
   for (const ruim of [undefined, null, '', 'toString', 'outra']) assert.equal(lerFiltro(ruim), '')
 })
 
@@ -38,13 +38,15 @@ test('atividade: motivos com detalhe, sem detalhe e desconhecidos', () => {
   assert.equal(m('respondida', '', ''), '', 'resposta comum não precisa de motivo')
   assert.equal(m('respondida', '', 'avisou em 1 destino'), 'Avisou em 1 destino.')
   assert.equal(m('calado', 'coisa_nova', 'x'), 'O servidor não explicou o motivo.')
-  assert.match(motivoDa({ situacao: 'sem_resposta', motivo: 'erro_envio', respondidaDepois: true }), /falhou\. O agente respondeu nesta conversa depois disso\.$/)
+  assert.match(motivoDa({ situacao: 'sem_resposta', motivo: 'erro_envio' }, false), /falhou\. Esta conversa já não espera você\.$/)
 })
 
 test('atividade: o contato é o nome, o número ou um texto neutro; identificador do WhatsApp não passa por telefone', () => {
   assert.equal(quemE('Ana', ['77@lid']), 'Ana')
   assert.equal(quemE(null, ['123456789012345@lid', '5511900000001@s.whatsapp.net']), '+55 11 90000-0001')
   assert.equal(quemE(null, ['123456789012345@lid']), 'Contato sem nome (final 2345)')
+  assert.equal(quemE(null, ['120363000000004321@g.us']), 'Grupo sem nome (final 4321)')
+  assert.deepEqual([[], ['Ana'], ['Ana', 'Bia'], ['Ana', 'Bia', 'Caio'], ['Ana', 'Bia', 'Caio', 'Duda']].map((n) => listarNomes(n)), ['', 'Ana', 'Ana e Bia', 'Ana, Bia e Caio', 'Ana, Bia e mais 2'])
 })
 
 test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {
@@ -67,7 +69,8 @@ test('pausa: "até amanhã às 8h" em minutos, no fuso do servidor', () => {
 })
 
 test('pausa: os minutos digitados e a duração por extenso', () => {
-  assert.deepEqual(['45', ' 1 ', '43200', '0', '43201', '1,5', '', 'dez', '-3'].map(lerMinutos), [45, 1, 43_200, undefined, undefined, undefined, undefined, undefined, undefined])
+  assert.deepEqual(['45', ' 1 ', '43200', '0', '43201', '1,5', '', 'dez', '-3'].map((t) => lerMinutos(t)), [45, 1, 43_200, undefined, undefined, undefined, undefined, undefined, undefined])
+  assert.deepEqual([lerMinutos('3', 'dias'), lerMinutos('2', 'horas'), lerMinutos('31', 'dias')], [4_320, 120, undefined])
   assert.deepEqual([1, 30, 60, 90, 120].map(duracao), ['1 minuto', '30 minutos', '1 hora', '1 hora e 30 minutos', '2 horas'])
 })
 

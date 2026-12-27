@@ -6363,7 +6363,7 @@ test('painel atividade: exige sessão, só lê, e a linha tem uma lista fechada 
   const [status, body] = await api('GET', '/api/atividade')
   assert.deepEqual([status, body], [
     200,
-    { linhas: [{ id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32', respondidaDepois: false }], proximo: null },
+    { linhas: [{ id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32' }], proximo: null, esperam: [{ chat, enderecos: [chat, '77@lid'], nome: 'Ana' }] },
   ])
   assert.equal(store.unreadChats().length, 1, 'olhar a atividade não marca nada como lido')
   for (const query of ['situacao=outra', 'limite=0', 'limite=201', 'antes=ontem', 'texto=1']) assert.equal((await api('GET', `/api/atividade?${query}`))[0], 400, query)
@@ -6388,22 +6388,16 @@ test('painel atividade: pagina pelo horário, filtra por situação e a linha re
   assert.deepEqual([primeira.linhas[0].id, segunda.linhas[0].id, segunda.proximo], [1, 5, null])
 })
 
-test('painel atividade: o erro cru do motor não sai, e a conversa respondida depois é dita', async (t) => {
+test('painel atividade: o erro cru do motor não sai, e o conhecido sai', async (t) => {
   const { api, store, raw } = await openData(t)
-  store.saveContact({ id: '5511900000002@s.whatsapp.net', lid: '88@lid', name: 'Bia' })
   store.recordActivity(decisao({ ts: 1, chat: '5511900000002@s.whatsapp.net', outcome: 'sem_resposta', reason: 'erro_envio', detail: '1 anexo não saiu; Erro do motor: falhou ao enviar "segredo"' }))
   store.recordActivity(decisao({ ts: 2, outcome: 'sem_resposta', reason: 'erro_motor', detail: 'O modelo demorou demais e a resposta foi cancelada.' }))
-  store.recordActivity(decisao({ ts: 3, chat: '88@lid' }))
   const [, { linhas }] = await api('GET', '/api/atividade')
-  assert.deepEqual(linhas.map((l: { detalhe: string; respondidaDepois: boolean }) => [l.detalhe, l.respondidaDepois]), [
-    ['', false],
-    ['O modelo demorou demais e a resposta foi cancelada.', false],
-    ['1 anexo não saiu', true],
-  ])
+  assert.deepEqual(linhas.map((l: { detalhe: string }) => l.detalhe), ['O modelo demorou demais e a resposta foi cancelada.', '1 anexo não saiu'])
   assert.doesNotMatch(raw.join(), /segredo/)
 })
 
-test('painel atividade: a aba aberta recebe a decisão nova, a repetida e a pausa que mudou, e nada do que já havia', async (t) => {
+test('painel atividade: a aba aberta recebe a decisão nova, a repetida, a pausa e quem passou a esperar, e nada do que já havia', async (t) => {
   const { store, own, origin } = await openData(t)
   store.recordActivity(decisao({ ts: 1_000, outcome: 'calado', reason: 'instrucoes' }))
   const events = await openEvents(origin, own.cookie)
@@ -6412,8 +6406,10 @@ test('painel atividade: a aba aberta recebe a decisão nova, a repetida e a paus
   store.recordActivity(decisao({ ts: 2_000, outcome: 'calado', reason: 'instrucoes' }))
   store.recordActivity(decisao({ ts: 3_000, chat: '5511900000002@s.whatsapp.net' }))
   setChatPause(store, '5511900000002', true, 30)
-  const [repetida, nova, pausas] = [await events.next(), await events.next(), await events.next()]
+  store.save({ key: { remoteJid: '5511900000003@s.whatsapp.net', id: 'm1' }, message: { conversation: 'texto da conversa' }, messageTimestamp: 1 }, true)
+  const [repetida, nova, pausas, esperam] = [await events.next(), await events.next(), await events.next(), await events.next()]
   assert.deepEqual([repetida?.type, repetida?.data.id, repetida?.data.ts], ['atividade', 1, 2_000])
   assert.deepEqual([nova?.type, nova?.data.id, nova?.data.situacao], ['atividade', 2, 'respondida'])
   assert.deepEqual([pausas?.type, pausas?.data[0].chat], ['pausas', '5511900000002@s.whatsapp.net'])
+  assert.deepEqual([esperam?.type, esperam?.data], ['esperam', [{ chat: '5511900000003@s.whatsapp.net', enderecos: ['5511900000003@s.whatsapp.net'], nome: null }]])
 })

@@ -14,10 +14,10 @@ export const SITUACOES = {
   respondida: { palheta: 'Respondida' },
 }
 
-/** O letreiro de uma linha. Só fica em âmbar a que ainda espera o dono; situação nova no servidor cai num texto neutro. */
-export function letreiroDa({ situacao, respondidaDepois }) {
+/** O letreiro de uma linha. Sem resposta só fica em âmbar enquanto a conversa `espera` o dono; situação nova no servidor cai num texto neutro. */
+export function letreiroDa({ situacao }, espera = true) {
   const s = Object.hasOwn(SITUACOES, situacao) ? SITUACOES[situacao] : { palheta: 'Outra situação' }
-  return { texto: s.palheta, tom: respondidaDepois ? undefined : s.tom }
+  return { texto: s.palheta, tom: s.tom === 'ambar' && !espera ? undefined : s.tom }
 }
 
 /** `sem-resposta`, como no endereço, vira `sem_resposta`; o que não é situação vira '' (todas). */
@@ -60,28 +60,44 @@ const MOTIVOS = {
 }
 
 /** O motivo de uma linha, em uma frase que o dono entende. Resposta comum não tem motivo: devolve ''. */
-export function motivoDa({ situacao, motivo, detalhe = '', respondidaDepois }) {
+export function motivoDa({ situacao, motivo, detalhe = '' }, espera = true) {
   const dito = Object.hasOwn(MOTIVOS, motivo) ? MOTIVOS[motivo] : undefined
   let texto
   if (dito) texto = typeof dito === 'string' ? dito : dito(detalhe)
   else if (situacao === 'avisou_o_dono') texto = `Mandou um aviso${/^\d+ destinos?$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
   else if (situacao === 'respondida' && !motivo) texto = frase(detalhe)
   else texto = 'O servidor não explicou o motivo.'
-  return respondidaDepois ? `${texto} O agente respondeu nesta conversa depois disso.` : texto
+  if (situacao === 'sem_resposta' && !espera) return `${texto} Esta conversa já não espera você.`
+  return motivo.startsWith('limite_') ? `${texto} Você muda esse limite no chat com você mesmo.` : texto
 }
 
 /** Quem é o contato: o nome da agenda; sem nome, o número; sem número, um texto neutro (o identificador do WhatsApp não é telefone). */
 export function quemE(nome, enderecos) {
   if (nome) return nome
   const numero = enderecos.find((e) => e.endsWith('@s.whatsapp.net'))
-  return numero ? formatarConta(numero) : `Contato sem nome (final ${String(enderecos[0] ?? '').split('@')[0].slice(-4)})`
+  if (numero) return formatarConta(numero)
+  const id = String(enderecos[0] ?? '')
+  return `${id.endsWith('@g.us') ? 'Grupo' : 'Contato'} sem nome (final ${id.split('@')[0].slice(-4)})`
 }
 
 /** Até quando a conversa desta linha está em pausa, em ms; 0 se não está. A pausa pode estar em qualquer endereço do contato. */
 export const pausadaAte = (enderecos, pausas, agora = Date.now()) => Math.max(0, ...pausas.filter((p) => p.ate > agora && enderecos.includes(p.chat)).map((p) => p.ate))
 
-const diaDe = (ms, fuso) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: fuso })
-export const horaDe = (ms, fuso) => new Date(ms).toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' })
+/** Quem espera, para dizer numa frase: "Ana, Bia e Caio" ou "Ana, Bia e mais 3". */
+export function listarNomes(nomes, max = 3) {
+  const ditos = nomes.length > max ? [...nomes.slice(0, max - 1), `mais ${nomes.length - max + 1}`] : nomes
+  return ditos.length > 1 ? `${ditos.slice(0, -1).join(', ')} e ${ditos.at(-1)}` : (ditos[0] ?? '')
+}
+
+// Um formatador por fuso, guardado: criar um a cada linha de uma lista longa trava a página.
+const formatos = new Map()
+const formato = (idioma, fuso, partes) => {
+  const chave = `${idioma} ${fuso} ${partes.hour ?? ''}`
+  if (!formatos.has(chave)) formatos.set(chave, new Intl.DateTimeFormat(idioma, { timeZone: fuso, ...partes }))
+  return formatos.get(chave)
+}
+const diaDe = (ms, fuso) => formato('sv-SE', fuso, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms)
+export const horaDe = (ms, fuso) => formato('pt-BR', fuso, { hour: '2-digit', minute: '2-digit' }).format(ms)
 /** O dia seguinte a "2026-12-31": conta no calendário, sem hora nem fuso no meio. */
 const diaSeguinte = (dia) => new Date(Date.parse(`${dia}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
 
@@ -101,9 +117,10 @@ export function minutosAteAmanhaCedo(fuso, agora = Date.now()) {
 }
 
 export const MAX_MINUTOS = 43_200 // 30 dias, o teto do servidor
-/** O que o dono digitou em "quantos minutos"; `undefined` se não vale. */
-export function lerMinutos(texto) {
-  const n = /^\s*\d{1,6}\s*$/.test(texto) ? Number(texto) : 0
+export const UNIDADES = { minutos: 1, horas: 60, dias: 24 * 60 }
+/** O tempo que o dono digitou, em minutos; `undefined` se não vale. */
+export function lerMinutos(texto, unidade = 'minutos') {
+  const n = /^\s*\d{1,6}\s*$/.test(texto) ? Number(texto) * UNIDADES[unidade] : 0
   return n >= 1 && n <= MAX_MINUTOS ? n : undefined
 }
 /** 30 → "30 minutos", 120 → "2 horas", 90 → "1 hora e 30 minutos". */
@@ -115,10 +132,10 @@ export function duracao(minutos) {
 const maisNova = (a, b) => b.ts - a.ts || b.id - a.id
 
 /**
- * Junta uma linha à lista, da mais nova para a mais antiga. A mesma linha (mesmo id) substitui a que havia: situação ou
+ * Junta linhas à lista, da mais nova para a mais antiga. A mesma linha (mesmo id) substitui a que havia: situação ou
  * horário novos, nunca duas vezes. A lista recebida não muda.
  */
-export const juntar = (linhas, nova) => [...linhas.filter((l) => l.id !== nova.id), nova].sort(maisNova)
+export const juntar = (linhas, ...novas) => [...new Map([...linhas, ...novas].map((l) => [l.id, l])).values()].sort(maisNova)
 
 /** As linhas em grupos de um dia, na ordem em que vieram: `[{ chave, titulo, linhas }]`. */
 export function porDia(linhas, fuso, agora = Date.now()) {

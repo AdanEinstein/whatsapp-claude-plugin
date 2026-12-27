@@ -1,16 +1,18 @@
 /* ---- Conversas em pausa ---- */
 
+.sem-pausas:not(:empty) { display: grid; justify-items: start; gap: var(--e3); margin-block-start: var(--e3); }
+.pausas-topo .botao { padding-inline: var(--e4); }
 .pausas-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); }
 .lista-pausas { margin-block-start: var(--e3); }
 .pausa { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; padding-block: var(--e2); }
 .pausa .linha-titulo { align-self: end; }
 .pausa .linha-texto { grid-column: 1; grid-row: 2; align-self: start; }
-.decisao, .pausa, .contato { hyphens: auto; }
 .pausa .botao { grid-column: 2; grid-row: 1 / span 2; }
 .quadro-da-linha { grid-column: 1 / -1; }
 .quadro-da-linha .confirmacao { margin-block: var(--e2); }
 .pausa-tempo { display: grid; gap: var(--e4); }
 .pausa-tempo .campo, .pausas .campo { max-inline-size: 24rem; }
+.tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
 .contatos { margin-block-start: var(--e2); }
 .contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .contato .linha-texto { grid-column: 1; grid-row: 2; }
@@ -23,7 +25,7 @@
 .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) var(--margem-f) var(--e1) var(--margem-i); overflow-x: auto; scrollbar-width: none; }
 .filtro label { position: relative; flex: none; cursor: pointer; }
 .filtro input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
-.filtro span { display: flex; align-items: center; min-height: var(--toque); padding-inline: var(--e4); border: 1px solid var(--rule); border-radius: 3px; }
+.filtro span { display: flex; align-items: center; min-height: var(--toque); padding-inline: var(--e3); border: 1px solid var(--rule); border-radius: 3px; }
 .filtro input:checked + span { border-color: var(--ink); background: var(--ink); color: var(--rail); }
 .filtro input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (hover: hover) { .filtro label:hover input:not(:checked) + span { background: var(--teal-deep); } }
@@ -32,19 +34,23 @@
 
 /* ---- As decisões: tabela de horários, com a situação em palhetas ---- */
 
-.novas { position: sticky; inset-block-start: var(--e3); z-index: 1; display: grid; justify-items: center; block-size: 0; overflow: visible; }
+.novas { position: sticky; inset-block-start: 0; z-index: 1; display: grid; block-size: 0; overflow: visible; }
 .novas .botao { animation: surgir 0.2s var(--ease); }
 .decisoes { container-type: inline-size; margin-block-start: var(--e5); scroll-margin-block-start: var(--e4); outline: none; }
 .dia + .dia { margin-block-start: var(--e6); }
 .dia .lista { margin-block-start: var(--e2); }
-.decisao { --cw: min(0.875rem, calc((100cqi - 4rem) / 14 - 2px)); display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; column-gap: var(--e3); align-items: baseline; padding-block: var(--e3); outline: none; content-visibility: auto; contain-intrinsic-block-size: auto 7rem; }
+.decisao { --cw: min(0.875rem, calc((100cqi - 4rem) / 14 - 2px)); display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; column-gap: var(--e3); align-items: baseline; padding-block: var(--e3); content-visibility: auto; contain-intrinsic-block-size: auto 7rem; }
 .decisao time { font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.quem { display: grid; min-inline-size: 0; }
-.quem .linha-texto { grid-column: 1; grid-row: 2; }
+.quem { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1.125rem; min-inline-size: 0; overflow-x: clip; }
+.quem > * { min-inline-size: 0; }
+/* O ponto separa nome e agente na mesma linha; quando o agente desce, ele cai fora da borda e some. */
+.agente { position: relative; }
+.agente::before { content: "·"; position: absolute; inset-inline-start: -0.6875rem; }
+.rotulo-agente { position: absolute; clip-path: inset(50%); } /* só o leitor de tela; aparece quando há coluna para ele */
 .decisao > .botao { margin-block: -0.75rem; }
 .situacao, .motivo { grid-column: 2 / -1; }
 .situacao { margin-block-start: var(--e1); }
-.motivo { margin-block-start: var(--e2); line-height: 1.4; }
+.motivo { margin-block-start: var(--e1); line-height: 1.4; }
 .decisao > .recado { grid-column: 1 / -1; }
 .decisao:focus-within { content-visibility: visible; } /* senão o anel de foco sai cortado */
 .decisoes a.botao { text-decoration: none; }
@@ -58,7 +64,10 @@
 }
 @container (min-width: 50rem) {
   .decisao { grid-template-columns: 3.25rem minmax(0, 5fr) auto minmax(0, 7fr) 4rem; column-gap: var(--e4); }
-  .quem { grid-column: 2; }
+  .quem { grid-column: 2; display: grid; }
+  .quem .linha-texto { grid-column: 1; grid-row: 2; }
+  .agente::before { content: none; }
+  .rotulo-agente { position: static; clip-path: none; }
   .situacao { grid-column: 3; grid-row: 1; margin: 0; }
   .motivo { grid-column: 4; grid-row: 1; }
   .decisao > .botao { grid-column: 5; grid-row: 1; justify-content: end; }
@@ -71,3 +80,6 @@
   .situacao .so-leitor { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) { .novas .botao { animation: none; } }
+@media (forced-colors: active) {
+  .filtro input:checked + span { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+}

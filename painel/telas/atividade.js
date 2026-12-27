@@ -1,14 +1,15 @@
 // Atividade: o que os agentes fizeram com cada conversa, e por quê; e as conversas de que eles estão fora.
 // Nenhum texto de conversa passa por aqui: só nome, hora, agente, situação e motivo.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { duracao, enderecoDoFiltro, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from './atividade-lib.js'
+import { duracao, enderecoDoFiltro, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, listarNomes, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
-const PAUSAS_A_VISTA = 3
 const BUSCA_MS = 250
+const PAUSAS_MS = 1_500 // quanto a lista espera pelas pausas, para o topo não a empurrar depois
+const estreita = matchMedia('(max-width: 40rem)')
 
 export const tela = {
   rota: 'atividade',
@@ -24,7 +25,10 @@ export const tela = {
     let filtro = lerFiltro(parametros.get('situacao'))
     let linhas // `undefined` enquanto a primeira página não chega
     let proximo = null // de onde o servidor continua em "Carregar mais"
-    let pausas = []
+    let pausas // `undefined` enquanto não se sabe
+    let esperam = [] // as conversas que o Início conta como sem resposta
+    let abrindo = true
+    let filtrou = false // o dono trocou o filtro nesta visita: o resultado é dito ao leitor de tela
     let geracao = 0 // muda com o filtro: a resposta pedida antes é descartada
     let fechada = false
     let sugerir // refaz as sugestões do quadro de escolher contato, quando a lista chega depois dele
@@ -50,10 +54,19 @@ export const tela = {
 
     function receberPausas(lista) {
       pausas = lista
+      semPausas.replaceChildren()
       desenharPausas()
       for (const l of linhas ?? []) nos.get(l.id)?.mostrarPausa()
     }
-    const buscarPausas = () => api('/api/pausas').then((lista) => fechada || receberPausas(lista), () => undefined) // sem ela, a lista segue útil
+    const buscarPausas = () =>
+      api('/api/pausas').then(
+        (lista) => fechada || receberPausas(lista),
+        (e) => {
+          if (fechada || pausas) return // a lista que já está na tela continua valendo
+          semPausas.replaceChildren(el('p', {}, `Não deu para ver as conversas em pausa. ${fraseDoErro(e)}`), botao('Tentar de novo', buscarPausas, { ocupado: 'Tentando…' }))
+        },
+      )
+    const emPausa = (enderecos) => pausadaAte(enderecos, pausas ?? [])
 
     /** Põe `conteudo` em `lugar`, no lugar do quadro que estiver aberto; ao fechar, o foco volta a `gatilho`. */
     function abrirQuadro(lugar, gatilho, conteudo) {
@@ -85,10 +98,14 @@ export const tela = {
         [['padrao', rotuloDoPadrao()], ['120', '2 horas'], ['amanha', 'Até amanhã às 8h'], ['outro', 'Outro tempo']].map(([value, rotulo]) => el('option', { value }, rotulo)),
       )
       const tempo = campo({ rotulo: 'Por quanto tempo?', controle: escolha })
-      const digitado = campo({ rotulo: 'Quantos minutos?', ajuda: 'De 1 a 43.200, que são 30 dias.', controle: el('input', { type: 'text', inputMode: 'numeric', autocomplete: 'off' }) })
+      const digitado = campo({ rotulo: 'Quanto tempo?', ajuda: 'No máximo 30 dias.', controle: el('input', { type: 'text', inputMode: 'numeric', autocomplete: 'off' }) })
+      const unidade = el('select', { 'aria-label': 'Unidade de tempo' }, Object.keys(UNIDADES).map((u) => el('option', { value: u, selected: u === 'horas' }, u)))
+      const par = el('div', { className: 'tempo-e-unidade' })
+      digitado.controle.replaceWith(par)
+      par.append(digitado.controle, unidade)
       const volta = el('p', { className: 'nota', 'aria-live': 'polite' })
       const erro = recado()
-      const minutos = () => ({ padrao: minutosPadrao, 120: 120, amanha: minutosAteAmanhaCedo(fuso()), outro: lerMinutos(digitado.controle.value) })[escolha.value]
+      const minutos = () => ({ padrao: minutosPadrao, 120: 120, amanha: minutosAteAmanhaCedo(fuso()), outro: lerMinutos(digitado.controle.value, unidade.value) })[escolha.value]
       const mostrar = () => {
         digitado.no.hidden = escolha.value !== 'outro'
         digitado.erro('')
@@ -96,6 +113,7 @@ export const tela = {
         volta.textContent = m ? `O agente volta ${voltaDaPausa(Date.now() + m * 60_000, fuso())}.` : ''
       }
       escolha.addEventListener('change', mostrar)
+      unidade.addEventListener('change', mostrar)
       digitado.controle.addEventListener('input', mostrar)
       const pergunta = confirmacao({
         titulo: `Pausar a conversa com ${quem.nome}?`,
@@ -106,8 +124,9 @@ export const tela = {
           erro.limpar()
           const m = minutos()
           if (escolha.value === 'outro' && !m) {
-            digitado.erro('Digite um número inteiro de 1 a 43.200.')
-            return digitado.controle.focus()
+            digitado.erro('Digite um número inteiro, de no máximo 30 dias.')
+            digitado.controle.focus()
+            return pergunta.querySelector('.acoes').scrollIntoView({ block: 'nearest' })
           }
           try {
             await mudarPausa({ chat: quem.enderecos[0], pausado: true, ...(escolha.value !== 'padrao' && { minutos: m }) })
@@ -115,7 +134,7 @@ export const tela = {
             return dizerErro(erro, e)
           }
           quadro?.fechar()
-          dizer.certo(`Pausada. O agente volta à conversa com ${quem.nome} ${voltaDaPausa(pausadaAte(quem.enderecos, pausas), fuso())}.`)
+          dizer.certo(`Pausada. O agente volta à conversa com ${quem.nome} ${voltaDaPausa(emPausa(quem.enderecos), fuso())}.`)
         },
         aoCancelar: () => quadro?.fechar(),
       })
@@ -132,10 +151,10 @@ export const tela = {
           () => undefined, // sem o número, "tempo padrão" ainda funciona
         )
     }
-    /** O recado de erro sai acima dos botões: no celular, pode estar atrás da barra de baixo. */
+    /** O recado empurra os botões para baixo: no celular, para trás da barra. */
     function dizerErro(erro, e) {
       erro.erro(e)
-      erro.no.scrollIntoView({ block: 'nearest' })
+      erro.no.closest('.quadro').querySelector('.acoes').scrollIntoView({ block: 'nearest' })
     }
     const rotuloDoPadrao = () => (minutosPadrao ? `Tempo padrão (${duracao(minutosPadrao)})` : 'Tempo padrão')
 
@@ -172,15 +191,16 @@ export const tela = {
     const lugarDaNova = el('div')
     const pausarOutra = el('button', { type: 'button', className: 'botao', 'aria-expanded': 'false', onclick: () => (quadro?.lugar === lugarDaNova ? quadro.fechar() : escolherContato()) }, 'Pausar uma conversa')
     const tituloDasPausas = el('h2')
+    const semPausas = el('div', { className: 'sem-pausas', role: 'status' })
     const verTodas = el('button', { type: 'button', className: 'botao discreto', onclick: () => ((todasAsPausas = !todasAsPausas), desenharPausas()) })
     let todasAsPausas = false
-    secaoPausas.append(el('div', { className: 'pausas-topo' }, tituloDasPausas, pausarOutra), lugarDaNova, listaDePausas, verTodas, dizerDasPausas.no)
+    secaoPausas.append(el('div', { className: 'pausas-topo' }, tituloDasPausas, pausarOutra), semPausas, lugarDaNova, listaDePausas, verTodas, dizerDasPausas.no)
 
     const nosDasPausas = new Map() // conversa → { no, mostrar }
     /** A mesma conversa pode estar em pausa pelos dois endereços: uma linha só, com a volta mais tardia. */
     function conversasEmPausa() {
       const juntas = []
-      for (const p of pausas) {
+      for (const p of pausas ?? []) {
         const conhecida = (linhas ?? []).find((l) => l.enderecos.includes(p.chat))
         const enderecos = conhecida?.enderecos ?? [p.chat]
         const mesma = juntas.find((j) => j.enderecos.includes(p.chat))
@@ -191,9 +211,12 @@ export const tela = {
     }
     function desenharPausas() {
       const todas = conversasEmPausa().filter((p) => p.ate > Date.now())
-      const visiveis = todasAsPausas ? todas : todas.slice(0, PAUSAS_A_VISTA)
-      tituloDasPausas.textContent = todas.length ? `${plural(todas.length, 'conversa', 'conversas')} em pausa` : ''
+      // No celular a lista de decisões não pode sair da primeira tela: só a pausa que acaba antes fica à vista.
+      const aVista = estreita.matches ? (todas.length > 2 ? 1 : 2) : 3
+      const visiveis = todasAsPausas ? todas : todas.slice(0, aVista)
+      tituloDasPausas.textContent = todas.length ? `${todas.length} em pausa` : ''
       tituloDasPausas.hidden = !todas.length
+      pausarOutra.textContent = todas.length ? 'Pausar outra' : 'Pausar uma conversa'
       const tinhaFoco = listaDePausas.contains(document.activeElement)
       const querem = visiveis.map((p) => {
         if (!nosDasPausas.has(p.chat)) nosDasPausas.set(p.chat, linhaDePausa(p))
@@ -208,7 +231,7 @@ export const tela = {
       arrumar(listaDePausas, querem)
       if (tinhaFoco && !listaDePausas.contains(document.activeElement)) pausarOutra.focus() // a linha acabou com o foco nela
       listaDePausas.hidden = !visiveis.length
-      verTodas.hidden = todas.length <= PAUSAS_A_VISTA
+      verTodas.hidden = todas.length <= aVista
       verTodas.textContent = todasAsPausas ? 'Mostrar menos' : `Ver as ${todas.length} conversas em pausa`
       verTodas.setAttribute('aria-expanded', String(todasAsPausas))
     }
@@ -256,7 +279,7 @@ export const tela = {
       }
       function recentes() {
         const vistos = new Map()
-        for (const l of linhas ?? []) if (l.agente && !pausadaAte(l.enderecos, pausas)) vistos.set(quemE(l.nome, l.enderecos), l.enderecos)
+        for (const l of linhas ?? []) if (l.agente && !emPausa(l.enderecos)) vistos.set(quemE(l.nome, l.enderecos), l.enderecos)
         const quens = [...vistos].slice(0, 5).map(([nome, enderecos]) => comNumero(nome, enderecos))
         if (quens.length) opcoes('Conversas recentes', quens)
         else achados.replaceChildren()
@@ -321,6 +344,8 @@ export const tela = {
       filtros.marcar(filtro)
       if (quadro && corpo.contains(quadro.lugar)) quadro.fechar()
       geracao++
+      filtrou = true
+      anuncio.textContent = ''
       linhas = undefined
       fila.clear()
       mostrarFila()
@@ -330,12 +355,21 @@ export const tela = {
       void carregar()
     }
 
-    /** "Sem resposta" aqui é do agente; a conta do Início é das conversas que esperam o dono, e inclui outras situações. */
+    /** O que o filtro mostra, quando o nome dele não basta. O Início conta as conversas que esperam o dono; aqui elas têm nome. */
     function explicarFiltro() {
-      const n = filtro === 'sem_resposta' ? atual.pedemODono : 0
-      const texto = n > 0 && `${plural(n, 'conversa espera', 'conversas esperam')} você. Responda pelo celular ou peça ao Claude. Se alguma não estiver aqui, veja em Todas: ela pode estar em pausa, calada ou fora do escopo.`
-      if (aviso.textContent !== (texto || '')) aviso.replaceChildren(...(texto ? [el('p', { className: 'nota' }, texto)] : []))
+      const n = esperam.length
+      const texto =
+        filtro === 'sem_resposta' && n ? `${plural(n, 'conversa espera', 'conversas esperam')} você: ${listarNomes(esperam.map((e) => quemE(e.nome, e.enderecos)))}. Responda pelo celular ou peça ao Claude.`
+        : filtro === 'em_pausa' ? 'O que chegou enquanto o agente estava fora da conversa.'
+        : ''
+      if (aviso.textContent !== texto) aviso.replaceChildren(...(texto ? [el('p', { className: 'nota' }, texto)] : []))
     }
+    function receberEsperam(lista) {
+      esperam = lista
+      explicarFiltro()
+      for (const l of linhas ?? []) if (l.situacao === 'sem_resposta') nos.get(l.id)?.mostrarEspera()
+    }
+    const espera = (l) => esperam.some((e) => l.enderecos.includes(e.chat))
 
     // ---- Lista ----
 
@@ -346,20 +380,30 @@ export const tela = {
       const esta = geracao
       try {
         const pagina = await buscar()
+        if (abrindo) await Promise.race([pausasPrimeiro, new Promise((r) => setTimeout(r, PAUSAS_MS))])
         if (esta !== geracao || fechada) return
+        abrindo = false
+        esperam = pagina.esperam
+        explicarFiltro()
         // Ficou fora por muito tempo: sem linha em comum haveria um buraco no meio, então a lista recomeça.
-        const emenda = linhas && (!pagina.proximo || pagina.linhas.some((l) => nos.has(l.id)))
-        if (emenda) for (const l of [...pagina.linhas].reverse()) receber(l)
-        else {
-          linhas = pagina.linhas
-          proximo = pagina.proximo
-          fila.clear()
-          for (const l of cedo.splice(0)) if (serve(l)) linhas = juntar(linhas, l)
-          desenhar()
-          sugerir?.()
+        const emenda = linhas?.length && (!pagina.proximo || pagina.linhas.some((l) => nos.has(l.id)))
+        if (emenda) {
+          receber(pagina.linhas)
+          return receberEsperam(esperam)
         }
+        const primeira = !linhas
+        linhas = juntar(pagina.linhas, ...cedo.splice(0).filter(serve))
+        proximo = pagina.proximo
+        fila.clear()
+        mostrarFila()
+        desenhar()
+        sugerir?.()
+        if (primeira && filtrou) anuncio.textContent = linhas.length ? `${plural(linhas.length, 'linha', 'linhas')}${proximo ? ' ou mais' : ''}: ${filtro ? SITUACOES[filtro].palheta : 'Todas'}.` : 'Nada nesta situação.'
       } catch (e) {
-        if (esta === geracao && !fechada && !linhas) trocar(corpo, falha(e, carregar))
+        abrindo = false
+        if (esta !== geracao || fechada || linhas) return
+        trocar(corpo, falha(e, carregar))
+        anuncio.textContent = `Não deu para carregar. ${fraseDoErro(e)}`
       }
     }
 
@@ -370,7 +414,7 @@ export const tela = {
         const pagina = await buscar(proximo)
         if (esta !== geracao || fechada) return
         const primeira = pagina.linhas.find((l) => !nos.has(l.id))
-        for (const l of pagina.linhas) if (!fila.has(l.id)) linhas = juntar(linhas, l)
+        linhas = juntar(linhas, ...pagina.linhas.filter((l) => !fila.has(l.id)))
         proximo = pagina.proximo
         const tinhaFoco = pe.contains(document.activeElement)
         desenhar()
@@ -383,31 +427,29 @@ export const tela = {
 
     const serve = (l) => !filtro || l.situacao === filtro
     /** O dono está lendo ou decidindo mais abaixo: a linha nova espera, em vez de empurrar. */
-    const lendo = () => corpo.getBoundingClientRect().top < 0 || (!!quadro && corpo.contains(quadro.lugar))
+    const lendo = () => corpo.getBoundingClientRect().top < 0 || (corpo.contains(document.activeElement) && document.activeElement !== corpo) || (!!quadro && corpo.contains(quadro.lugar))
 
-    /** Uma decisão que chegou ao vivo, ou que a volta do contato trouxe. */
-    function receber(l) {
-      if (!linhas) return void cedo.push(l)
-      if (l.situacao === 'respondida')
-        for (const antiga of linhas)
-          if (antiga.situacao === 'sem_resposta' && antiga.ts < l.ts && !antiga.respondidaDepois && antiga.enderecos.includes(l.chat)) {
-            antiga.respondidaDepois = true
-            nos.get(antiga.id)?.mostrar(antiga)
-          }
-      const antiga = linhas.find((x) => x.id === l.id)
-      if (antiga?.ts === l.ts) {
-        if (JSON.stringify(antiga) === JSON.stringify(l)) return
-        linhas = juntar(linhas, l)
-        return nos.get(l.id)?.mostrar(l, true) // mudou de situação onde está: vira na palheta
+    /** Decisões que chegaram ao vivo, ou que a volta do contato trouxe. */
+    function receber(chegaram) {
+      if (!linhas) return void cedo.push(...chegaram)
+      const entram = []
+      for (const l of chegaram) {
+        const antiga = linhas.find((x) => x.id === l.id)
+        if (antiga?.ts === l.ts) {
+          if (JSON.stringify(antiga) === JSON.stringify(l)) continue
+          linhas = juntar(linhas, l)
+          nos.get(l.id)?.mostrar(l, true) // mudou de situação onde está: vira na palheta
+        } else if (antiga || serve(l)) entram.push(l)
       }
-      if (!antiga && !serve(l)) return
+      if (!entram.length) return
       if (lendo()) {
-        fila.set(l.id, l)
+        for (const l of entram) fila.set(l.id, l)
         return mostrarFila()
       }
-      linhas = juntar(linhas, l)
-      desenhar(new Set([l.id]))
-      anuncio.textContent = `Linha nova: ${quemE(l.nome, l.enderecos)}, ${letreiroDa(l).texto.toLocaleLowerCase('pt-BR')}.`
+      linhas = juntar(linhas, ...entram)
+      desenhar(new Set(entram.map((l) => l.id)))
+      const [l] = entram
+      anuncio.textContent = entram.length > 1 ? `${plural(entram.length, 'linha nova', 'linhas novas')} no topo.` : `Linha nova: ${quemE(l.nome, l.enderecos)}, ${letreiroDa(l).texto.toLocaleLowerCase('pt-BR')}.`
     }
 
     function mostrarFila() {
@@ -420,7 +462,7 @@ export const tela = {
     }
     function soltarFila() {
       if (quadro && corpo.contains(quadro.lugar)) quadro.fechar()
-      for (const l of fila.values()) linhas = juntar(linhas, l)
+      linhas = juntar(linhas, ...fila.values())
       const chegaram = new Set(fila.keys())
       fila.clear()
       corpo.focus({ preventScroll: true })
@@ -431,6 +473,7 @@ export const tela = {
 
     /** Põe na tela o que está em `linhas`. `chegaram`: ids que entram virando a palheta. */
     function desenhar(chegaram = new Set()) {
+      const tinhaFoco = corpo.contains(document.activeElement)
       if (!linhas.length) {
         nos.clear()
         dias.clear()
@@ -454,14 +497,16 @@ export const tela = {
         const dia = dias.get(chave)
         dia.titulo.textContent = titulo
         arrumar(dia.lista, doDia.map((l) => {
-          if (!nos.has(l.id)) nos.set(l.id, criarLinha(l, chegaram.has(l.id)))
+          if (!nos.has(l.id)) nos.set(l.id, criarLinha(l))
           else if (chegaram.has(l.id)) nos.get(l.id).mostrar(l)
           return nos.get(l.id).no
         }))
         return dia.no
       })
       arrumar(corpo, secoes)
-      for (const id of chegaram) nos.get(id)?.chegar()
+      if (tinhaFoco && !corpo.contains(document.activeElement)) focar(corpo) // era o botão de "Tentar de novo"
+      // Só a linha que está à vista vira; e as medidas vêm antes das mudanças, para a lista longa não travar.
+      for (const no of [...chegaram].map((id) => nos.get(id)).filter((n) => n?.aVista())) no.chegar()
       desenharPe()
     }
 
@@ -484,12 +529,12 @@ export const tela = {
       else pe.replaceChildren(...(paginou ? [el('p', { className: 'nota fim' }, 'Não há nada mais antigo que isto.')] : []))
     }
 
-    function criarLinha(inicial, chegando) {
+    function criarLinha(inicial) {
       let l = inicial
       let resposta // criado quando o dono age nesta linha
       const quando = el('time')
       const nome = el('span', { className: 'linha-titulo' })
-      const agente = el('span', { className: 'linha-texto' })
+      const agente = el('span', { className: 'linha-texto agente' })
       const motivo = el('p', { className: 'nota motivo' })
       const lugar = el('div', { className: 'quadro-da-linha' })
       const acao = el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': 'false', onclick: agir })
@@ -498,14 +543,27 @@ export const tela = {
       const no = el('li', { className: 'decisao', tabIndex: -1 }, quando, el('div', { className: 'quem' }, nome, agente), acao, situacao, motivo, lugar)
 
       const virar = () => {
-        const { texto, tom } = letreiroDa(l)
+        const { texto, tom } = letreiroDa(l, espera(l))
         palhetas.mostrar(texto, { tom })
       }
-      const pausada = () => pausadaAte(l.enderecos, pausas)
+      function mostrarEspera() {
+        virar()
+        motivo.textContent = motivoDa(l, espera(l))
+        motivo.hidden = !motivo.textContent
+      }
+      const aVista = () => {
+        const { top, bottom } = no.getBoundingClientRect()
+        return bottom > 0 && top < innerHeight
+      }
+      const pausada = () => emPausa(l.enderecos)
       function mostrarPausa() {
         // Sem agente nesta conversa não há o que pausar.
-        acao.hidden = !l.agente && !pausada()
-        acao.textContent = pausada() ? 'Retomar' : 'Pausar'
+        const ate = pausada()
+        acao.hidden = !pausas || (!l.agente && !ate)
+        acao.textContent = ate ? 'Retomar' : 'Pausar'
+        const volta = ate && `fora até ${voltaDaPausa(ate, fuso()).replace('hoje às ', '')}`
+        agente.replaceChildren(...[l.agente && el('span', { className: 'rotulo-agente' }, 'agente '), [l.agente, volta].filter(Boolean).join(', ')].filter(Boolean))
+        agente.hidden = !agente.textContent
         acao.setAttribute('aria-label', `${acao.textContent} a conversa com ${quemE(l.nome, l.enderecos)}`)
       }
       function agir() {
@@ -521,28 +579,22 @@ export const tela = {
         quando.dateTime = new Date(l.ts).toISOString()
         quando.textContent = horaDe(l.ts, fuso())
         nome.textContent = quemE(l.nome, l.enderecos)
-        agente.textContent = l.agente && `agente ${l.agente}`
-        motivo.textContent = motivoDa(l)
-        motivo.hidden = !motivo.textContent
-        const { top, bottom } = no.getBoundingClientRect()
         // Fora da tela ninguém vê a palheta virar: uma nova já aparece pronta.
-        if (!girar || bottom < 0 || top > innerHeight) situacao.replaceChildren((palhetas = linhaDePalhetas(COLUNAS)).no)
-        virar()
+        if (!girar || !aVista()) situacao.replaceChildren((palhetas = linhaDePalhetas(COLUNAS)).no)
+        mostrarEspera()
         mostrarPausa()
       }
       mostrar(inicial)
-      if (chegando) apagar()
-      /** Deixa as palhetas em branco, para a palavra entrar virando. */
-      function apagar() {
-        situacao.replaceChildren((palhetas = linhaDePalhetas(COLUNAS)).no)
-        palhetas.mostrar(' ', { dito: letreiroDa(l).texto })
-      }
       return {
         no,
         mostrar,
         mostrarPausa,
+        mostrarEspera,
+        aVista,
+        /** Linha que acabou de chegar: as palhetas em branco viram até a palavra. */
         chegar() {
-          apagar()
+          situacao.replaceChildren((palhetas = linhaDePalhetas(COLUNAS)).no)
+          palhetas.mostrar(' ', { dito: letreiroDa(l).texto })
           virar()
         },
       }
@@ -550,18 +602,18 @@ export const tela = {
 
     // ---- Ligar tudo ----
 
-    ouvir('atividade', receber)
+    ouvir('atividade', (l) => receber([l]))
+    ouvir('esperam', receberEsperam)
     ouvir('pausas', receberPausas)
     ouvir('contato', (tem) => {
-      if (!tem) return
+      if (!tem || abrindo) return // na abertura, a primeira carga já está a caminho
       void carregar()
       void buscarPausas()
     })
     desenharPausas()
     corpo.append(esqueleto(4))
-    explicarFiltro()
+    const pausasPrimeiro = buscarPausas()
     void carregar()
-    void buscarPausas()
     // Depois de a casca pôr o foco no título da tela.
     queueMicrotask(() => {
       filtros.marcar(filtro)
@@ -574,7 +626,6 @@ export const tela = {
       atualizar(novo) {
         const mudouModo = novo.modoAutonomo !== atual.modoAutonomo
         atual = novo
-        explicarFiltro()
         if (mudouModo && linhas && !linhas.length) desenhar()
       },
       fechar: () => void (fechada = true),

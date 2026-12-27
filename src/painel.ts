@@ -124,7 +124,8 @@ export type PainelDeps = {
 }
 
 export type PainelDados = {
-  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'>
+  // De `unreadChats` só a conversa: a última mensagem, que vem junto, não é para esta porta.
+  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'> & { unreadChats: () => { chat: string }[] }
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */
   targets: TargetWire
   catalog: CatalogDeps
@@ -277,9 +278,8 @@ const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a ca
 /**
  * Uma decisão do agente como o navegador a recebe: lista fechada de campos, sem texto de mensagem.
  * `enderecos`: os endereços do contato (número e LID), porque a pausa pode estar em qualquer um.
- * `respondidaDepois`: o agente respondeu nesta conversa mais tarde, então ela não espera mais o dono.
  */
-export function activityView(store: Pick<PainelDados['store'], 'contactOf'>, a: StoredActivity, answered: Map<string, number> = new Map()) {
+export function activityView(store: Pick<PainelDados['store'], 'contactOf'>, a: StoredActivity) {
   const { nome, jids } = store.contactOf(a.chat)
   return {
     id: a.id,
@@ -292,7 +292,6 @@ export function activityView(store: Pick<PainelDados['store'], 'contactOf'>, a: 
     motivo: a.reason,
     // O erro que ninguém reconheceu vem cru do motor ou do WhatsApp: pode repetir o que foi enviado, e fica no servidor.
     detalhe: a.detail.replace(/(; )?Erro do motor:[^]*$/, ''),
-    respondidaDepois: a.outcome === 'sem_resposta' && jids.some((jid) => (answered.get(jid) ?? 0) > a.ts),
   }
 }
 
@@ -338,6 +337,12 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
   if (refusal) throw new HttpError(400, refusal)
 }
 
+/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é, e nada do que foi escrito. */
+const waitingView = (store: PainelDados['store']) =>
+  store.unreadChats().map(({ chat }) => {
+    const { nome, jids } = store.contactOf(chat)
+    return { chat, enderecos: jids, nome }
+  })
 const pausesView = (store: PainelDados['store'], at: number) => listPauses(store, at).map((p) => ({ ...p, nome: store.contactOf(p.chat).nome }))
 
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {
@@ -450,12 +455,14 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
         const [ts, id] = antes ? (antes.split('.').map(Number) as [number, number]) : [Infinity, Infinity]
         // Linha repetida ganha horário novo e fica com o id antigo: a ordem que o dono espera é a do horário.
         const all = store.activity(MAX_ACTIVITY_ROWS).sort((a, b) => b.ts - a.ts || b.id - a.id)
-        const answered = new Map<string, number>()
-        for (const a of all) if (a.outcome === 'respondida' && !answered.has(a.chat)) answered.set(a.chat, a.ts)
         const rest = all.filter((a) => (!situacao || a.outcome === situacao) && (a.ts < ts || (a.ts === ts && a.id < id)))
         const page = rest.slice(0, limite)
         const last = page.at(-1)
-        sendJson(res, 200, { linhas: page.map((a) => activityView(store, a, answered)), proximo: last && rest.length > page.length ? `${last.ts}.${last.id}` : null })
+        sendJson(res, 200, {
+          linhas: page.map((a) => activityView(store, a)),
+          proximo: last && rest.length > page.length ? `${last.ts}.${last.id}` : null,
+          esperam: waitingView(store),
+        })
       },
     },
 
@@ -761,17 +768,16 @@ export function makePainel(d: PainelDeps) {
     let ticks = 0
     let busy = false
     let seen: Map<number, number> | undefined // id → horário das últimas decisões; a primeira passada só anota
-    let lastPauses: string | undefined
-    /** Decisão nova, ou repetida com horário novo: um evento por linha, da mais antiga para a mais nova. E as pausas, quando mudam. */
+    let lastLists: string[] | undefined
+    /** Decisão nova, ou repetida com horário novo: um evento por linha, da mais antiga para a mais nova. E as pausas e quem espera o dono, quando mudam. */
     const tickData = ({ store }: PainelDados) => {
       const rows = store.activity(WATCHED_ACTIVITY)
       const news = seen ? rows.filter((a) => seen!.get(a.id) !== a.ts && (seen!.has(a.id) || a.id > Math.max(0, ...seen!.keys()))) : []
       seen = new Map(rows.map((a) => [a.id, a.ts]))
       for (const a of news.sort((x, y) => x.ts - y.ts)) res.write(event('atividade', activityView(store, a)))
-      const pauses = pausesView(store, now())
-      const text = JSON.stringify(pauses)
-      if (lastPauses !== undefined && text !== lastPauses) res.write(event('pausas', pauses))
-      lastPauses = text
+      const lists = [event('pausas', pausesView(store, now())), event('esperam', waitingView(store))]
+      for (const [i, text] of lists.entries()) if (lastLists && text !== lastLists[i]) res.write(text)
+      lastLists = lists
     }
     const tick = async () => {
       if (busy) return
