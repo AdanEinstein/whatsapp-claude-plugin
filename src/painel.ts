@@ -9,6 +9,7 @@ import QRCode from 'qrcode'
 import { makeRateLimit } from './guard.ts'
 import { logger } from './logger.ts'
 import type { PanelSession } from './store.ts'
+import { isVoiceFile, MAX_VOICE_BYTES } from './voice.ts'
 
 const CODE_MS = 10 * 60_000
 const MAX_CODES = 20
@@ -69,6 +70,26 @@ export type PainelDeps = {
   resume: () => Promise<boolean>
   version: string
   now?: () => number
+  /** Sem ele, as rotas de voz não existem. */
+  voz?: PainelVoz
+}
+
+export type PainelVoz = {
+  /** O que está configurado agora, sem a chave. `voz`: nome ou id; com arquivo, o id que o servidor de voz deu a ele. */
+  config: () => { ligada: boolean; servidor: string; voz: string; arquivo: string | null; segundos: number }
+  up: () => Promise<boolean>
+  /** O VoiceStudio está sendo ligado agora? */
+  ligando: () => boolean
+  voices: () => Promise<{ id: string; nome: string }[]>
+  /** Grava o ajuste ttsVoice (id ou nome de uma voz, ou '' para desligar). */
+  choose: (voz: string) => void
+  /** Guarda o arquivo, grava o ajuste e importa agora; devolve o id no servidor de voz. */
+  upload: (nome: string, bytes: Buffer) => Promise<string>
+  /** Liga o servidor de voz se preciso e devolve o WAV da frase. */
+  sample: (texto: string) => Promise<Buffer>
+  guard: { state: () => { pausadaAte: number; ultimoErro: string }; reset: () => void }
+  lastFailure: () => { quando: string; erro: string } | null
+  hint: (erro: string) => string
 }
 
 /** Erro com frase para quem usa o painel; o texto vai na resposta, então nunca leva segredo. */
@@ -80,8 +101,8 @@ export class HttpError extends Error {
   }
 }
 
-/** Lê o corpo JSON da requisição, até `maxBytes`. */
-export function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<unknown> {
+/** Lê o corpo da requisição, até `maxBytes`. */
+export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const parts: Buffer[] = []
     let size = 0
@@ -96,14 +117,18 @@ export function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<u
     }
     req.on('data', onData)
     req.once('error', reject)
-    req.once('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))
-      } catch {
-        reject(new HttpError(400, 'O corpo da requisição não é um JSON válido.'))
-      }
-    })
+    req.once('end', () => resolve(Buffer.concat(parts)))
   })
+}
+
+/** Lê o corpo JSON da requisição, até `maxBytes`. */
+export async function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<unknown> {
+  const body = await readBody(req, maxBytes)
+  try {
+    return JSON.parse(body.toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'O corpo da requisição não é um JSON válido.')
+  }
 }
 
 /** Pede ao servidor no ar um link de entrada. Só o comando `painel` chama. */
@@ -125,6 +150,127 @@ type Route = { method: string; path: RegExp; run: (c: Context) => void | Promise
 const sendJson = (res: ServerResponse, status: number, data: unknown): void =>
   void res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(data))
 const event = (type: string, data: unknown): string => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`
+
+// ---- Voz ----
+
+const MAX_VOICES = 500
+const MAX_VOICE_TEXT = 200
+const SAMPLE_TEXT = 'Oi, este é um teste da voz do atendente.'
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** Um campo de texto do corpo JSON, sem espaço nas pontas; `undefined` quando não veio. */
+async function textField(req: IncomingMessage, name: string): Promise<string | undefined> {
+  const value = ((await readJson(req)) as Record<string, unknown> | null)?.[name]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new HttpError(400, `O campo "${name}" precisa ser um texto.`)
+  if (value.length > MAX_VOICE_TEXT) throw new HttpError(400, `O campo "${name}" passa de ${MAX_VOICE_TEXT} caracteres.`)
+  return value.trim()
+}
+
+/** As rotas de /api/voz. Nenhuma devolve a chave do servidor de voz nem aceita caminho de arquivo. */
+function voiceRoutes(v: PainelVoz, now: () => number): Route[] {
+  const samples = makeRateLimit(6, 60_000, now)
+  // Uma gravação por vez e um envio por vez: a fala pesa na máquina, e dois envios juntos se desfariam um ao outro.
+  let sampling = false
+  let uploading = false
+
+  /** Só olha: não liga o servidor de voz nem muda nada. */
+  async function state() {
+    const { ligada, servidor, voz, arquivo } = v.config()
+    const alcancavel = await v.up()
+    let vozes: { id: string; nome: string }[] | null = null
+    let oQueFazer: string | null = null
+    if (alcancavel) {
+      try {
+        vozes = (await v.voices()).slice(0, MAX_VOICES)
+      } catch (e) {
+        oQueFazer = v.hint(message(e))
+      }
+    }
+    const falha = v.lastFailure()
+    return {
+      ligada,
+      servidor,
+      alcancavel,
+      ligando: v.ligando(),
+      vozes,
+      vozAtual: voz,
+      arquivo,
+      pausadaAte: v.guard.state().pausadaAte,
+      ultimaFalha: falha && { quando: falha.quando, erro: falha.erro, oQueFazer: v.hint(falha.erro) },
+      oQueFazer,
+    }
+  }
+
+  return [
+    { method: 'GET', path: /^\/api\/voz$/, run: async ({ res }) => sendJson(res, 200, await state()) },
+    {
+      method: 'PUT',
+      path: /^\/api\/voz$/,
+      async run({ req, res }) {
+        const voz = await textField(req, 'voz')
+        if (voz === undefined) throw new HttpError(400, 'Diga qual voz usar.')
+        // Um valor com extensão de arquivo de voz seria lido do disco como caminho: arquivo só entra pelo envio.
+        if (isVoiceFile(voz)) throw new HttpError(400, 'Para usar um arquivo de voz, envie o arquivo.')
+        if (voz && (await v.up())) {
+          const list = await v.voices().catch(() => undefined)
+          if (list && !list.some((one) => one.id === voz || one.nome === voz)) throw new HttpError(400, 'Essa voz não está no servidor de voz.')
+        }
+        v.choose(voz)
+        sendJson(res, 200, await state())
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/arquivo$/,
+      async run({ req, res }) {
+        const nome = new URL(req.url!, 'http://painel').searchParams.get('nome') ?? ''
+        if (!isVoiceFile(nome)) throw new HttpError(400, 'Envie um arquivo .ovsvoice (ou .omnivoice) exportado do VoiceStudio.')
+        if (uploading) throw new HttpError(409, 'Já há um arquivo de voz sendo enviado. Espere terminar.')
+        uploading = true
+        try {
+          const bytes = await readBody(req, MAX_VOICE_BYTES)
+          if (!bytes.length) throw new HttpError(400, 'O arquivo de voz está vazio.')
+          const voz = await v.upload(nome, bytes).catch((e: unknown) => {
+            throw new HttpError(400, v.hint(message(e)))
+          })
+          sendJson(res, 200, { voz })
+        } finally {
+          uploading = false
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/amostra$/,
+      async run({ req, res }) {
+        const texto = (await textField(req, 'texto')) || SAMPLE_TEXT
+        // Sem voz escolhida o servidor de voz falaria com a padrão dele, e o dono ouviria a voz errada.
+        if (!v.config().ligada) throw new HttpError(400, 'Escolha uma voz antes de ouvir uma amostra.')
+        if (sampling) throw new HttpError(409, 'Já há uma amostra sendo gravada. Espere terminar.')
+        if (!samples()) throw new HttpError(429, 'Muitas amostras seguidas. Espere um minuto.')
+        sampling = true
+        try {
+          // Fora do `guard` de propósito: amostra que falha não põe os agentes em pausa, e na pausa ela tenta de verdade.
+          const wav = await v.sample(texto).catch((e: unknown) => {
+            throw new HttpError(502, v.hint(message(e)))
+          })
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length }).end(wav)
+        } finally {
+          sampling = false
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/tentar$/,
+      async run({ res }) {
+        v.guard.reset()
+        sendJson(res, 200, await state())
+      },
+    },
+  ]
+}
 
 export function makePainel(d: PainelDeps) {
   const now = d.now ?? Date.now
@@ -279,6 +425,7 @@ export function makePainel(d: PainelDeps) {
         sendJson(res, 200, { ok: true })
       },
     },
+    ...(d.voz ? voiceRoutes(d.voz, now) : []),
   ]
 
   const wrongMethod = (res: ServerResponse, allow: string) => {
