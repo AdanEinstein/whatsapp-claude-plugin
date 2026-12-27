@@ -1,4 +1,6 @@
 // Toda a configuração vem de variáveis de ambiente e é lida e validada aqui, uma vez, na subida.
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 const env = process.env
@@ -12,9 +14,27 @@ function positiveInt(name: string, fallback: number): number {
   return n
 }
 
+/** Onde ficam sessão e mensagens. A mesma função serve ao servidor, ao token e ao comando: todos acham a mesma pasta. */
+export function resolveDataDir(o: {
+  env: Record<string, string | undefined>
+  /** Pasta de dados do plugin, quando quem chama a recebeu por argumento (o `headersHelper`). */
+  pluginData?: string
+  root: string
+  home: string
+  has: (path: string) => boolean
+}): string {
+  if (o.env.WHATSAPP_DATA_DIR) return o.env.WHATSAPP_DATA_DIR
+  const own = join(o.home, '.whatsapp-claude-plugin')
+  const paired = (...dirs: string[]) => dirs.find((dir) => o.has(join(dir, 'auth.db')))
+  const plugin = o.pluginData || o.env.CLAUDE_PLUGIN_DATA
+  if (plugin) return paired(plugin, own) ?? plugin
+  if (o.has(join(o.root, '.git'))) return join(o.root, 'data')
+  return paired(join(o.home, '.claude', 'plugins', 'data', 'whatsapp-whatsapp-claude-plugin'), own) ?? own
+}
+
 export const config = {
-  /** Pasta com a sessão (auth.db), mensagens (messages.db) e log de envios. Padrão: ./data na raiz. */
-  dataDir: env.WHATSAPP_DATA_DIR || join(import.meta.dirname, '..', 'data'),
+  /** Pasta com a sessão (auth.db), mensagens (messages.db) e log de envios. A ordem de procura está em `resolveDataDir`. */
+  dataDir: resolveDataDir({ env, root: join(import.meta.dirname, '..'), home: homedir(), has: existsSync }),
   logLevel: env.LOG_LEVEL || 'warn',
   /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio pelas tools; o agente autônomo só é limitado quando ela está preenchida. */
   allowlist: (env.WHATSAPP_ALLOWLIST ?? '').split(','),
