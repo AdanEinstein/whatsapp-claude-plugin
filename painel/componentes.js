@@ -61,8 +61,8 @@ export function linha({ titulo, texto, href, pede = false }) {
 export const lista = (...linhas) => el('ul', { className: 'lista' }, linhas.map((l) => el('li', {}, l)))
 
 /**
- * Chave liga e desliga. `aoMudar(ligar)` devolve `false` para não mudar, ou uma promessa: até ela responder, a chave
- * fica como estava e diz "Ligando…" ou "Desligando…"; com `false`, não muda.
+ * Chave liga e desliga. `aoMudar(ligar)` devolve `false` para não mudar nada agora, ou uma promessa com o valor que
+ * ficou valendo de verdade: até ela responder, a chave fica como estava e diz "Ligando…" ou "Desligando…".
  * Devolve `{ no, controle, marcar(ligado) }`.
  */
 export function chave({ rotulo, texto, ligado, aoMudar }) {
@@ -82,9 +82,8 @@ export function chave({ rotulo, texto, ligado, aoMudar }) {
     if (resposta === false) return
     controle.setAttribute('aria-busy', 'true')
     situacao.textContent = querLigar ? 'Ligando…' : 'Desligando…'
-    const mudou = (await resposta) !== false
+    marcar(await resposta)
     controle.removeAttribute('aria-busy')
-    marcar(mudou ? querLigar : !querLigar)
   })
   const no = el(
     'label',
@@ -166,7 +165,7 @@ export function confirmacao({ titulo, risco, texto, confirmar, ocupado, principa
   }, { principal, ocupado })
   return el(
     'section',
-    { className: 'quadro confirmacao', 'aria-labelledby': id, onkeydown: (e) => e.key === 'Escape' && !confirmando && aoCancelar() },
+    { className: risco ? 'quadro confirmacao de-risco' : 'quadro confirmacao', 'aria-labelledby': id, onkeydown: (e) => e.key === 'Escape' && !confirmando && aoCancelar() },
     el('h2', { id, tabIndex: -1 }, titulo),
     risco && el('p', { className: 'risco' }, risco),
     typeof texto === 'string' ? el('p', {}, texto) : texto,

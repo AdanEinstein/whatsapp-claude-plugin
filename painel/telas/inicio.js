@@ -1,6 +1,5 @@
 // Início: a linha que pede o dono, quando existe, e a lista de tarefas. As linhas vêm das telas
 // (telas.js), pelo contexto: importar telas.js aqui faria um arquivo esperar pelo outro para sempre.
-import { api } from '../api.js'
 import { botao, confirmacao, el, focar, linha, lista, recado, trocar } from '../componentes.js'
 import { plural } from '../lib.js'
 
@@ -42,8 +41,7 @@ export const tela = {
         principal: false,
         aoConfirmar: async () => {
           try {
-            await api('/api/sair', { metodo: 'POST' })
-            sair()
+            await sair()
           } catch (e) {
             fechar()
             resposta.erro(e)

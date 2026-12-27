@@ -34,7 +34,7 @@
   --e5: 1.5rem;
   --e6: 2rem;
   --e7: 3rem;
-  --margem: var(--e4);
+  --margem: min(var(--e4), 5vw); /* com o texto ampliado, a margem não come a tela */
   --margem-i: max(var(--margem), env(safe-area-inset-left)); /* o recorte da câmera, com o celular deitado */
   --margem-f: max(var(--margem), env(safe-area-inset-right));
   --toque: 2.75rem; /* 44 px */
@@ -113,6 +113,8 @@ main { padding-inline: var(--margem-i) var(--margem-f); }
 /* Texto muito ampliado: a palheta teria de encolher para caber, então a situação sai em texto comum. */
 @container (max-width: 14rem) {
   .faixa .celulas { display: none; }
+  .faixa a { padding-block: var(--e2); }
+  .faixa a + a { border-block-start: 1px solid var(--rule); }
   .faixa .so-leitor { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; color: var(--ink); }
 }
 
@@ -159,7 +161,7 @@ div.linha.pede { background: none; color: var(--ink); }
 
 /* ---- Botões ---- */
 
-.botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) var(--e5); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }
+.botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) min(var(--e5), 7vw); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }
 @media (hover: hover) { .botao:hover { background: var(--botao-hover); } }
 .botao:active { transform: translateY(1px); }
 .botao.principal { border-color: transparent; background: var(--amber); color: var(--flap); }
@@ -194,10 +196,12 @@ div.linha.pede { background: none; color: var(--ink); }
 
 /* ---- Quadro, confirmação e recado ---- */
 
-.quadro { display: grid; gap: var(--e3); padding: var(--e4); border-radius: 4px; background: var(--rail); }
+.quadro { display: grid; gap: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--rail); }
 .quadro > * { min-inline-size: 0; overflow-wrap: anywhere; }
 .quadro, .botao { hyphens: auto; }
-.confirmacao { margin-block-start: var(--e4); background: var(--flap); } /* o preto é da situação e do risco */
+.confirmacao { margin-block-start: var(--e4); }
+.de-risco { background: var(--flap); } /* o preto é da situação e do risco */
+.observacao { margin-block-start: var(--e3); }
 .risco { color: var(--risk); }
 .confirmacao .acoes { margin-block-start: var(--e2); }
 .recado { display: flex; align-items: start; gap: var(--e3); margin-block-start: var(--e4); }

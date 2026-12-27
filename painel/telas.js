@@ -40,6 +40,8 @@ const NOMES = [
 const carregadas = await Promise.allSettled(NOMES.map((nome) => import(`./telas/${nome}.js`)))
 for (const { reason } of carregadas) if (reason) console.error(reason)
 if (!carregadas[0].value) throw carregadas[0].reason
+/** A rota existe, mas o arquivo da tela não chegou? */
+export const naoChegou = (rota) => carregadas.some((c, i) => c.reason && NOMES[i] === rota)
 export const TELAS = carregadas.flatMap((c) => c.value?.tela ?? [])
 
 const porOrdem = (a, b) => a.ordem - b.ordem

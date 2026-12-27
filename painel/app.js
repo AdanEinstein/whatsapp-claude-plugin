@@ -1,11 +1,11 @@
 // A casca: sessão, faixa de situação, navegação e troca de tela.
-import { api, quandoPerderSessao } from './api.js'
+import { api, ErroDaApi, quandoPerderSessao } from './api.js'
 import { botao, el, falha, focar, icone } from './componentes.js'
 import { mostrarEntrada } from './entrar.js'
 import { desligarEventos, ligarEventos, ouvir, tentarContato } from './eventos.js'
 import { lerRota, letreiros } from './lib.js'
 import { linhaDePalhetas } from './palheta.js'
-import { areas, pedidos, tarefas, TELAS, telaDa } from './telas.js'
+import { areas, naoChegou, pedidos, tarefas, TELAS, telaDa } from './telas.js'
 
 const COLUNAS = 18 // "AUTÔNOMO DESLIGADO"
 const raiz = document.getElementById('conteudo')
@@ -33,8 +33,9 @@ function mostrarFaixa() {
   const novos = letreiros(estado, contato)
   for (const nome of ['conexao', 'autonomo']) faixa[nome].mostrar(novos[nome].texto, novos[nome])
   const dito = `${novos.conexao.dito}. ${novos.autonomo.dito}.`
-  // Sem contato, quem fala é o aviso da página.
-  if (estado && contato && anuncio.textContent !== dito) anuncio.textContent = dito
+  // Sem contato, quem fala é o aviso da página; vazia, a região volta a ser lida quando o contato volta.
+  if (!contato) anuncio.textContent = ''
+  else if (estado && anuncio.textContent !== dito) anuncio.textContent = dito
 }
 
 // ---- Navegação e telas ----
@@ -58,6 +59,11 @@ function abrirTela({ focarTitulo = true } = {}) {
   if (naEntrada || !estado) return
   aberta?.fechar()
   const { rota, parametros } = lerRota(location.hash)
+  if (naoChegou(rota)) {
+    aberta = undefined
+    raiz.replaceChildren(el('div', { className: 'tela' }, falha(new ErroDaApi(0, 'Uma parte da página não chegou. Confira a sua internet.'), () => location.reload())))
+    return focar(raiz)
+  }
   const tela = telaDa(rota) ?? telaDa('inicio')
   if (tela.rota !== rota) history.replaceState(null, '', '#/inicio')
   const desligar = []
@@ -66,7 +72,7 @@ function abrirTela({ focarTitulo = true } = {}) {
   raiz.replaceChildren(conteudo)
   aberta = { fechar: () => desligar.forEach((d) => d()) }
   try {
-    const feita = tela.abrir(conteudo, { estado, contato, parametros, pedidos, tarefas, sair: () => entrada('saiu'), ouvir: (tipo, faz) => void desligar.push(ouvir(tipo, faz)) }) ?? {}
+    const feita = tela.abrir(conteudo, { estado, contato, parametros, pedidos, tarefas, sair, ouvir: (tipo, faz) => void desligar.push(ouvir(tipo, faz)) }) ?? {}
     if (feita.fechar) desligar.push(() => feita.fechar())
     aberta.atualizar = (novo) => feita.atualizar?.(novo)
   } catch (e) {
@@ -83,6 +89,18 @@ function abrirTela({ focarTitulo = true } = {}) {
 }
 
 // ---- Sessão e contato ----
+
+let saindo = false
+async function sair() {
+  saindo = true // os eventos podem notar a sessão encerrada antes de a resposta chegar
+  try {
+    await api('/api/sair', { metodo: 'POST' })
+    entrada('saiu')
+  } catch (e) {
+    saindo = false
+    throw e
+  }
+}
 
 function entrada(motivo) {
   if (naEntrada) return
@@ -109,6 +127,7 @@ function mudarContato(tem) {
   contato = tem
   const tinhaFoco = aviso.contains(document.activeElement)
   aviso.hidden = tem
+  document.getElementById('pode-ter-mudado').hidden = !estado
   insistencia.textContent = ''
   if (tinhaFoco) focar(raiz)
   mostrarFaixa()
@@ -117,7 +136,7 @@ function mudarContato(tem) {
 const linkRecusado = new URLSearchParams(location.search).get('entrada') === 'invalida'
 if (location.search) history.replaceState(null, '', location.pathname + location.hash)
 
-quandoPerderSessao(() => entrada(estado ? 'vencida' : linkRecusado ? 'recusado' : 'nova'))
+quandoPerderSessao(() => entrada(saindo ? 'saiu' : estado ? 'vencida' : linkRecusado ? 'recusado' : 'nova'))
 ouvir('estado', receberEstado)
 ouvir('contato', mudarContato)
 aviso.append(
@@ -141,6 +160,7 @@ async function comecar() {
   } catch (e) {
     if (naEntrada) return
     mudarContato(false)
+    raiz.replaceChildren(el('div', { className: 'tela' }, el('p', {}, 'O painel abre assim que o servidor responder.')))
   }
   ligarEventos()
 }

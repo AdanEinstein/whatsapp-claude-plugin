@@ -11,10 +11,18 @@ let ultimoEstado
 let fonte
 let tentativa = 0
 let ligada = false
-let relogio // próxima tentativa, ou o prazo da atual
+let relogio // próxima tentativa, ou o prazo da atual; `undefined` = nenhum correndo
 let carencia
 let sono
 
+const armar = (faz, ms) => {
+  clearTimeout(relogio)
+  relogio = setTimeout(faz, ms)
+}
+const desarmar = () => {
+  clearTimeout(relogio)
+  relogio = undefined
+}
 const avisar = (tipo, dado) => {
   for (const faz of ouvintes.get(tipo) ?? []) faz(dado)
 }
@@ -42,16 +50,16 @@ export function ouvir(tipo, faz) {
 }
 
 function abrir() {
-  clearTimeout(relogio)
+  desarmar()
   fonte?.close()
   ultimoQr = undefined
   const esta = new EventSource('/api/eventos')
   fonte = esta
   for (const tipo of ouvintes.keys()) if (tipo !== 'contato') esta.addEventListener(tipo, receber)
   // Rede que engole o pedido sem recusar: o navegador esperaria para sempre.
-  relogio = setTimeout(cair, PRAZO_MS)
+  armar(cair, PRAZO_MS)
   esta.onopen = () => {
-    clearTimeout(relogio)
+    desarmar()
     clearTimeout(carencia)
     carencia = undefined
     tentativa = 0
@@ -60,18 +68,22 @@ function abrir() {
   esta.onerror = async () => {
     // Uma queda de um instante não merece alarde: só avisa se não voltar logo.
     carencia ??= setTimeout(() => avisar('contato', false), 1_500)
-    if (esta.readyState !== EventSource.CLOSED) return // o navegador está tentando de novo
-    clearTimeout(relogio)
+    if (esta.readyState !== EventSource.CLOSED) {
+      // O navegador está tentando de novo, e essa tentativa também precisa de prazo.
+      if (relogio === undefined) armar(cair, PRAZO_MS)
+      return
+    }
+    desarmar()
     // Fechada de vez: ele não diz por quê. Uma sessão vencida responde 401, e `api` mostra a entrada.
     const vencida = await api('/api/estado').then(() => false, (e) => e.status === 401)
-    if (!vencida && esta === fonte) relogio = setTimeout(abrir, esperaDeContato(tentativa++))
+    if (!vencida && esta === fonte) armar(abrir, esperaDeContato(tentativa++))
   }
 }
 
 function cair() {
   avisar('contato', false)
   fonte?.close()
-  relogio = setTimeout(abrir, esperaDeContato(tentativa++))
+  armar(abrir, esperaDeContato(tentativa++))
 }
 
 /** A conexão pode morrer calada (o celular trocou de rede) e continuar parecendo aberta: de tempos em tempos, confere. */
@@ -93,7 +105,7 @@ export function ligarEventos() {
 }
 
 function dormir() {
-  clearTimeout(relogio)
+  desarmar()
   clearTimeout(carencia)
   carencia = undefined
   fonte?.close()
@@ -130,6 +142,6 @@ if (globalThis.document) {
     if (document.hidden) sono = setTimeout(dormir, 60_000)
     else void tentarContato()
   })
-  addEventListener('online', () => void tentarContato())
+  addEventListener('online', () => document.hidden || void tentarContato())
   setInterval(conferir, CONFERIR_MS)
 }

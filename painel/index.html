@@ -9,6 +9,7 @@
     <link rel="icon" href="/painel/favicon.svg" type="image/svg+xml">
     <link rel="preload" href="/painel/fontes/barlow-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/painel/fontes/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/painel/estilo.css">
     <link rel="modulepreload" href="/painel/app.js">
     <link rel="modulepreload" href="/painel/api.js">
     <link rel="modulepreload" href="/painel/componentes.js">
@@ -17,7 +18,9 @@
     <link rel="modulepreload" href="/painel/lib.js">
     <link rel="modulepreload" href="/painel/palheta.js">
     <link rel="modulepreload" href="/painel/telas.js">
-    <link rel="stylesheet" href="/painel/estilo.css">
+    <link rel="modulepreload" href="/painel/telas/inicio.js">
+    <link rel="modulepreload" href="/painel/telas/conexao.js">
+    <link rel="modulepreload" href="/painel/telas/autonomo.js">
     <script type="module" src="/painel/partida.js"></script>
   </head>
   <body>
@@ -33,7 +36,7 @@
       </section>
       <p id="anuncio" class="so-leitor" role="status"></p>
       <div id="sem-contato" class="sem-contato" role="alert" hidden>
-        <p>Sem contato com o servidor. Ele pode estar desligado, ou a sua internet caiu. O painel continua tentando; até lá, o que aparece abaixo pode ter mudado.</p>
+        <p>Sem contato com o servidor. Ele pode estar desligado, ou a sua internet caiu. O painel continua tentando.<span id="pode-ter-mudado"> Até lá, o que aparece abaixo pode ter mudado.</span></p>
       </div>
       <main id="conteudo" tabindex="-1">
         <div class="tela"><div class="esqueleto" role="status" aria-label="Carregando"><span></span><span></span><span></span></div></div>

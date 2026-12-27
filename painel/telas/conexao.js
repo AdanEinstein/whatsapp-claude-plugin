@@ -31,7 +31,10 @@ export const tela = {
     let temContato = contato
     let temQr = false
     let querQr = false // o dono quer ler um QR nesta visita
-    let pedido // relógio do pedido de QR que o servidor ainda não mostrou ter começado
+    let pedido = 0 // pedido de QR a caminho, ou aceito e que o servidor ainda não mostrou ter começado
+    let prazo
+    let pedidos = 0
+    let fechada = false
     let levas = 0
     let recemConectado = false // conectou com esta tela aberta
     let chaveDoRecado // situação de quando o dono clicou: noutra, o recado é velho
@@ -39,22 +42,25 @@ export const tela = {
     let antes = ''
 
     const encerrarPedido = () => {
-      clearTimeout(pedido)
-      pedido = undefined
+      clearTimeout(prazo)
+      pedido = 0
     }
 
     async function parear() {
       querQr = true
       resposta.limpar()
       encerrarPedido()
-      pedido = setTimeout(() => {
-        pedido = undefined
-        atualizar(atual)
-      }, RESPOSTA_MS)
+      const este = (pedido = ++pedidos)
       atualizar(atual) // o esqueleto já responde ao clique
       try {
         await api('/api/conexao/parear', { metodo: 'POST' })
+        if (pedido !== este || fechada) return // o servidor já mostrou que começou
+        prazo = setTimeout(() => {
+          pedido = 0
+          atualizar(atual)
+        }, RESPOSTA_MS)
       } catch (e) {
+        if (fechada) return
         querQr = false
         encerrarPedido()
         atualizar(atual)
@@ -74,7 +80,11 @@ export const tela = {
       resposta.limpar()
       try {
         const { conectado } = await api('/api/conexao/retomar', { metodo: 'POST' })
-        if (!conectado) resposta.erro(s.semSucesso)
+        // A situação pode ter mudado durante a espera: o recado é sobre a de agora.
+        const agora = situacaoDaConexao(atual.conexao)
+        if (conectado || agora.chave === 'conectado') return
+        chaveDoRecado = agora.chave
+        resposta.erro(agora.semSucesso ?? s.semSucesso)
       } catch (e) {
         resposta.erro(e)
       }
@@ -90,17 +100,18 @@ export const tela = {
     function desenharQr(s) {
       const correndo = s.chave === 'qr' || s.chave === 'preparando'
       const esgotou = querQr && !correndo && !pedido && levas >= LEVAS
+      const pronto = s.chave === 'qr' && temQr && temContato
       let quadro
       let nota
       if (!temContato) [quadro, nota] = [esqueleto(1), 'O código volta quando o servidor responder.']
-      else if (s.chave === 'qr' && temQr) [quadro, nota] = [imagem, 'O código se renova sozinho.']
+      else if (pronto) [quadro, nota] = [imagem, 'O código se renova sozinho.']
       else if (correndo || (querQr && !esgotou)) quadro = esqueleto(1)
       else [quadro, nota] = [botao(esgotou ? 'Mostrar outro QR code' : 'Mostrar o QR code', pedirQr, { principal: true }), esgotou && 'Ninguém leu o código, e a tela parou de pedir outro.']
       return el(
         'div',
         { className: 'parear' },
-        el('p', { className: 'so-estreito' }, 'Vai ler com este celular? Ele não consegue ler a própria tela. Abra o painel no computador: lá você entra com outro link, criado no terminal da máquina do servidor.'),
-        el('div', { className: 'parear-qr' }, quadro, nota && el('p', { className: 'nota' }, nota)),
+        !pronto && el('p', { className: 'so-estreito' }, 'Vai ler com este celular? Ele não consegue ler a própria tela. Abra o painel no computador: lá você entra com outro link, criado no terminal da máquina do servidor com o subcomando "painel".'),
+        el('div', { className: 'parear-qr' }, quadro, nota && el('p', { className: 'nota' }, nota), pronto && el('p', { className: 'nota so-estreito' }, 'Leia com outro aparelho: este não consegue ler a própria tela.')),
         el('ol', { className: 'passos' }, PASSOS.map((p) => el('li', {}, p))),
       )
     }
@@ -166,6 +177,7 @@ export const tela = {
     return {
       atualizar,
       fechar() {
+        fechada = true
         clearTimeout(demora)
         encerrarPedido()
         document.removeEventListener('visibilitychange', voltou)

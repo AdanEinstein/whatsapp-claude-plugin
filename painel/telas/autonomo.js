@@ -1,6 +1,6 @@
 // Modo autônomo: uma chave. Ligar pede confirmação com o risco dito; desligar vale na hora.
 import { api } from '../api.js'
-import { chave, confirmacao, el, focar, recado } from '../componentes.js'
+import { chave, confirmacao, el, focar, recado, trocar } from '../componentes.js'
 import { plural } from '../lib.js'
 
 const conectado = ({ conexao }) => conexao.status === 'conectado'
@@ -33,7 +33,15 @@ export const tela = {
         return false
       },
     })
-    raiz.append(controle.no, lugar, resposta.no)
+    const semWhatsapp = el('div')
+    raiz.append(controle.no, semWhatsapp, lugar, resposta.no)
+
+    /** Ligado sem conexão não atende ninguém: a tela diz, e leva a quem resolve. */
+    function explicar() {
+      const falta = ligado && !conectado(atual)
+      if (falta !== !!semWhatsapp.firstChild) trocar(semWhatsapp, falta && el('p', { className: 'nota observacao' }, 'O WhatsApp está desconectado, então ninguém está respondendo agora. ', el('a', { href: '#/conexao' }, 'Ver a conexão')))
+    }
+    explicar()
 
     const resultado = (ativos) => {
       if (!ligado) return 'Salvo. Nenhum agente responde a partir de agora.'
@@ -42,20 +50,25 @@ export const tela = {
       return `Salvo. ${plural(ativos, 'agente ativo responde', 'agentes ativos respondem')} a partir de agora.`
     }
 
+    /** Devolve o valor que ficou valendo. */
     async function gravar(ligar) {
       resposta.limpar()
       gravando = true
+      controle.controle.setAttribute('aria-busy', 'true') // tocar na chave agora não abre outra pergunta
       try {
         const { modoAutonomo, ativos } = await api('/api/autonomo', { metodo: 'PUT', corpo: { ligado: ligar } })
         ligado = modoAutonomo
         resposta.certo(resultado(ativos))
-        return true
       } catch (e) {
+        // O pedido pode ter valido e só a resposta se perdido: vale o que o servidor contou por último.
+        ligado = atual.modoAutonomo
         resposta.erro(e)
-        return false
       } finally {
         gravando = false
+        controle.controle.removeAttribute('aria-busy')
       }
+      explicar()
+      return ligado
     }
 
     function fechar() {
@@ -87,7 +100,7 @@ export const tela = {
       api('/api/agentes').then(
         ({ agentes }) => {
           const ativos = agentes.filter((a) => a.ativo).length
-          quantos.textContent = ativos ? `${plural(ativos, 'agente ativo vai responder', 'agentes ativos vão responder')}.` : 'Nenhum agente está ativo agora: só responde quem você ativar depois.'
+          quantos.textContent = ativos ? `${plural(ativos, 'agente ativo vai responder', 'agentes ativos vão responder')}${conectado(atual) ? '' : ' quando o WhatsApp conectar'}.` : 'Nenhum agente está ativo agora: só responde quem você ativar depois.'
         },
         () => quantos.remove(),
       )
@@ -96,8 +109,10 @@ export const tela = {
     return {
       atualizar(novo) {
         atual = novo
-        if (gravando || novo.modoAutonomo === ligado) return
+        if (gravando) return
+        if (novo.modoAutonomo === ligado) return explicar()
         ligado = novo.modoAutonomo
+        explicar()
         // Mudou por outro lugar (uma sessão do Claude, outra aba): a pergunta e o recado perderam o sentido.
         resposta.limpar()
         fechar()
