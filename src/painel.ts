@@ -14,7 +14,7 @@ import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, autonomousOn, avisos, avisosShape, listPauses, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
-import { describeSettings, resetSetting, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
+import { checkSetting, describeSettings, saveSettings, SETTING_KEYS, SETTINGS, type Setting, type SettingKey } from './settings.ts'
 import type { Agent, openStore, PanelSession } from './store.ts'
 import { isVoiceFile, MAX_VOICE_BYTES, shownTtsUrl } from './voice.ts'
 
@@ -286,26 +286,16 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
           : 'O pedido tem um ajuste que não existe.',
       )
     const chave = name as SettingKey
-    const { ler, caminho, rotulo } = setting(chave)
     const text = value === null ? '' : settingText(kindOf(chave), value)
-    if (text === undefined) throw new HttpError(400, `${rotulo}: ${KIND_HINT[kindOf(chave)]}.`)
-    let read: unknown
+    if (text === undefined) throw new HttpError(400, `${setting(chave).rotulo}: ${KIND_HINT[kindOf(chave)]}.`)
     try {
-      read = ler(text)
+      texts.set(chave, checkSetting(chave, text))
     } catch (e) {
-      throw new HttpError(400, e instanceof Error ? e.message : `${rotulo}: valor inválido.`) // frase do registro, sem o valor
+      throw new HttpError(400, e instanceof Error ? e.message : `${setting(chave).rotulo}: valor inválido.`) // frase do registro, sem o valor
     }
-    // Vazio é o padrão: apagar a linha faz a origem dizer isso.
-    const empty = text.trim() === ''
-    if (!empty && caminho?.(String(read))) throw new HttpError(400, `${rotulo}: isto é um caminho de arquivo: muda no ambiente ou pelo comando \`ajuste\`.`)
-    texts.set(chave, empty ? null : text)
   }
-  const refusal = voiceServerRefusal(store, { ttsUrl: texts.get('ttsUrl'), ttsApiKey: texts.get('ttsApiKey'), ttsVoice: texts.get('ttsVoice') })
+  const refusal = saveSettings(store, texts)
   if (refusal) throw new HttpError(400, refusal)
-  // O endereço por último: se a gravação parar no meio, a chave e a voz antigas não ficam valendo com o servidor novo.
-  for (const [chave, text] of [...texts].sort(([a], [b]) => +(a === 'ttsUrl') - +(b === 'ttsUrl')))
-    if (text === null) resetSetting(store, chave)
-    else writeSetting(store, chave, text)
 }
 
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {

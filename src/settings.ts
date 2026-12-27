@@ -2,6 +2,7 @@
 // O valor em uso fica na tabela `settings` (`cfg:<chave>`), ao lado do último texto visto no ambiente
 // (`env:<chave>`). Vale a última mudança, venha ela do ambiente, do comando ou do painel.
 // Não importa config.ts nem logger.ts: config.ts é que lê daqui, e o logger lê config.ts.
+import { toJid } from './guard.ts'
 import type { openStore } from './store.ts'
 
 type Store = ReturnType<typeof openStore>
@@ -21,13 +22,25 @@ export type Setting<T> = {
   trava?: boolean
   /** Este valor é um caminho de arquivo? Caminho não muda nem aparece pelo painel: só ambiente e comando. */
   caminho?: (valor: string) => boolean
+  /** Só em trava: a mudança de `antes` para `depois` (valores já lidos) afrouxa a proteção? Ausente = toda mudança afrouxa. */
+  afrouxa?: (antes: unknown, depois: unknown) => boolean
+  /** Só em trava: o que fica exposto ao afrouxar, em uma frase para o dono. */
+  risco?: string
   rotulo: string
 }
 
 /** Voz que é um arquivo exportado do VoiceStudio (`.ovsvoice`, ou o antigo `.omnivoice`), e não um nome. */
 export const ehArquivoDeVoz = (valor: string): boolean => /\.(ovsvoice|omnivoice)$/i.test(valor)
 
-type Marcas = { segredo?: boolean; trava?: boolean }
+type Marcas = Pick<Setting<unknown>, 'segredo' | 'trava' | 'afrouxa' | 'risco'>
+
+const aumentou = (antes: unknown, depois: unknown): boolean => Number(depois) > Number(antes)
+/** Entrou número ou JID novo? O mesmo número escrito de outro jeito não conta. */
+function entrouNovo(antes: unknown, depois: unknown): boolean {
+  const tinha = new Set((antes as string[]).map(toJid))
+  return (depois as string[]).some((d) => !tinha.has(toJid(d)))
+}
+const limite: Marcas = { trava: true, afrouxa: aumentou, risco: 'Mais mensagens automáticas por período: sobe o custo e o risco de banimento.' }
 
 const texto = (env: string, padrao: string, rotulo: string): Setting<string> => ({ env, padrao, ler: (raw) => raw || padrao, rotulo })
 
@@ -93,13 +106,25 @@ const esforco = (env: string, padrao: Esforco, rotulo: string): Setting<Esforco>
 /** Os ajustes que valem na hora. O que é caminho de programa ou só faz sentido na subida fica em config.ts. */
 export const SETTINGS = {
   /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio pelas tools; o agente autônomo só é limitado quando ela está preenchida. */
-  allowlist: lista('WHATSAPP_ALLOWLIST', 'Destinatários permitidos', { trava: true }),
-  maxPerMinute: inteiro('WHATSAPP_MAX_PER_MINUTE', 5, 'Envios por minuto', { trava: true }),
+  allowlist: lista('WHATSAPP_ALLOWLIST', 'Destinatários permitidos', {
+    trava: true,
+    afrouxa: (antes, depois) => entrouNovo(antes, depois) || !(depois as string[]).length,
+    risco: 'O Claude passa a poder enviar a esses números. Com a lista vazia, os agentes respondem a qualquer contato do escopo deles.',
+  }),
+  maxPerMinute: inteiro('WHATSAPP_MAX_PER_MINUTE', 5, 'Envios por minuto', limite),
   /**
    * Modo autônomo: só liga com `on`. Qualquer outro texto desliga, e nunca é "inválido": recusado, um `off` ou
    * um `false` no ambiente deixaria valendo o `on` anterior.
    */
-  agentEnabled: { env: 'WHATSAPP_AGENT', padrao: false as boolean, ler: (raw: string) => raw === 'on', trava: true, rotulo: 'Modo autônomo permitido' },
+  agentEnabled: {
+    env: 'WHATSAPP_AGENT',
+    padrao: false as boolean,
+    ler: (raw: string) => raw === 'on',
+    trava: true,
+    afrouxa: (_antes: unknown, depois: unknown) => depois === true,
+    risco: 'Os agentes ativos respondem sozinhos, sem aprovação. Resposta automática a desconhecidos é o uso que o WhatsApp pune com banimento.',
+    rotulo: 'Modo autônomo permitido',
+  },
   /** Quem gera as respostas: 'api' (Claude API, com chave) ou 'claude' (`claude -p`, login do Claude Code). Vazio = config.ts escolhe. */
   agentEngine: {
     env: 'WHATSAPP_AGENT_ENGINE',
@@ -117,9 +142,13 @@ export const SETTINGS = {
   assistantEffort: esforco('WHATSAPP_ASSISTANT_EFFORT', 'low', 'Esforço do assistente de configuração'),
   anthropicApiKey: segredo('ANTHROPIC_API_KEY', 'Chave da Claude API'),
   /** Teto do servidor para o campo `destinos` dos agentes: números ou JIDs, separados por vírgula. Vazia = nenhum. */
-  agentTargets: lista('WHATSAPP_AGENT_DESTINOS', 'Destinos dos agentes', { trava: true }),
-  agentPerChatHour: inteiro('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10, 'Respostas por conversa, por hora', { trava: true }),
-  agentPerDay: inteiro('WHATSAPP_AGENT_MAX_PER_DAY', 200, 'Respostas por dia', { trava: true }),
+  agentTargets: lista('WHATSAPP_AGENT_DESTINOS', 'Destinos dos agentes', {
+    trava: true,
+    afrouxa: entrouNovo,
+    risco: 'Um agente pode passar a escrever nesse número ou grupo sem aprovação.',
+  }),
+  agentPerChatHour: inteiro('WHATSAPP_AGENT_MAX_PER_CHAT_HOUR', 10, 'Respostas por conversa, por hora', limite),
+  agentPerDay: inteiro('WHATSAPP_AGENT_MAX_PER_DAY', 200, 'Respostas por dia', limite),
   /** Minutos em silêncio num chat depois que o dono responde nele. */
   agentPauseMinutes: inteiro('WHATSAPP_AGENT_PAUSE_MINUTES', 30, 'Minutos de pausa quando o dono responde'),
   /** Quanto o agente espera o cliente parar de escrever antes de responder. */
@@ -148,7 +177,15 @@ export const SETTINGS = {
   /** Passou disso, a resposta vai em texto. Folgado de propósito: sem placa de vídeo a fala leva minutos. */
   ttsTimeoutSeconds: inteiro('WHATSAPP_TTS_TIMEOUT_SECONDS', 300, 'Segundos de espera pela voz'),
   /** Endereço pelo qual o painel é aberto de fora desta máquina, com `https://`. Vazio = só local. Entra na lista de endereços aceitos. */
-  painelUrl: { env: 'WHATSAPP_PAINEL_URL', padrao: '', ler: enderecoPublico, trava: true, rotulo: PAINEL_URL },
+  painelUrl: {
+    env: 'WHATSAPP_PAINEL_URL',
+    padrao: '',
+    ler: enderecoPublico,
+    trava: true,
+    // Sem `afrouxa`: toda mudança pede confirmação, até apagar. A frase serve aos dois casos.
+    risco: 'Com um endereço aqui, o painel passa a aceitar acesso por ele; vazio, só abre nesta máquina.',
+    rotulo: PAINEL_URL,
+  },
 } satisfies Record<string, Setting<unknown>>
 
 export type SettingKey = keyof typeof SETTINGS
@@ -234,6 +271,31 @@ export function voiceServerRefusal(store: Leitor, mudancas: { ttsUrl?: string | 
     return 'Este é outro servidor de voz, e o arquivo de voz em uso seria enviado a ele. Desligue a voz ou escolha uma voz da lista, troque o endereço e envie o arquivo de novo.'
   if (mudancas.ttsApiKey === undefined && readSetting(store, 'ttsApiKey'))
     return 'Este é outro servidor de voz, e a chave guardada seria enviada a ele. Informe a chave de novo, ou apague-a, junto com o endereço.'
+  return undefined
+}
+
+/**
+ * Confere um valor pedido pelo dono no painel ou no chat de configuração. Devolve o texto a gravar, ou `null` se é
+ * voltar ao padrão (texto vazio). Lança com frase para o dono, que nunca repete o valor.
+ */
+export function checkSetting(chave: SettingKey, texto: string): string | null {
+  const { ler, caminho, rotulo } = entrada(chave)
+  const lido = ler(texto)
+  // Vazio é o padrão: apagar a linha faz a origem dizer isso.
+  if (texto.trim() === '') return null
+  if (caminho?.(String(lido))) throw new Error(`${rotulo}: ${E_CAMINHO}`)
+  return texto
+}
+export const E_CAMINHO = 'isto é um caminho de arquivo: muda no ambiente ou pelo comando `ajuste`.'
+
+/** Grava as mudanças já conferidas por `checkSetting`. Devolve o motivo se o servidor de voz não pode mudar assim: nada é gravado. */
+export function saveSettings(store: Gravador, mudancas: ReadonlyMap<SettingKey, string | null>): string | undefined {
+  const recusa = voiceServerRefusal(store, { ttsUrl: mudancas.get('ttsUrl'), ttsApiKey: mudancas.get('ttsApiKey'), ttsVoice: mudancas.get('ttsVoice') })
+  if (recusa) return recusa
+  // O endereço por último: se a gravação parar no meio, a chave e a voz antigas não ficam valendo com o servidor novo.
+  for (const [chave, texto] of [...mudancas].sort(([a], [b]) => +(a === 'ttsUrl') - +(b === 'ttsUrl')))
+    if (texto === null) resetSetting(store, chave)
+    else writeSetting(store, chave, texto)
   return undefined
 }
 
