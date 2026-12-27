@@ -462,7 +462,9 @@ type SettingStore = Pick<AgentStore, 'setting' | 'setSetting' | 'deleteSetting'>
 const settingEntry = (chave: SettingKey): Setting<unknown> => SETTINGS[chave]
 /** Só vale na subida: está em `config`, mas não no registro. */
 const startOnly = (): string[] => Object.keys(config).filter((k) => !Object.hasOwn(SETTINGS, k))
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** Os dois valores são o mesmo ajuste? Endereço de voz com senha gravada: o mesmo endereço sem ela não é mudança. */
+const same = (chave: SettingKey, a: unknown, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b) || (chave === 'ttsUrl' && shownSetting(chave, a) === shownSetting(chave, b))
 
 /** O valor de um ajuste como o dono e o modelo o leem: sem segredo, sem caminho de arquivo e sem a senha de um endereço. */
 function shownSetting(chave: SettingKey, valor: unknown): string {
@@ -471,6 +473,18 @@ function shownSetting(chave: SettingKey, valor: unknown): string {
   if (typeof valor === 'boolean') return valor ? 'ligado' : 'desligado'
   if (Array.isArray(valor)) return valor.length ? valor.join(', ') : 'nenhum (lista vazia)'
   return chave === 'ttsUrl' ? shownTtsUrl(String(valor)) : String(valor) || 'vazio'
+}
+
+/**
+ * Mudar este ajuste para `texto` (vazio = o padrão) afrouxa uma trava? Devolve o risco, em frase fixa para o dono, ou
+ * `undefined` se não afrouxa. É a regra do chat e do painel; mora aqui porque settings.ts não pode importar voice.ts.
+ */
+export function loosens(store: Pick<AgentStore, 'setting'>, chave: SettingKey, texto: string): string | undefined {
+  const s = settingEntry(chave)
+  const antes = readSetting(store, chave)
+  const depois = settingValue(chave, texto)
+  if (!s.trava || same(chave, antes, depois) || !(s.afrouxa?.(antes, depois) ?? true)) return undefined
+  return s.risco ?? 'Isso afrouxa uma proteção do servidor.'
 }
 
 /** Os ajustes para o modelo ver. O que só vale na subida entra só pelo nome. */
@@ -537,14 +551,12 @@ export function changeSetting(store: SettingStore, chave: string, valor: string,
   const waiting = pendingSetting(store, now)
   // Um pedido novo para o mesmo ajuste substitui o que esperava o "sim".
   if (waiting?.chave === key) store.setSetting('pendingSetting', '')
-  const antes = readSetting(store, key)
-  const depois = settingValue(key, texto)
-  // Endereço de voz com senha gravada: o mesmo endereço sem ela não é mudança, e gravá-lo a apagaria.
-  if (same(antes, depois) || (key === 'ttsUrl' && shownSetting(key, antes) === shownSetting(key, depois))) return 'Já está assim.'
+  // Inclui o endereço de voz com senha gravada: gravar o mesmo endereço sem ela a apagaria.
+  if (same(key, readSetting(store, key), settingValue(key, texto))) return 'Já está assim.'
   // As recusas do servidor de voz vêm antes da pergunta: o dono não confirma o que não vai valer.
   const voice = voiceRefusal(voiceServerRefusal(store, key === 'ttsUrl' ? { ttsUrl: texto || null } : {}))
   if (voice) return voice
-  if (s.trava && (s.afrouxa?.(antes, depois) ?? true)) {
+  if (loosens(store, key, texto)) {
     // Uma pergunta por vez: a que ainda nem foi feita não pode sumir sem o dono saber.
     const target = pendingTarget(store, now)
     const lost = waiting && waiting.chave !== key && !waiting.perguntou ? `a mudança de "${settingEntry(waiting.chave as SettingKey).rotulo}"` : target && !target.perguntou ? 'a liberação do destino' : ''
