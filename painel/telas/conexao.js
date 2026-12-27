@@ -1,12 +1,13 @@
 // Conexão com o WhatsApp: o QR ao vivo, o que houve quando caiu e como voltar.
 import { api } from '../api.js'
 import { botao, dados, el, esqueleto, recado, trocar } from '../componentes.js'
-import { formatarConta, motivoDaQueda, proximaTentativa, quando, situacaoDaConexao } from '../lib.js'
+import { codigoDaQueda, formatarConta, motivoDaQueda, proximaTentativa, quando, situacaoDaConexao } from '../lib.js'
 
 // O servidor mostra alguns QR e, se ninguém lê, para. A tela pede outra leva sozinha, com limite: conta parada no
 // QR por horas é tráfego à toa com o WhatsApp.
 const LEVAS = 5
 const DEMORA_MS = 20_000
+const RESPOSTA_MS = 3_000 // do pedido de QR até o servidor dizer que começou
 
 const PASSOS = ['Abra o WhatsApp no celular.', 'Toque em Dispositivos conectados e depois em Conectar dispositivo.', 'Aponte a câmera para o QR code desta tela.']
 
@@ -16,9 +17,9 @@ export const tela = {
   folha: true,
   tarefas({ conexao }) {
     const s = situacaoDaConexao(conexao)
-    return s.chave === 'conectado' ? [] : [{ ordem: 0, titulo: 'Conectar o WhatsApp', texto: s.resumo, href: '#/conexao', pede: s.pede }]
+    return s.chave === 'conectado' ? [] : [{ ordem: 0, titulo: s.tarefa, texto: s.resumo, href: '#/conexao', pede: s.pede }]
   },
-  abrir(raiz, { estado, ouvir }) {
+  abrir(raiz, { estado, contato, ouvir }) {
     const titulo = el('h2')
     const texto = el('p', { 'aria-live': 'polite' })
     const corpo = el('div', { className: 'conexao-corpo' })
@@ -26,34 +27,54 @@ export const tela = {
     raiz.append(el('div', { className: 'bloco' }, titulo, texto), corpo, resposta.no)
 
     const imagem = el('img', { className: 'qr', alt: 'QR code para ler com o WhatsApp do celular', width: 288, height: 288 })
+    let atual = estado
+    let temContato = contato
     let temQr = false
-    let pediu = false // o dono quer ler um QR nesta visita
+    let querQr = false // o dono quer ler um QR nesta visita
+    let pedido // relógio do pedido de QR que o servidor ainda não mostrou ter começado
     let levas = 0
     let recemConectado = false // conectou com esta tela aberta
+    let chaveDoRecado // situação de quando o dono clicou: noutra, o recado é velho
     let demora
     let antes = ''
-    let atual = estado
+
+    const encerrarPedido = () => {
+      clearTimeout(pedido)
+      pedido = undefined
+    }
 
     async function parear() {
-      pediu = true
+      querQr = true
       resposta.limpar()
+      encerrarPedido()
+      pedido = setTimeout(() => {
+        pedido = undefined
+        atualizar(atual)
+      }, RESPOSTA_MS)
+      atualizar(atual) // o esqueleto já responde ao clique
       try {
         await api('/api/conexao/parear', { metodo: 'POST' })
       } catch (e) {
-        pediu = false
+        querQr = false
+        encerrarPedido()
+        atualizar(atual)
+        chaveDoRecado = situacaoDaConexao(atual.conexao).chave
         resposta.erro(e)
       }
     }
     const pedirQr = () => {
       levas = 0
-      return parear()
+      void parear()
     }
+
     async function retomar() {
-      resposta.limpar()
+      const s = situacaoDaConexao(atual.conexao)
+      chaveDoRecado = s.chave
       recemConectado = false
+      resposta.limpar()
       try {
         const { conectado } = await api('/api/conexao/retomar', { metodo: 'POST' })
-        if (!conectado) resposta.erro('Ainda não conectou. Confira a internet da máquina do servidor e tente de novo.')
+        if (!conectado) resposta.erro(s.semSucesso)
       } catch (e) {
         resposta.erro(e)
       }
@@ -61,33 +82,47 @@ export const tela = {
 
     /** A leva de QR acabou sem leitura: pede outra, se alguém está olhando. */
     function renovar() {
-      if (!pediu || document.hidden || levas >= LEVAS) return
+      if (!querQr || pedido || !temContato || document.hidden || levas >= LEVAS) return
       levas++
       void parear()
     }
 
-    const passos = () => el('ol', { className: 'passos' }, PASSOS.map((p) => el('li', {}, p)))
-    const outroAparelho = () => el('p', { className: 'nota so-estreito' }, 'O celular não consegue ler o QR da própria tela. Abra este painel no computador.')
+    function desenharQr(s) {
+      const correndo = s.chave === 'qr' || s.chave === 'preparando'
+      const esgotou = querQr && !correndo && !pedido && levas >= LEVAS
+      let quadro
+      let nota
+      if (!temContato) [quadro, nota] = [esqueleto(1), 'O código volta quando o servidor responder.']
+      else if (s.chave === 'qr' && temQr) [quadro, nota] = [imagem, 'O código se renova sozinho.']
+      else if (correndo || (querQr && !esgotou)) quadro = esqueleto(1)
+      else [quadro, nota] = [botao(esgotou ? 'Mostrar outro QR code' : 'Mostrar o QR code', pedirQr, { principal: true }), esgotou && 'Ninguém leu o código, e a tela parou de pedir outro.']
+      return el(
+        'div',
+        { className: 'parear' },
+        el('p', { className: 'so-estreito' }, 'Está no celular da conta? Ele não consegue ler a própria tela. Abra o painel no computador, com outro link: lá, o terminal da máquina do servidor cria um.'),
+        el('div', { className: 'parear-qr' }, quadro, nota && el('p', { className: 'nota' }, nota)),
+        el('ol', { className: 'passos' }, PASSOS.map((p) => el('li', {}, p))),
+      )
+    }
 
     function desenhar(s) {
       const { conexao, fuso } = atual
-      if (s.acao === 'parear') {
-        const esgotou = pediu && levas >= LEVAS
-        const pronto = s.chave === 'qr' && temQr
-        const quadro = pronto ? imagem : s.chave === 'qr' || s.chave === 'preparando' || (pediu && !esgotou) ? esqueleto(1) : botao(esgotou ? 'Mostrar outro QR code' : 'Mostrar o QR code', pedirQr, { principal: true, ocupado: 'Preparando…' })
-        return [
-          el('div', { className: 'parear' }, el('div', { className: 'parear-qr' }, quadro, pronto && el('p', { className: 'nota' }, 'O código se renova sozinho.'), esgotou && s.chave !== 'qr' && s.chave !== 'preparando' && el('p', { className: 'nota' }, 'Ninguém leu o código, e a tela parou de pedir outro.')), el('div', {}, passos(), outroAparelho())),
-        ]
-      }
+      if (s.acao === 'parear') return [desenharQr(s)]
       if (s.chave === 'conectado')
         return [
           recemConectado && el('p', { className: 'pronto' }, 'O servidor já recebe as mensagens desta conta. ', el('a', { href: '#/inicio' }, 'Ver o que dá para fazer')),
           dados([['Conta', formatarConta(conexao.conta)], ['Conectado desde', quando(conexao.conectadoDesde, fuso)]]),
-          el('p', { className: 'nota' }, 'Para desconectar, abra Dispositivos conectados no celular e remova este aparelho.'),
+          el('p', { className: 'nota' }, 'Para desconectar, abra Dispositivos conectados no celular e remova o aparelho que o servidor usa.'),
         ]
       if (!s.acao) return []
+      const caiu = s.chave === 'queda'
       return [
-        dados([['Motivo', s.chave === 'queda' && motivoDaQueda(conexao.ultimoErro)], ['Fora do ar desde', quando(conexao.foraDesde, fuso)], ['Próxima tentativa', !conexao.parado && proximaTentativa(conexao.proximaTentativa, fuso)]]),
+        dados([
+          ['Motivo', caiu && motivoDaQueda(conexao.ultimoErro)],
+          ['Código para suporte', caiu && codigoDaQueda(conexao.ultimoErro)],
+          ['Fora do ar desde', quando(conexao.foraDesde, fuso)],
+          ['Próxima tentativa', !conexao.parado && proximaTentativa(conexao.proximaTentativa, fuso)],
+        ]),
         el('div', { className: 'acoes' }, botao(s.rotulo, retomar, { principal: s.pede, ocupado: 'Conectando…' })),
       ]
     }
@@ -95,28 +130,34 @@ export const tela = {
     function atualizar(novo) {
       atual = novo
       const s = situacaoDaConexao(novo.conexao)
-      if (s.chave === 'qr' || s.chave === 'preparando') pediu = true
+      if (novo.conexao.status !== 'desconectado') encerrarPedido()
+      if (s.chave === 'qr' || s.chave === 'preparando') querQr = true
       if (s.chave === 'conectado') {
-        recemConectado ||= pediu
-        pediu = false
+        recemConectado ||= querQr
+        querQr = false
+      }
+      if (s.chave !== chaveDoRecado && s.chave !== 'conectando') resposta.limpar()
+      const agora = JSON.stringify([novo.conexao, temQr, querQr, !!pedido, temContato, levas >= LEVAS])
+      if (agora !== antes) {
+        antes = agora
+        titulo.textContent = s.titulo
+        texto.textContent = s.texto
+        texto.hidden = !s.texto
+        trocar(corpo, desenhar(s))
+        clearTimeout(demora)
+        if (s.chave === 'preparando' || s.chave === 'conectando')
+          demora = setTimeout(() => (texto.textContent = 'Está demorando mais que o normal. Confira a internet da máquina do servidor. Esta tela continua tentando.'), DEMORA_MS)
       }
       if (s.chave === 'nunca' || s.chave === 'revogada') renovar()
-      const agora = JSON.stringify([novo.conexao, temQr, pediu, levas >= LEVAS])
-      if (agora === antes) return
-      antes = agora
-      titulo.textContent = s.titulo
-      texto.textContent = s.texto
-      texto.hidden = !s.texto
-      trocar(corpo, desenhar(s))
-      clearTimeout(demora)
-      if (s.chave === 'preparando' || s.chave === 'conectando')
-        demora = setTimeout(() => (texto.textContent = 'Está demorando mais que o normal. Confira a internet da máquina do servidor. Esta tela continua tentando.'), DEMORA_MS)
-      if (s.chave === 'conectado') resposta.limpar()
     }
 
     ouvir('qr', ({ svg }) => {
       temQr = !!svg
       if (svg) imagem.src = `data:image/svg+xml,${encodeURIComponent(svg)}`
+      atualizar(atual)
+    })
+    ouvir('contato', (tem) => {
+      temContato = tem
       atualizar(atual)
     })
     const voltou = () => !document.hidden && atualizar(atual)
@@ -126,6 +167,7 @@ export const tela = {
       atualizar,
       fechar() {
         clearTimeout(demora)
+        encerrarPedido()
         document.removeEventListener('visibilitychange', voltou)
       },
     }

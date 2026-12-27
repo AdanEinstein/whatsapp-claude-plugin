@@ -2,21 +2,28 @@
 import { api } from './api.js'
 import { esperaDeContato } from './lib.js'
 
-const ouvintes = new Map([['qr', new Set()]]) // tipo do evento → funções
+const PRAZO_MS = 10_000 // para a conexão abrir
+const CONFERIR_MS = 30_000
+
+const ouvintes = new Map([['estado', new Set()], ['qr', new Set()]]) // tipo do evento → funções
 let ultimoQr // o servidor só manda o QR quando ele muda: a tela que abre depois precisa do que já chegou
+let ultimoEstado
 let fonte
 let tentativa = 0
-let relogio
+let ligada = false
+let relogio // próxima tentativa, ou o prazo da atual
 let carencia
 let sono
-let ligada = false
 
 const avisar = (tipo, dado) => {
   for (const faz of ouvintes.get(tipo) ?? []) faz(dado)
 }
+/** O estado sem a hora, que muda sozinha. */
+const essencia = ({ agora, ...resto }) => JSON.stringify(resto)
 const receber = (e) => {
   const dado = JSON.parse(e.data)
   if (e.type === 'qr') ultimoQr = dado
+  if (e.type === 'estado') ultimoEstado = essencia(dado)
   avisar(e.type, dado)
 }
 
@@ -38,36 +45,51 @@ function abrir() {
   clearTimeout(relogio)
   fonte?.close()
   ultimoQr = undefined
-  fonte = new EventSource('/api/eventos')
-  for (const tipo of ouvintes.keys()) if (tipo !== 'contato') fonte.addEventListener(tipo, receber)
-  fonte.onopen = () => {
-    tentativa = 0
+  const esta = new EventSource('/api/eventos')
+  fonte = esta
+  for (const tipo of ouvintes.keys()) if (tipo !== 'contato') esta.addEventListener(tipo, receber)
+  // Rede que engole o pedido sem recusar: o navegador esperaria para sempre.
+  relogio = setTimeout(cair, PRAZO_MS)
+  esta.onopen = () => {
+    clearTimeout(relogio)
     clearTimeout(carencia)
     carencia = undefined
+    tentativa = 0
     avisar('contato', true)
   }
-  const esta = fonte
-  fonte.onerror = async () => {
+  esta.onerror = async () => {
     // Uma queda de um instante não merece alarde: só avisa se não voltar logo.
     carencia ??= setTimeout(() => avisar('contato', false), 1_500)
     if (esta.readyState !== EventSource.CLOSED) return // o navegador está tentando de novo
+    clearTimeout(relogio)
     // Fechada de vez: ele não diz por quê. Uma sessão vencida responde 401, e `api` mostra a entrada.
     const vencida = await api('/api/estado').then(() => false, (e) => e.status === 401)
-    if (vencida || esta !== fonte) return
-    relogio = setTimeout(abrir, esperaDeContato(tentativa++))
+    if (!vencida && esta === fonte) relogio = setTimeout(abrir, esperaDeContato(tentativa++))
   }
+}
+
+function cair() {
+  avisar('contato', false)
+  fonte?.close()
+  relogio = setTimeout(abrir, esperaDeContato(tentativa++))
+}
+
+/** A conexão pode morrer calada (o celular trocou de rede) e continuar parecendo aberta: de tempos em tempos, confere. */
+async function conferir() {
+  const esta = fonte
+  if (!ligada || document.hidden || esta?.readyState !== EventSource.OPEN) return
+  const novo = await api('/api/estado', { prazoMs: PRAZO_MS }).catch(() => undefined)
+  if (esta !== fonte || !ligada) return
+  if (!novo) return cair()
+  if (essencia(novo) === ultimoEstado) return
+  // Pode ser só o evento ainda a caminho. Se em 3 s ele não chegou, a conexão está morta.
+  setTimeout(() => esta === fonte && ligada && essencia(novo) !== ultimoEstado && abrir(), 3_000)
 }
 
 export function ligarEventos() {
   if (ligada) return
   ligada = true
   abrir()
-}
-
-/** Para de ouvir o servidor de vez (sessão vencida). */
-export function desligarEventos() {
-  ligada = false
-  dormir()
 }
 
 function dormir() {
@@ -78,20 +100,36 @@ function dormir() {
   fonte = undefined
 }
 
-/** Tenta agora, sem esperar a próxima vez. */
+/** Para de ouvir o servidor de vez (sessão vencida). */
+export function desligarEventos() {
+  ligada = false
+  dormir()
+}
+
+/** Tenta agora, sem esperar a próxima vez. Devolve se o contato voltou em até 5 s. */
 export function tentarContato() {
-  if (!ligada) return
+  if (!ligada) return Promise.resolve(false)
   tentativa = 0
   abrir()
+  return new Promise((pronto) => {
+    const parar = ouvir('contato', (tem) => tem && terminar(true))
+    const prazo = setTimeout(() => terminar(false), 5_000)
+    function terminar(tem) {
+      clearTimeout(prazo)
+      parar()
+      pronto(tem)
+    }
+  })
 }
 
 if (globalThis.document) {
   // Aba escondida há um minuto não precisa do servidor, que consulta o estado a cada segundo por aba aberta.
-  // E o celular corta a rede dela sem avisar: na volta, a conexão é refeita.
+  // Na volta a conexão é sempre refeita: o celular corta a rede da aba escondida sem avisar.
   document.addEventListener('visibilitychange', () => {
     clearTimeout(sono)
     if (document.hidden) sono = setTimeout(dormir, 60_000)
-    else if (fonte?.readyState !== EventSource.OPEN) tentarContato()
+    else void tentarContato()
   })
-  addEventListener('online', tentarContato)
+  addEventListener('online', () => void tentarContato())
+  setInterval(conferir, CONFERIR_MS)
 }

@@ -9,8 +9,16 @@
     <link rel="icon" href="/painel/favicon.svg" type="image/svg+xml">
     <link rel="preload" href="/painel/fontes/barlow-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/painel/fontes/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="modulepreload" href="/painel/app.js">
+    <link rel="modulepreload" href="/painel/api.js">
+    <link rel="modulepreload" href="/painel/componentes.js">
+    <link rel="modulepreload" href="/painel/entrar.js">
+    <link rel="modulepreload" href="/painel/eventos.js">
+    <link rel="modulepreload" href="/painel/lib.js">
+    <link rel="modulepreload" href="/painel/palheta.js">
+    <link rel="modulepreload" href="/painel/telas.js">
     <link rel="stylesheet" href="/painel/estilo.css">
-    <script type="module" src="/painel/app.js"></script>
+    <script type="module" src="/painel/partida.js"></script>
   </head>
   <body>
     <a class="pular" href="#conteudo">Ir para o conteúdo</a>
@@ -26,7 +34,6 @@
       <p id="anuncio" class="so-leitor" role="status"></p>
       <div id="sem-contato" class="sem-contato" role="alert" hidden>
         <p>Sem contato com o servidor. Ele pode estar desligado, ou a sua internet caiu. O painel continua tentando; até lá, o que aparece abaixo pode ter mudado.</p>
-        <button id="tentar-contato" type="button" class="botao">Tentar agora</button>
       </div>
       <main id="conteudo" tabindex="-1">
         <div class="tela"><div class="esqueleto" role="status" aria-label="Carregando"><span></span><span></span><span></span></div></div>

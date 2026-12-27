@@ -61,12 +61,13 @@ export function linha({ titulo, texto, href, pede = false }) {
 export const lista = (...linhas) => el('ul', { className: 'lista' }, linhas.map((l) => el('li', {}, l)))
 
 /**
- * Chave liga e desliga. `aoMudar(ligar)` pode recusar devolvendo `false`: a chave volta.
+ * Chave liga e desliga. `aoMudar(ligar)` devolve `false` para não mudar, ou uma promessa: até ela responder, a chave
+ * fica como estava e diz "Ligando…" ou "Desligando…"; com `false`, não muda.
  * Devolve `{ no, controle, marcar(ligado) }`.
  */
 export function chave({ rotulo, texto, ligado, aoMudar }) {
   const id = novoId('chave')
-  const controle = el('input', { type: 'checkbox', role: 'switch', id, checked: ligado, 'aria-describedby': texto ? `${id}-texto` : undefined })
+  const controle = el('input', { type: 'checkbox', role: 'switch', id, checked: ligado, 'aria-labelledby': `${id}-rotulo`, 'aria-describedby': texto ? `${id}-texto` : undefined })
   const situacao = el('span', { className: 'chave-situacao', 'aria-hidden': 'true' })
   const marcar = (valor) => {
     controle.checked = valor
@@ -75,15 +76,20 @@ export function chave({ rotulo, texto, ligado, aoMudar }) {
   marcar(ligado)
   controle.addEventListener('change', async () => {
     const querLigar = controle.checked
-    marcar(querLigar)
+    controle.checked = !querLigar
+    if (controle.getAttribute('aria-busy')) return
+    const resposta = aoMudar(querLigar)
+    if (resposta === false) return
     controle.setAttribute('aria-busy', 'true')
-    if ((await aoMudar(querLigar)) === false) marcar(!querLigar)
+    situacao.textContent = querLigar ? 'Ligando…' : 'Desligando…'
+    const mudou = (await resposta) !== false
     controle.removeAttribute('aria-busy')
+    marcar(mudou ? querLigar : !querLigar)
   })
   const no = el(
     'label',
     { className: 'chave', htmlFor: id },
-    el('span', { className: 'chave-rotulo' }, rotulo),
+    el('span', { className: 'chave-rotulo', id: `${id}-rotulo` }, rotulo),
     el('span', { className: 'chave-controle' }, situacao, controle),
     texto && el('span', { className: 'chave-texto', id: `${id}-texto` }, texto),
   )
@@ -132,23 +138,39 @@ export function recado() {
     no,
     certo: (texto = 'Salvo') => mostrar('certo', texto),
     erro: (e) => mostrar('erro', typeof e === 'string' ? e : fraseDoErro(e)),
-    limpar: () => no.replaceChildren(),
+    limpar() {
+      no.replaceChildren()
+      delete no.dataset.tom
+    },
   }
 }
 
 /**
  * Confirmação na própria tela, para o que expõe o dono a um risco. `risco` sai em vermelho.
- * Nó pronto para pôr logo abaixo do controle; o foco vai para o título. Esc cancela.
+ * Nó pronto para pôr logo abaixo do controle; o foco vai para o título. Esc cancela. `texto`: frase ou nó.
+ * `principal: false` tira o âmbar do botão. Depois de confirmar não há mais o que cancelar: o pedido já saiu.
  */
-export function confirmacao({ titulo, risco, texto, confirmar, ocupado, aoConfirmar, aoCancelar }) {
+export function confirmacao({ titulo, risco, texto, confirmar, ocupado, principal = true, aoConfirmar, aoCancelar }) {
   const id = novoId('confirmacao')
+  let confirmando = false
+  const cancelar = botao('Cancelar', () => confirmando || aoCancelar())
+  const confirma = botao(confirmar, async () => {
+    confirmando = true
+    cancelar.setAttribute('aria-disabled', 'true')
+    try {
+      await aoConfirmar()
+    } finally {
+      confirmando = false
+      cancelar.removeAttribute('aria-disabled')
+    }
+  }, { principal, ocupado })
   return el(
     'section',
-    { className: 'quadro confirmacao', 'aria-labelledby': id, onkeydown: (e) => e.key === 'Escape' && aoCancelar() },
+    { className: 'quadro confirmacao', 'aria-labelledby': id, onkeydown: (e) => e.key === 'Escape' && !confirmando && aoCancelar() },
     el('h2', { id, tabIndex: -1 }, titulo),
     risco && el('p', { className: 'risco' }, risco),
-    texto && el('p', {}, texto),
-    el('div', { className: 'acoes' }, botao(confirmar, aoConfirmar, { principal: true, ocupado }), botao('Cancelar', aoCancelar)),
+    typeof texto === 'string' ? el('p', {}, texto) : texto,
+    el('div', { className: 'acoes' }, confirma, cancelar),
   )
 }
 
@@ -171,10 +193,11 @@ export function trocar(raiz, ...nos) {
   if (tinhaFoco) focar(raiz)
 }
 
-/** Leva o foco ao título de `raiz`. */
+/** Leva o foco ao título de `raiz`; sem um ali dentro, ao da tela. */
 export function focar(raiz) {
-  const titulo = raiz.matches('h1, h2') ? raiz : raiz.querySelector('h1, h2')
+  const daTela = raiz.closest('.tela')
+  const titulo = raiz.querySelector('h1, h2') ?? daTela?.querySelector('h2') ?? daTela?.querySelector('h1')
   if (!titulo) return
   titulo.tabIndex = -1
-  titulo.focus()
+  titulo.focus({ preventScroll: true })
 }

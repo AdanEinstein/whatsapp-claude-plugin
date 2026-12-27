@@ -3,58 +3,75 @@ import { api } from '../api.js'
 import { chave, confirmacao, el, focar, recado } from '../componentes.js'
 import { plural } from '../lib.js'
 
+const conectado = ({ conexao }) => conexao.status === 'conectado'
+
 export const tela = {
   rota: 'autonomo',
   titulo: 'Modo autônomo',
-  tarefas: ({ modoAutonomo }) => [
-    { ordem: 10, titulo: 'Ligar ou desligar o modo autônomo', texto: modoAutonomo ? 'Ligado: os agentes respondem sozinhos.' : 'Desligado: nenhum agente responde.', href: '#/autonomo' },
+  tarefas: (estado) => [
+    {
+      ordem: 10,
+      titulo: 'Ligar ou desligar o modo autônomo',
+      texto: !estado.modoAutonomo ? 'Desligado: nenhum agente responde.' : conectado(estado) ? 'Ligado: os agentes respondem sozinhos.' : 'Ligado, mas só responde com o WhatsApp conectado.',
+      href: '#/autonomo',
+    },
   ],
   abrir(raiz, { estado }) {
+    let atual = estado
     let ligado = estado.modoAutonomo
+    let gravando = false
     const lugar = el('div')
     const resposta = recado()
     const controle = chave({
       rotulo: 'Agentes respondem sozinhos',
       texto: 'Ligado, cada agente ativo responde aos contatos dele sem pedir a sua aprovação. Desligado, nenhum agente responde.',
       ligado,
-      // Ao ligar, a chave volta e só muda depois da confirmação.
+      // Ao ligar, a chave só muda depois da confirmação.
       aoMudar(ligar) {
         if (!ligar) return gravar(false)
-        void perguntar()
+        perguntar()
         return false
       },
     })
     raiz.append(controle.no, lugar, resposta.no)
 
+    const resultado = (ativos) => {
+      if (!ligado) return 'Salvo. Nenhum agente responde a partir de agora.'
+      if (!ativos) return 'Salvo. Nenhum agente está ativo, então nada muda por enquanto.'
+      if (!conectado(atual)) return 'Salvo. Os agentes só respondem quando o WhatsApp conectar.'
+      return `Salvo. ${plural(ativos, 'agente ativo responde', 'agentes ativos respondem')} a partir de agora.`
+    }
+
     async function gravar(ligar) {
       resposta.limpar()
+      gravando = true
       try {
         const { modoAutonomo, ativos } = await api('/api/autonomo', { metodo: 'PUT', corpo: { ligado: ligar } })
         ligado = modoAutonomo
-        controle.marcar(ligado)
-        resposta.certo(ligado ? `Salvo. ${ativos ? `${plural(ativos, 'agente ativo responde', 'agentes ativos respondem')} a partir de agora.` : 'Nenhum agente está ativo, então nada muda por enquanto.'}` : 'Salvo. Nenhum agente responde a partir de agora.')
+        resposta.certo(resultado(ativos))
         return true
       } catch (e) {
         resposta.erro(e)
         return false
+      } finally {
+        gravando = false
       }
     }
 
     function fechar() {
-      if (!lugar.firstChild) return
+      const tinhaFoco = lugar.contains(document.activeElement)
       lugar.replaceChildren()
       controle.marcar(ligado)
-      controle.controle.focus()
+      if (tinhaFoco) controle.controle.focus()
     }
 
-    async function perguntar() {
+    function perguntar() {
       resposta.limpar()
-      // Quantos passam a responder: sem essa conta a pergunta ainda vale.
-      const agentes = await api('/api/agentes').then((r) => r.agentes.filter((a) => a.ativo).length, () => undefined)
+      const quantos = el('p', {}, 'Contando os agentes ativos…')
       const pergunta = confirmacao({
         titulo: 'Ligar o modo autônomo?',
         risco: 'As respostas saem sem a sua aprovação. Resposta automática a desconhecidos é o uso que o WhatsApp mais pune com banimento do número.',
-        texto: agentes === undefined ? undefined : agentes ? `${plural(agentes, 'agente ativo vai responder', 'agentes ativos vão responder')}.` : 'Nenhum agente está ativo agora: só responde quem você ativar depois.',
+        texto: quantos,
         confirmar: 'Ligar modo autônomo',
         ocupado: 'Ligando…',
         aoConfirmar: async () => {
@@ -65,15 +82,25 @@ export const tela = {
       })
       lugar.replaceChildren(pergunta)
       focar(pergunta)
+      pergunta.scrollIntoView({ block: 'nearest' })
+      // A pergunta não espera a contagem; sem ela, ainda vale.
+      api('/api/agentes').then(
+        ({ agentes }) => {
+          const ativos = agentes.filter((a) => a.ativo).length
+          quantos.textContent = ativos ? `${plural(ativos, 'agente ativo vai responder', 'agentes ativos vão responder')}.` : 'Nenhum agente está ativo agora: só responde quem você ativar depois.'
+        },
+        () => quantos.remove(),
+      )
     }
 
     return {
       atualizar(novo) {
-        if (novo.modoAutonomo === ligado) return
+        atual = novo
+        if (gravando || novo.modoAutonomo === ligado) return
         ligado = novo.modoAutonomo
-        // Mudou por outro lugar (o chat, uma sessão do Claude): a pergunta aberta perdeu o sentido.
-        lugar.replaceChildren()
-        controle.marcar(ligado)
+        // Mudou por outro lugar (uma sessão do Claude, outra aba): a pergunta e o recado perderam o sentido.
+        resposta.limpar()
+        fechar()
       },
     }
   },

@@ -1,6 +1,6 @@
 // A casca: sessão, faixa de situação, navegação e troca de tela.
 import { api, quandoPerderSessao } from './api.js'
-import { el, falha, focar, icone } from './componentes.js'
+import { botao, el, falha, focar, icone } from './componentes.js'
 import { mostrarEntrada } from './entrar.js'
 import { desligarEventos, ligarEventos, ouvir, tentarContato } from './eventos.js'
 import { lerRota, letreiros } from './lib.js'
@@ -11,6 +11,8 @@ const COLUNAS = 18 // "AUTÔNOMO DESLIGADO"
 const raiz = document.getElementById('conteudo')
 const aviso = document.getElementById('sem-contato')
 const anuncio = document.getElementById('anuncio')
+
+const insistencia = el('span', { role: 'status' })
 
 let estado
 let contato = true
@@ -31,7 +33,8 @@ function mostrarFaixa() {
   const novos = letreiros(estado, contato)
   for (const nome of ['conexao', 'autonomo']) faixa[nome].mostrar(novos[nome].texto, novos[nome])
   const dito = `${novos.conexao.dito}. ${novos.autonomo.dito}.`
-  if (estado && anuncio.textContent !== dito) anuncio.textContent = dito
+  // Sem contato, quem fala é o aviso da página.
+  if (estado && contato && anuncio.textContent !== dito) anuncio.textContent = dito
 }
 
 // ---- Navegação e telas ----
@@ -56,13 +59,14 @@ function abrirTela({ focarTitulo = true } = {}) {
   aberta?.fechar()
   const { rota, parametros } = lerRota(location.hash)
   const tela = telaDa(rota) ?? telaDa('inicio')
+  if (tela.rota !== rota) history.replaceState(null, '', '#/inicio')
   const desligar = []
   const conteudo = el('div', { className: 'tela' })
   if (!tela.semTitulo) conteudo.append(el('header', { className: 'tela-topo' }, !tela.area && el('a', { className: 'voltar', href: '#/inicio' }, icone('voltar'), 'Início'), el('h1', {}, tela.titulo)))
   raiz.replaceChildren(conteudo)
   aberta = { fechar: () => desligar.forEach((d) => d()) }
   try {
-    const feita = tela.abrir(conteudo, { estado, parametros, pedidos, tarefas, ouvir: (tipo, faz) => void desligar.push(ouvir(tipo, faz)) }) ?? {}
+    const feita = tela.abrir(conteudo, { estado, contato, parametros, pedidos, tarefas, sair: () => entrada('saiu'), ouvir: (tipo, faz) => void desligar.push(ouvir(tipo, faz)) }) ?? {}
     if (feita.fechar) desligar.push(() => feita.fechar())
     aberta.atualizar = (novo) => feita.atualizar?.(novo)
   } catch (e) {
@@ -87,6 +91,7 @@ function entrada(motivo) {
   aberta?.fechar()
   aberta = undefined
   document.body.className = 'na-entrada'
+  document.querySelector('.marca').removeAttribute('href')
   document.title = 'Entrar · Painel do WhatsApp'
   mostrarEntrada(raiz, motivo)
 }
@@ -102,8 +107,10 @@ function receberEstado(novo) {
 function mudarContato(tem) {
   if (tem === contato) return
   contato = tem
+  const tinhaFoco = aviso.contains(document.activeElement)
   aviso.hidden = tem
-  document.body.classList.toggle('fora-de-contato', !tem)
+  insistencia.textContent = ''
+  if (tinhaFoco) focar(raiz)
   mostrarFaixa()
 }
 
@@ -113,17 +120,24 @@ if (location.search) history.replaceState(null, '', location.pathname + location
 quandoPerderSessao(() => entrada(estado ? 'vencida' : linkRecusado ? 'recusado' : 'nova'))
 ouvir('estado', receberEstado)
 ouvir('contato', mudarContato)
-document.getElementById('tentar-contato').addEventListener('click', tentarContato)
-addEventListener('hashchange', () => {
-  // `#conteudo` é o atalho "Ir para o conteúdo", não uma tela.
-  if (location.hash === '' || location.hash.startsWith('#/')) abrirTela()
+aviso.append(
+  botao('Tentar agora', async () => {
+    insistencia.textContent = ''
+    if (!(await tentarContato()) && !contato) insistencia.textContent = 'Ainda sem contato.'
+  }, { ocupado: 'Tentando…' }),
+  insistencia,
+)
+document.querySelector('.pular').addEventListener('click', (e) => {
+  e.preventDefault() // o endereço guarda a tela aberta
+  raiz.focus()
 })
+addEventListener('hashchange', () => abrirTela())
 
 async function comecar() {
   mostrarFaixa()
-  await folhas
   try {
-    receberEstado(await api('/api/estado'))
+    const [atual] = await Promise.all([api('/api/estado'), folhas])
+    receberEstado(atual)
   } catch (e) {
     if (naEntrada) return
     mudarContato(false)

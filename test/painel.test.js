@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { celulas, esperaDeContato, formatarConta, lerRota, letreiros, motivoDaQueda, plural, proximaTentativa, quando, situacaoDaConexao } from '../painel/lib.js'
+import { celulas, codigoDaQueda, esperaDeContato, formatarConta, lerRota, letreiros, motivoDaQueda, plural, proximaTentativa, quando, situacaoDaConexao } from '../painel/lib.js'
 
 test('conexão: cada situação tem título, letreiro que cabe em 18 palhetas e a ação certa', () => {
   const casos = [
@@ -23,8 +23,8 @@ test('conexão: cada situação tem título, letreiro que cabe em 18 palhetas e 
     const s = situacaoDaConexao(conexao)
     assert.deepEqual([s.chave, s.acao, s.pede], [chave, acao, pede], JSON.stringify(conexao))
     assert.ok(s.titulo && s.palheta.length <= 18, chave)
-    if (acao === 'retomar') assert.ok(s.rotulo, chave)
-    if (chave !== 'conectado') assert.ok(s.resumo, chave)
+    if (acao === 'retomar') assert.ok(s.rotulo && s.semSucesso, chave)
+    if (chave !== 'conectado') assert.ok(s.tarefa && s.resumo, chave)
   }
 })
 
@@ -43,7 +43,7 @@ test('conexão: um estado que o painel não conhece cai num texto neutro, nunca 
 
 test('letreiros: dizem o estado em texto; sem contato, não repetem o que se sabia', () => {
   const estado = { conexao: { status: 'conectado', pareado: true }, modoAutonomo: true }
-  assert.deepEqual(letreiros(estado).conexao, { texto: 'Conectado', dito: 'Conexão: conectado', tom: undefined })
+  assert.deepEqual(letreiros(estado).conexao, { texto: 'Conectado', dito: 'Conexão: conectado' })
   assert.equal(letreiros(estado).autonomo.dito, 'Modo autônomo: ligado')
   const desligado = letreiros({ conexao: { status: 'aguardando_qr' }, modoAutonomo: false })
   assert.deepEqual([desligado.conexao.dito, desligado.autonomo.tom, desligado.autonomo.texto.length], ['Conexão: aguardando QR', 'apagado', 18])
@@ -54,8 +54,9 @@ test('letreiros: dizem o estado em texto; sem contato, não repetem o que se sab
 })
 
 test('motivo da queda: mostra a frase do servidor, conhecida ou não; sem motivo, uma frase neutra', () => {
-  assert.equal(motivoDaQueda('conexão fechada (código 428)'), 'Conexão fechada (código 428).')
-  assert.equal(motivoDaQueda('A conexão foi fechada (código 428).'), 'A conexão foi fechada (código 428).')
+  assert.equal(motivoDaQueda('conexão fechada (código 428)'), 'Conexão fechada.')
+  assert.equal(motivoDaQueda('A conexão foi fechada (código 428).'), 'A conexão foi fechada.')
+  assert.deepEqual(['caiu (código 428).', 'caiu', undefined].map(codigoDaQueda), ['428', '', ''], 'o código vai à parte')
   assert.equal(motivoDaQueda(' algo novo '), 'Algo novo.')
   for (const nada of [undefined, null, '', '  ']) assert.equal(motivoDaQueda(nada), 'O servidor não informou o motivo.')
 })

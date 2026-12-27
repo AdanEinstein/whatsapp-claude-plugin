@@ -12,7 +12,7 @@
 //   pedidos     (estado, temTela) => [{ ordem, titulo, texto, href }]: o que pede o dono; o Início mostra só o de menor ordem
 //   tarefas     (estado) => [{ ordem, titulo, texto, href, pede }]: linhas de "O que você quer fazer?"
 //   abrir       (raiz, contexto) => ({ atualizar(estado), fechar() }): os dois são opcionais
-// `contexto`: { estado, parametros, ouvir(tipo, faz) }. O que `ouvir` ligou se desliga sozinho ao sair da tela.
+// `contexto`: { estado, contato, parametros, ouvir(tipo, faz) }. O que `ouvir` ligou se desliga sozinho ao sair da tela.
 // Tela não importa este arquivo: um esperaria pelo outro. `temTela(rota)` diz se dá para ligar a outra tela.
 const NOMES = [
   // Início (ordem das tarefas: 0 a 99)
@@ -36,7 +36,11 @@ const NOMES = [
   // Ajustes (700 a 799)
 ]
 
-export const TELAS = (await Promise.all(NOMES.map((nome) => import(`./telas/${nome}.js`)))).map((m) => m.tela)
+// Uma tela que não carregou some da lista, e o resto do painel continua. Sem o Início não há painel (ver partida.js).
+const carregadas = await Promise.allSettled(NOMES.map((nome) => import(`./telas/${nome}.js`)))
+for (const { reason } of carregadas) if (reason) console.error(reason)
+if (!carregadas[0].value) throw carregadas[0].reason
+export const TELAS = carregadas.flatMap((c) => c.value?.tela ?? [])
 
 const porOrdem = (a, b) => a.ordem - b.ordem
 export const telaDa = (rota) => TELAS.find((t) => t.rota === rota)
