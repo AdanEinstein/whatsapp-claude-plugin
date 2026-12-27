@@ -104,7 +104,9 @@ export const tela = {
 
     const agora = () => somarMinutos(relogio.agora, Math.floor((Date.now() - relogio.em) / 60_000))
     const validade = (expira) => validadePorExtenso(expira, agora()) + (expira && outroFuso ? ', no horário do servidor' : '')
-    const nomesDe = (contatos) => pessoasDe(contatos, conhecidos).map((p) => p.titulo)
+    const nomesDe = (contatos) => pessoasDe(contatos, conhecidos).map((p) => p.nomeNaFrase)
+
+    const desdeJa = (feito, { expira }) => `${feito}. Vale desde já, ${expira ? validade(expira) : 'até você tirar'}.`
 
     // ---- Servidor ----
 
@@ -162,7 +164,7 @@ export const tela = {
       // Texto
       const texto = campo({
         rotulo: 'O que os agentes devem saber',
-        ajuda: 'Eles leem exatamente isto. Escreva o dia e a hora: “hoje” e “amanhã” ficam velhos.',
+        ajuda: 'Eles leem exatamente isto. Em vez de “hoje” ou “amanhã”, escreva a data.',
         controle: el('textarea', { rows: 2, value: aviso?.texto ?? '' }),
       })
       const conta = el('span', { className: 'nota aviso-conta', id: `${texto.controle.id}-conta` })
@@ -174,10 +176,7 @@ export const tela = {
       // Validade
       const expira = campo({ rotulo: 'Vale até', controle: el('input', { type: 'datetime-local', max: '9999-12-31T23:59', value: aviso?.expira ?? '' }) })
       const botoes = Object.entries({ hora: 'Por 1 hora', dia: 'Fim do dia', nunca: 'Sem prazo' }).map(([nome, rotulo]) => {
-        const no = botao(rotulo, () => {
-          usarAtalho(nome)
-          expira.erro('')
-        })
+        const no = botao(rotulo, () => usarAtalho(nome))
         no.dataset.atalho = nome
         return no
       })
@@ -186,14 +185,23 @@ export const tela = {
       expira.controle.after(eco)
       function dizerValidade() {
         const { value, validity } = expira.controle
-        const base = validity.badInput ? 'Complete o dia e a hora.' : value ? `Vale ${validadePorExtenso(value.slice(0, 16), agora())}.` : 'Sem prazo: fica guardado até você tirar.'
+        const base = validity.badInput
+          ? 'Falta completar o dia ou a hora.'
+          : !value
+            ? 'Sem prazo: fica guardado até você tirar.'
+            : aindaVale(value, agora())
+              ? `Vale ${validadePorExtenso(value.slice(0, 16), agora())}.`
+              : 'Esse horário já passou.'
+        eco.hidden = expira.controle.hasAttribute('aria-invalid')
         const dito = outroFuso ? `${base} A hora é a do servidor, onde agora são ${agora().slice(11)}.` : base
         if (eco.textContent !== dito) eco.textContent = dito
-        const ativo = value || validity.badInput ? atalho : 'nunca'
+        const ativo = validity.badInput ? undefined : value ? atalho : 'nunca'
         for (const no of botoes) no.setAttribute('aria-pressed', String(no.dataset.atalho === ativo))
       }
       function usarAtalho(nome) {
         atalho = nome
+        expira.erro('')
+        expira.controle.value = '' // apaga também o que ficou pela metade
         expira.controle.value = ATALHOS[nome](agora())
         dizerValidade()
       }
@@ -313,6 +321,8 @@ export const tela = {
       function mostrarErros(erros) {
         texto.erro(erros.texto)
         expira.erro(erros.expira)
+        // O erro já diz o que o eco diria.
+        eco.hidden = !!erros.expira
         mostrarErro(erroAgentes, erros.agentes)
         mostrarErro(erroContatos, erros.contatos)
         if (erros.agentes || erros.contatos) paraQuem.open = true
@@ -332,7 +342,7 @@ export const tela = {
         if (atual && igual(atual, item)) return // já está lá: a resposta de antes se perdeu, ou nada mudou
         if (original && !atual) {
           original = undefined
-          throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardá-lo como novo, toque em Salvar outra vez.')
+          throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardar como novo, toque em Salvar outra vez.')
         }
         if (original && !igual(atual, original)) {
           original = atual
@@ -392,9 +402,12 @@ export const tela = {
         expira.erro('')
         dizerValidade()
       })
+      // Data pela metade não gera `input`: sem isto a tela diria "sem prazo" com o dia já digitado.
+      for (const tipo of ['keyup', 'blur']) expira.controle.addEventListener(tipo, dizerValidade)
       const no = el(
         'form',
         { className: 'aviso-formulario', noValidate: true, onsubmit: (e) => e.preventDefault() },
+        aviso && el('h3', { className: 'aviso-titulo' }, 'Editar aviso'),
         texto.no,
         expira.no,
         paraQuem,
@@ -446,7 +459,7 @@ export const tela = {
         atual = novo
         texto.textContent = novo.texto
         ate.textContent = novo.expira ? `Vale ${validade(novo.expira)}` : 'Sem prazo'
-        quem.textContent = escopoPorExtenso(novo.para.agentes, nomesDe(novo.para.contatos))
+        quem.textContent = escopoPorExtenso(novo.para.agentes, nomesDe(novo.para.contatos), agentes?.map((a) => a.nome))
         esta.formulario?.conferir()
       }
       function fechar() {
@@ -476,7 +489,7 @@ export const tela = {
             fechar()
             pintar()
             const linha = linhas.get(salvo.id) ?? esta
-            linha.resposta.certo(`Salvo. Vale ${salvo.expira ? validade(salvo.expira) : 'até você tirar'}.`)
+            linha.resposta.certo(desdeJa('Salvo', salvo))
             linha.no.scrollIntoView({ block: 'nearest' })
             linha.editar.focus({ preventScroll: true })
           },
@@ -525,7 +538,7 @@ export const tela = {
       aoSalvar(salvo) {
         pintar()
         recadoDaLista.limpar()
-        novo.resposta.certo(`Guardado. Vale ${salvo.expira ? validade(salvo.expira) : 'até você tirar'}.`)
+        novo.resposta.certo(desdeJa('Guardado', salvo))
       },
     })
     const cheio = el('div', { className: 'quadro', hidden: true }, el('p', {}, `Já há ${MAX_AVISOS} avisos guardados, e é o máximo. Para guardar outro, tire um da lista.`))
@@ -534,7 +547,7 @@ export const tela = {
     const recadoDaLista = recado()
     const ul = el('ul', { className: 'lista' })
     const semNada = vazio({
-      titulo: 'Nada guardado ainda',
+      titulo: 'Nenhum aviso guardado',
       texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Por exemplo:',
       acao: el('ul', { className: 'aviso-exemplos' }, el('li', {}, '“Na véspera de Natal, 24/12, fecho às 15h.”'), el('li', {}, '“Não faço entrega aos domingos.”')),
     })
@@ -589,7 +602,8 @@ export const tela = {
       novo.conferir()
       if (focarDepoisDe) {
         const linha = [...linhas.values()].find((l) => l.no === seguinte)
-        ;(linha?.editar ?? quadroDaLista.querySelector('h2')).focus({ preventScroll: true })
+        if (linha) linha.editar.focus({ preventScroll: true })
+        else focar(quadroDaLista)
       }
     }
 

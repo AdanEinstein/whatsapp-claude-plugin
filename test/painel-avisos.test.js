@@ -67,12 +67,14 @@ test('escopo por extenso: todos, um agente, vários contatos, e os dois filtros 
   assert.equal(escopoPorExtenso(['padaria', 'suporte'], []), 'Só os agentes padaria e suporte')
   assert.equal(escopoPorExtenso([], ['Ana', 'Bia', 'Caio']), 'Só nas conversas com Ana, Bia e Caio')
   assert.equal(escopoPorExtenso(['padaria'], ['Ana']), 'Só o agente padaria, e só nas conversas com Ana')
+  assert.equal(escopoPorExtenso(['velho'], [], ['padaria']), 'Só o agente velho, que não existe mais')
+  assert.equal(escopoPorExtenso(['velho', 'padaria'], [], ['padaria']), 'Só os agentes velho e padaria')
   assert.equal(enumerar(['a', 'b', 'c', 'd', 'e']), 'a, b e mais 3')
 })
 
 test('contato: nome da agenda, senão o número; LID não vira telefone e apelido não passa por nome', () => {
   const numero = '5511900000002@s.whatsapp.net'
-  assert.deepEqual(pessoa({ nome: 'Ana', apelido: 'aninha', jids: ['77@lid', numero] }), { titulo: 'Ana', detalhe: '+55 11 90000-0002', jids: ['77@lid', numero] })
+  assert.deepEqual(pessoa({ nome: 'Ana', apelido: 'aninha', jids: ['77@lid', numero] }), { titulo: 'Ana', nomeNaFrase: 'Ana', detalhe: '+55 11 90000-0002', jids: ['77@lid', numero] })
   assert.deepEqual(pessoa({ nome: null, apelido: 'Banco Oficial', jids: [numero] }).titulo, '+55 11 90000-0002')
   assert.match(pessoa({ nome: null, apelido: 'Banco Oficial', jids: [numero] }).detalhe, /^diz se chamar Banco Oficial$/)
   const lid = pessoa({ jids: ['123456789012345@lid'] })

@@ -58,10 +58,13 @@ export function enumerar(nomes, teto = 3) {
   return `${vistos.join(', ')} e ${cabe ? nomes.at(-1) : `mais ${nomes.length - vistos.length}`}`
 }
 
-/** Para quem o aviso serve. `agentes`: nomes; `pessoas`: nomes já resolvidos. Os dois filtros se somam. */
-export function escopoPorExtenso(agentes, pessoas) {
+/**
+ * Para quem o aviso serve. `agentes`: nomes; `pessoas`: nomes já resolvidos. Os dois filtros se somam.
+ * `existentes`: os agentes de agora; um aviso só de agentes apagados não chega a ninguém, e a frase diz.
+ */
+export function escopoPorExtenso(agentes, pessoas, existentes) {
   if (!agentes.length && !pessoas.length) return 'Para todos'
-  const quem = agentes.length && `Só ${agentes.length === 1 ? 'o agente' : 'os agentes'} ${enumerar(agentes)}`
+  const quem = agentes.length && `Só ${agentes.length === 1 ? 'o agente' : 'os agentes'} ${enumerar(agentes)}${existentes && !agentes.some((nome) => existentes.includes(nome)) ? (agentes.length === 1 ? ', que não existe mais' : ', que não existem mais') : ''}`
   const onde = pessoas.length && `nas conversas com ${enumerar(pessoas)}`
   return quem && onde ? `${quem}, e só ${onde}` : quem || `Só ${onde}`
 }
@@ -77,7 +80,7 @@ export function pessoa({ nome, apelido, jids }) {
   const telefone = numero ? formatarConta(numero) : ''
   // O apelido é escrito pelo próprio contato: nunca passa por nome da agenda.
   const detalhe = [nome && telefone, !nome && apelido && `diz se chamar ${apelido}`, !telefone && 'número não informado pelo WhatsApp'].filter(Boolean)
-  return { titulo: nome || telefone || 'Contato sem nome na agenda', detalhe: detalhe.join(', '), jids }
+  return { titulo: nome || telefone || 'Contato sem nome na agenda', nomeNaFrase: nome || telefone || 'um contato sem nome na agenda', detalhe: detalhe.join(', '), jids }
 }
 
 /** Junta os endereços de um aviso em pessoas. `conhecidos`: endereço → contato da agenda. */
