@@ -424,6 +424,8 @@ agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais 
 | `WHATSAPP_AGENT_ENGINE` | automático | `api` ou `claude`. Sem valor: `api` se houver chave, senão `claude`. |
 | `WHATSAPP_CLAUDE_BIN` | `claude` | Caminho do Claude Code usado pelo motor `claude`. |
 | `WHATSAPP_AGENT_MODEL` | `claude-opus-5-5` | Modelo que escreve as respostas, quando o agente não define o seu. |
+| `WHATSAPP_ASSISTANT_MODEL` | vazio | Modelo do assistente de configuração (o chat com você mesmo). Vazio = o de `WHATSAPP_AGENT_MODEL`. |
+| `WHATSAPP_ASSISTANT_EFFORT` | `low` | Quanto o assistente de configuração pensa antes de responder: `low`, `medium`, `high`, `xhigh` ou `max`. |
 | `WHATSAPP_AGENT_MAX_PER_CHAT_HOUR` | `10` | Respostas por conversa, por hora. |
 | `WHATSAPP_AGENT_MAX_PER_DAY` | `200` | Teto de respostas por dia (e de custo). |
 | `WHATSAPP_AGENT_PAUSE_MINUTES` | `30` | Minutos de silêncio numa conversa depois que você responde nela. O nome antigo, `WHATSAPP_AGENT_PAUSE_HOURS` (em horas), ainda é aceito. No plugin: campo "Pausa quando você responde". A pausa fica guardada e sobrevive a reinício; `set_chat_pause` pausa ou retoma na mão. |
