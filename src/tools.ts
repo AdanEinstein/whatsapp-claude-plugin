@@ -52,7 +52,7 @@ export function buildServer(): McpServer {
         JSON.stringify({
           status,
           conta: account,
-          ultimoErro: lastError,
+          ultimoErro: halted ?? lastError, // parado: o motivo que pede ação do dono, mesmo que um QR tenha expirado depois
           foraDesde: iso(downSince),
           proximaTentativa: iso(retryAt),
           parado: halted ? true : undefined,
