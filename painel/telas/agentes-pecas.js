@@ -18,18 +18,41 @@ export function opcao({ tipo = 'checkbox', nome, rotulo, texto, marcada, aoMudar
 }
 
 let contador = 0
-/** Um assunto do formulário: título, ajuda, controles e o erro deles. Devolve `{ no, erro(texto) }`. */
-export function bloco({ titulo, ajuda, filhos }) {
+/**
+ * Um assunto do formulário: título, ajuda, controles e o erro deles. Com `resumo()`, ele abre e fecha: fechado, mostra
+ * em uma linha o que está escolhido, e continua mostrando avisos e erro. Devolve `{ no, erro(texto), abrir(), resumir() }`.
+ */
+export function bloco({ titulo, ajuda, filhos, resumo, aberto = true, aoAlternar = () => {} }) {
   const id = `bloco-${++contador}`
   const erro = el('p', { id: `${id}-erro`, className: 'aviso bloco-erro', 'aria-live': 'polite' })
+  const valor = el('span', { className: 'bloco-valor' })
+  const alternar = (abrir) => {
+    no.classList.toggle('fechado', !abrir)
+    botaoDoTitulo?.setAttribute('aria-expanded', String(abrir))
+  }
+  const botaoDoTitulo = resumo && el('button', {
+    type: 'button',
+    className: 'bloco-abrir',
+    onclick() {
+      const abrir = no.classList.contains('fechado')
+      alternar(abrir)
+      aoAlternar(abrir)
+    },
+  }, el('span', { id: `${id}-titulo` }, titulo), valor, icone('seta'))
   const no = el(
-    'fieldset',
-    { className: 'bloco-agente', tabIndex: -1, 'aria-describedby': `${ajuda ? `${id}-ajuda ` : ''}${id}-erro` },
-    el('legend', {}, el('h2', {}, titulo)),
-    ajuda && el('p', { className: 'nota', id: `${id}-ajuda` }, ajuda),
+    'div',
+    { className: 'bloco-agente', role: 'group', tabIndex: -1, 'aria-labelledby': `${id}-titulo`, 'aria-describedby': `${ajuda ? `${id}-ajuda ` : ''}${id}-erro` },
+    el('h2', { id: resumo ? undefined : `${id}-titulo` }, botaoDoTitulo ?? titulo),
+    ajuda && el('p', { className: 'nota bloco-ajuda', id: `${id}-ajuda` }, ajuda),
     el('div', { className: 'bloco-corpo' }, ...filhos.flat(), erro),
   )
-  return { no, erro: (texto) => erro.replaceChildren(...(texto ? [icone('atencao'), el('span', {}, texto)] : [])) }
+  if (resumo) alternar(aberto)
+  return {
+    no,
+    erro: (texto) => erro.replaceChildren(...(texto ? [icone('atencao'), el('span', {}, texto)] : [])),
+    abrir: () => resumo && alternar(true),
+    resumir: () => (valor.textContent = resumo?.() ?? ''),
+  }
 }
 
 /** O nó da confirmação quando um agente passa a alcançar qualquer pessoa. `tipo`: o que `pedeConfirmacao` devolveu. */
@@ -42,17 +65,18 @@ export const confirmarExposicao = ({ tipo, nome, texto, ...resto }) =>
   })
 
 /** A hora de agora no relógio do servidor, "19:48". */
+export const horaDoServidor = (fuso) => parseInt(relogio(fuso))
 export const relogio = (fuso) => new Date().toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' })
 
 /** Quando a mudança começa a valer: agente ligado não age sem o modo autônomo, sem WhatsApp nem fora do horário. */
 export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, fuso }) {
-  if (!ativo) return 'Salvo. Ele parou agora.'
+  if (!ativo) return 'Desligado. Ele parou agora.'
   const age = silencioso ? 'observa' : 'responde'
-  if (!modoAutonomo) return `Salvo. Ele só ${age} quando você ligar o modo autônomo.`
-  if (conexao.status !== 'conectado') return `Salvo. Ele só ${age} quando o WhatsApp conectar.`
+  if (!modoAutonomo) return `Ligado. Ele só ${age} quando você ligar o modo autônomo.`
+  if (conexao.status !== 'conectado') return `Ligado. Ele só ${age} quando o WhatsApp conectar.`
   const horas = horasDe(horario)
-  if (horas.length && !horas.includes(parseInt(relogio(fuso)))) return `Salvo. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
-  return 'Salvo. Ele está ligado.'
+  if (horas.length && !horas.includes(horaDoServidor(fuso))) return `Ligado. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
+  return `Ligado. Ele já ${age}.`
 }
 
 /**

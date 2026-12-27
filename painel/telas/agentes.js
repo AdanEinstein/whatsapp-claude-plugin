@@ -2,8 +2,8 @@
 import { api } from '../api.js'
 import { el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
 import { agendaDaTela } from './agente-contatos.js'
-import { avisoCurto, fraseDaSobreposicao, horasDe, itens, notaDoHorario, resumo, sobreposicoes } from './agentes-lib.js'
-import { aviso, chaveDoAgente, enderecoDoAgente } from './agentes-pecas.js'
+import { avisoCurto, calados, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, resumo, sobreposicoes } from './agentes-lib.js'
+import { aviso, chaveDoAgente, enderecoDoAgente, horaDoServidor } from './agentes-pecas.js'
 
 const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
 
@@ -13,7 +13,7 @@ export const tela = {
   folha: true,
   tarefas: () => [
     { ordem: 300, titulo: 'Ligar ou desligar um agente', texto: 'Vale na hora.', href: '#/agentes' },
-    { ordem: 310, titulo: 'Editar um agente', texto: 'O que ele faz, quem atende e quando.', href: '#/agentes' },
+    { ordem: 310, titulo: 'Editar um agente', texto: 'Toque no nome dele: o que faz, quem atende e quando.', href: '#/agentes' },
   ],
   abrir(raiz, { estado, parametros, ouvir }) {
     let atual = estado
@@ -49,11 +49,17 @@ export const tela = {
     }
 
     /** Com quem ele disputa os mesmos contatos, se estiver ligado. */
-    const disputasDe = (nome, lista = agentes) => sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome)))
+    const nomes = (contatos) => contatos.map((c) => agenda.descrever(c).nome)
+    const disputasDe = (nome, lista = agentes) => [
+      ...sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDaSobreposicao(d, nomes(d.contatos), true)),
+      ...calados(lista).filter((d) => d.nome === nome).map((d) => fraseDoCalado(d, nomes(d.contatos))),
+    ]
+    /** Um ou dois contatos aparecem pelo nome. */
+    const dizer = (a) => resumo(a, { nomes: itens(a.contatos).length <= 2 ? nomes(itens(a.contatos)) : [], hora: horaDoServidor(atual.fuso) })
 
     function desenharLinha(nome, avisos) {
       const agente = () => agentes.find((a) => a.nome === nome)
-      const trecho = linha({ titulo: nome, texto: resumo(agente()), href: enderecoDoAgente(nome) })
+      const trecho = linha({ titulo: nome, texto: dizer(agente()), href: enderecoDoAgente(nome) })
       const controle = chaveDoAgente({
         rotulo: `Agente ${nome}`,
         agente,
@@ -71,7 +77,6 @@ export const tela = {
         },
         aoSalvar(novo) {
           agentes = agentes.map((x) => (x.nome === nome ? novo : x))
-          trecho.querySelector('.linha-texto').textContent = resumo(novo)
           desenharTopo()
           mostrarAvisos()
         },
@@ -81,14 +86,19 @@ export const tela = {
         },
       })
       linhas.push(controle)
+      textos.set(nome, trecho.querySelector('.linha-texto'))
       const li = el('li', { className: 'agente' }, trecho, controle.no, avisos, controle.lugar)
       li.dataset.nome = nome
       return li
     }
 
     let mostrarAvisos = () => {}
+    const textos = new Map() // nome → a linha que resume o agente
+    const comuns = el('div', { className: 'agentes-comuns' })
     function desenhar() {
       linhas = []
+      textos.clear()
+      comuns.replaceChildren()
       if (!agentes.length)
         return trocar(
           corpo,
@@ -100,13 +110,19 @@ export const tela = {
         )
       const lugares = new Map(agentes.map((a) => [a.nome, el('div', { className: 'agente-avisos' })]))
       mostrarAvisos = () => {
+        // O mesmo aviso em vários agentes é sobre o servidor: sobe uma vez só.
+        const vezes = new Map()
+        for (const x of agentes.flatMap((a) => a.avisos.map(avisoCurto))) vezes.set(x, (vezes.get(x) ?? 0) + 1)
+        comuns.replaceChildren(...[...vezes].filter(([, v]) => v > 1).map(([x, v]) => aviso(`Em ${v} agentes: ${x}`)))
         for (const a of agentes) {
-          const frases = [...a.avisos.map(avisoCurto), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome)]
+          textos.get(a.nome).textContent = dizer(a)
+          const frases = [...a.avisos.map(avisoCurto).filter((x) => vezes.get(x) === 1), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome)]
           lugares.get(a.nome)?.replaceChildren(...frases.map((f) => aviso(f)))
         }
       }
+      const ul = el('ul', { className: 'lista agentes' }, agentes.map((a) => desenharLinha(a.nome, lugares.get(a.nome))))
       mostrarAvisos()
-      trocar(corpo, el('ul', { className: 'lista agentes' }, agentes.map((a) => desenharLinha(a.nome, lugares.get(a.nome)))), el('div', { className: 'acoes' }, criar('Criar agente')))
+      trocar(corpo, comuns, ul, el('div', { className: 'acoes' }, criar('Criar agente')))
     }
 
     /** Se a lista muda com o foco numa linha, ele continua na mesma linha. */
@@ -124,6 +140,7 @@ export const tela = {
       const doLid = agentes.filter((a) => a.ativo).flatMap((a) => itens(a.contatos)).filter((c) => c.endsWith('@lid'))
       await agenda.conhecer(doLid)
       await agenda.conhecer(sobreposicoes(agentes, agenda.gemeos).flatMap((d) => (d.contatos.length > 2 ? [] : d.contatos)))
+      await agenda.conhecer(agentes.map((a) => itens(a.contatos)).filter((c) => c.length <= 2).flat())
       if (!fechada) mostrarAvisos()
     }
 
@@ -155,6 +172,7 @@ export const tela = {
       atualizar(novo) {
         atual = novo
         desenharTopo()
+        if (agentes?.length) mostrarAvisos()
       },
       fechar() {
         fechada = true

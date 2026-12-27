@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, campoDoAviso, erroDoServidor, fraseDaSobreposicao, horasDe, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -54,6 +54,10 @@ test('resumo: para quem responde, por extenso', () => {
   assert.equal(resumo(agente({ contatos: '1, 2,3', horario: '22-6' })), 'Atende 3 contatos, 22h às 6h')
   assert.equal(resumo(agente({ silencioso: true })), 'Só observa todos, sempre')
   assert.equal(resumo(agente({ contatos: ',' })), 'Atende nenhum contato, sempre')
+  assert.equal(resumo(agente({ contatos: '1,2' }), { nomes: ['Ana', 'Bruno'] }), 'Atende Ana e Bruno, sempre')
+  const deDia = agente({ horario: '8-18' })
+  assert.equal(resumo(deDia, { hora: 20 }), 'Responde a todos, 8h às 18h, fora do horário agora')
+  for (const [a, hora] of [[deDia, 8], [{ ...deDia, ativo: false }, 20], [agente({ horario: '8-8' }), 9]]) assert.doesNotMatch(resumo(a, { hora }), /fora/)
 })
 
 test('confirmação: ligar um agente que atende todos sempre pergunta; baixar a exposição nunca', () => {
@@ -70,7 +74,7 @@ test('confirmação: ligar um agente que atende todos sempre pergunta; baixar a 
 test('sobreposição: diz quem vale, e é o mesmo que o servidor escolhe', () => {
   const [a, b] = ['5511900000001', '5511900000002']
   const lista = [agente({ nome: 'velho', contatos: `${a},${b}`, horario: '8-18' }), agente({ nome: 'geral' }), agente({ nome: 'novo', contatos: `${paraJid(a)},5511900000003` }), agente({ nome: 'geral 2' })]
-  assert.deepEqual(sobreposicoes(lista), [{ nome: 'novo', vale: 'velho', contatos: [paraJid(a)] }, { nome: 'geral 2', vale: 'geral', contatos: [] }])
+  assert.deepEqual(sobreposicoes(lista), [{ nome: 'novo', vale: 'velho', contatos: [paraJid(a)], observa: false }, { nome: 'geral 2', vale: 'geral', contatos: [], observa: false }])
   assert.equal(pickAgent(lista, toJid(a), 10).nome, 'velho')
   assert.equal(pickAgent(lista, 'outro@s.whatsapp.net', 10).nome, 'geral')
   assert.deepEqual(sobreposicoes(lista.map((x) => ({ ...x, ativo: x.nome === 'novo' }))), [], 'desligado não disputa')
@@ -80,9 +84,26 @@ test('sobreposição: diz quem vale, e é o mesmo que o servidor escolhe', () =>
   assert.equal(sobreposicoes(lid, (jid) => (jid === '77@lid' ? [paraJid(a)] : []))[0].vale, 'velho', 'a mesma pessoa pelo outro endereço')
   const tres = [agente({ nome: 'x', contatos: a }), agente({ nome: 'y', contatos: a }), agente({ nome: 'z', contatos: a })]
   assert.deepEqual(sobreposicoes(tres).map((d) => [d.nome, d.vale]), [['y', 'x'], ['z', 'x']], 'cada contato perde para um só')
-  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [a] }), /^"x" é mais antigo e também atende \+55 11 90000-0001:/)
-  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: ['1', '2', '3'] }), /3 contatos deste agente/)
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [a] }), /^"x" é mais antigo e também atende \+55 11 90000-0001\./)
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: ['1', '2', '3'] }), /atende 3 contatos\./)
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [], observa: true }), /ele só observa, e ninguém responde/)
   assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [] }), /atende todos/)
+})
+
+test('quem só observa cala o agente geral para aqueles contatos, como o servidor escolhe', () => {
+  const vigia = agente({ nome: 'vigia', contatos: '5511900000001', silencioso: true, horario: '22-6' })
+  const lista = [agente({ nome: 'loja' }), vigia]
+  assert.deepEqual(calados(lista), [{ nome: 'vigia', cala: 'loja', contatos: ['5511900000001'] }])
+  assert.equal(pickAgent(lista, toJid('5511900000001'), 23).nome, 'vigia')
+  assert.equal(fraseDoCalado(calados(lista)[0], ['Ana']), 'Enquanto ele observa, "loja" não responde a Ana.')
+  for (const outra of [[lista[0], { ...vigia, silencioso: false }], [lista[0], { ...vigia, ativo: false }], [agente({ horario: '8-18' }), vigia], [agente({ silencioso: true }), vigia], [vigia]]) assert.deepEqual(calados(outra), [])
+})
+
+test('mudança por outro lugar: entra o que veio de lá, fica o que o dono mexeu', () => {
+  const antes = agente({ contatos: '1,2', horario: '8-18' })
+  const f = { ...paraFormulario(antes), imagens: true, ate: 20 }
+  const novo = agente({ contatos: '1', instrucoes: 'Do chat.', horario: '9-17' })
+  assert.deepEqual(mudancas(novo, juntar(antes, f, novo)), { imagens: true, horario: '8-20' })
 })
 
 test('avisos do servidor: cada um vai para o seu campo, na forma de ler', () => {

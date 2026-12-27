@@ -22,3 +22,6 @@ a.botao { text-decoration: none; }
   .agente { column-gap: var(--e5); }
   .agente .chave-controle { flex-flow: row; justify-content: end; gap: var(--e3); min-inline-size: 9.5rem; }
 }
+
+.agentes-comuns { display: grid; gap: var(--e2); margin-block-end: var(--e4); }
+.agentes-comuns:empty { display: none; }

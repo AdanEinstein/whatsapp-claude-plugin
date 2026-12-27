@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, seletorDeContatos } from './agente-contatos.js'
-import { campoDoAviso, erroDoServidor, fraseDaSobreposicao, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
 import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
@@ -57,6 +57,9 @@ export const tela = {
     let salvando = false
     let saindo = false // já confirmou que quer perder o que mudou
     let blocos = {}
+    let resumir = [] // a linha de cada bloco fechado
+    const abertos = new Map() // blocos que o dono abriu ou fechou nesta visita
+    const larga = matchMedia('(min-width: 72rem)').matches // com largura cabe tudo aberto
     let ligador
     let seletor
     const agenda = agendaDaTela()
@@ -111,13 +114,23 @@ export const tela = {
       if (tinhaFoco) (pergunta.voltarPara?.isConnected ? pergunta.voltarPara : salva).focus()
     }
 
-    /** Com quem este agente disputa contatos, se estiver ligado. */
+    const nomes = (contatos) => contatos.map((c) => agenda.descrever(c).nome)
+    /** Com quem este agente disputa contatos, e quem ele cala, se estiver ligado. */
     function disputas(como) {
       const este = { ...como, ativo: true }
       const lista = agentes.some((a) => a.nome === este.nome) ? agentes.map((a) => (a.nome === este.nome ? este : a)) : [...agentes, este]
-      return sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === este.nome)
+      const dele = (d) => d.nome === este.nome
+      return [...sobreposicoes(lista, agenda.gemeos).filter(dele).map((d) => fraseDaSobreposicao(d, nomes(d.contatos))), ...calados(lista).filter(dele).map((d) => fraseDoCalado(d, nomes(d.contatos)))]
     }
-    const fraseDe = (d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome))
+
+    /** Um bloco que abre e fecha. No celular a edição começa toda fechada: o agente inteiro cabe na tela, um valor por linha. */
+    function montar({ aberto = !agente || larga, ...resto }) {
+      const { titulo } = resto
+      const b = bloco({ ...resto, aberto: abertos.get(titulo) ?? aberto, aoAlternar: (sim) => abertos.set(titulo, sim) })
+      resumir.push(b.resumir)
+      b.erroDe = (mostrar) => (texto) => (texto && b.abrir(), mostrar(texto)) // com o bloco fechado, o foco não chegaria ao campo
+      return b
+    }
 
     // ---- Blocos do formulário ----
 
@@ -148,20 +161,24 @@ export const tela = {
       })
       contar()
       const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
-      blocos.instrucoes = { erro: c.erro, focar: () => c.controle.focus() }
-      const b = bloco({
+      const escolher = el('button', { type: 'button', className: 'botao discreto', onclick: () => (blocos.destinos.abrir(), blocos.destinos.focar()) }, 'Escolher onde ele avisa')
+      const semLugar = el('div', { className: 'bloco-avisos' }, escolher)
+      const b = montar({
         titulo: 'O que ele faz',
+        resumo: () => `${f.silencioso ? 'Só observa e avisa. ' : ''}${f.instrucoes.trim().slice(0, 160)}`,
         filhos: [
           el('div', {}, c.no, conta),
           el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
             opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }),
-            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e nunca responde ao contato. Avisa nos lugares marcados em "Para onde ele avisa".', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }),
+            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e avisa nos lugares marcados em "Para onde ele avisa". Enquanto ele observa uma pessoa, nenhum agente responde a ela.', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }),
           ),
           lugar,
+          semLugar,
           opcao({ rotulo: 'Pode enviar imagens do catálogo', texto: 'Ele escolhe a imagem pela descrição que você deu.', marcada: f.imagens, aoMudar: (imagens) => mudar({ imagens }) }),
         ],
       })
-      blocos.silencioso = { erro: b.erro, lugar }
+      blocos.instrucoes = { erro: b.erroDe(c.erro), focar: () => c.controle.focus() }
+      blocos.silencioso = { erro: b.erroDe(b.erro), lugar, semLugar: (falta) => (semLugar.hidden = !falta) }
       return b.no
     }
 
@@ -173,20 +190,21 @@ export const tela = {
         mudar({ todos }, 'contatos')
       }
       seletor.no.hidden = f.todos
-      const b = bloco({
+      const b = montar({
         titulo: 'Quem ele atende',
+        resumo: () => (f.todos ? 'Todos' : !f.contatos.length ? 'Ninguém ainda' : f.contatos.length > 2 ? plural(f.contatos.length, 'contato', 'contatos') : nomes(f.contatos).join(' e ')),
         filhos: [
-          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }),
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }),
-          lugar,
+          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }),
           seletor.no,
+          lugar,
         ],
       })
       blocos.contatos = {
-        erro: b.erro,
-        focar: () => (f.todos ? b.no : seletor).focar?.() ?? b.no.scrollIntoView({ block: 'center' }),
+        erro: b.erroDe(b.erro),
+        focar: () => (f.todos ? b.no.focus() : seletor.focar()),
         avisos: () => {
-          const frases = f.todos || f.contatos.length ? disputas({ nome: agente?.nome ?? '', ...paraEnvio(f) }).map(fraseDe) : []
+          const frases = f.todos || f.contatos.length ? disputas({ nome: agente?.nome ?? '', ...paraEnvio(f) }) : []
           if (f.todos && !f.silencioso) frases.unshift('Ligado, este agente responde a qualquer pessoa que escrever. É o uso que o WhatsApp mais pune com banimento.')
           avisar(lugar, frases)
         },
@@ -195,6 +213,7 @@ export const tela = {
         if (fechada || !seletor.no.isConnected || seletor.no.contains(document.activeElement)) return
         seletor.desenhar()
         blocos.contatos.avisos()
+        for (const faz of resumir) faz()
       })
       return b.no
     }
@@ -207,8 +226,9 @@ export const tela = {
         faixa.hidden = sempre
         mudar({ sempre }, 'horario')
       }
-      const b = bloco({
+      const b = montar({
         titulo: 'Quando',
+        resumo: () => horarioPorExtenso(paraEnvio(f).horario).replace('sempre', 'Sempre'),
         ajuda: `Vale o relógio do servidor, que agora marca ${relogio(atual.fuso)}. Fora do horário ele fica calado.`,
         filhos: [
           opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Sempre', marcada: f.sempre, aoMudar: () => escolher(true) }),
@@ -217,7 +237,7 @@ export const tela = {
           nota,
         ],
       })
-      blocos.horario = { erro: b.erro, focar: () => faixa.querySelector('select').focus(), avisos() {
+      blocos.horario = { erro: b.erroDe(b.erro), focar: () => faixa.querySelector('select').focus(), avisos() {
         const { horario } = paraEnvio(f)
         const frase = notaDoHorario(horario)
         if (nota.textContent !== frase) nota.replaceChildren(...(frase ? [horasDe(horario).length ? el('p', { className: 'nota' }, frase) : aviso(frase)] : []))
@@ -249,8 +269,12 @@ export const tela = {
       const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
       const temAjustes = !!document.querySelector('#areas a[href="#/ajustes"]')
       const onde = el('p', { className: 'nota' }, lista.length ? 'Para usar outro lugar, libere antes ' : 'Nenhum lugar liberado ainda. Libere ', temAjustes ? [el('a', { href: '#/ajustes' }, 'em Ajustes'), ' ou '] : '', `pelo chat com você mesmo: "agente, libera ${lista.some((d) => d.eu) ? 'o grupo tal' : 'o meu número'}".`)
-      const b = bloco({
+      const b = montar({
         titulo: 'Para onde ele avisa',
+        resumo() {
+          const marcados = lista.filter((d) => d.marcado)
+          return !marcados.length ? 'Nenhum lugar' : marcados.length > 2 ? plural(marcados.length, 'lugar', 'lugares') : marcados.map((d) => d.rotulo).join(' e ')
+        },
         ajuda: 'Além de falar com o contato, ele pode escrever nestes lugares: um pedido novo, um recado, uma dúvida que só você resolve.',
         filhos: [
           !destinos && aviso('Não deu para ler os lugares liberados: podem faltar opções aqui.'),
@@ -259,7 +283,7 @@ export const tela = {
             if (fechada) return
             const novo = blocoDestinos()
             b.no.replaceWith(novo)
-            focar(novo)
+            novo.focus()
             mostrarAvisos()
           }, { ocupado: 'Tentando…' }),
           lista.map((d) =>
@@ -277,11 +301,11 @@ export const tela = {
           lugar,
         ],
       })
-      blocos.destinos = { erro: b.erro, lugar }
+      blocos.destinos = { erro: b.erroDe(b.erro), lugar, abrir: b.abrir, focar: () => (b.no.focus(), b.no.scrollIntoView({ block: 'start' })) }
       return b.no
     }
 
-    function blocoAvancado(aberto) {
+    function blocoAvancado() {
       const modelo = campo({
         rotulo: 'Modelo',
         ajuda: `O nome completo, como claude-haiku-5-5. Vazio, vale o padrão do servidor${modeloPadrao ? `: ${modeloPadrao}` : ''}.`,
@@ -293,17 +317,17 @@ export const tela = {
         controle: el('select', { onchange: (e) => mudar({ esforco: e.target.value }, 'esforco') }, ESFORCOS.map(([valor, rotulo]) => el('option', { value: valor, selected: valor === f.esforco }, rotulo))),
       })
       const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
-      const no = el(
-        'details',
-        { className: 'bloco-agente avancado', open: aberto },
-        el('summary', {}, el('h2', {}, 'Modelo e ferramentas'), icone('seta')),
-        el('div', { className: 'avancado-corpo' }, modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Esta tela só mostra as ferramentas e a entrega de arquivos deste agente. Para mudar, peça no chat com você mesmo ou ao Claude.')),
-      )
-      const abrir = () => (no.open = true)
-      blocos.modelo = { erro: (t) => (t && abrir(), modelo.erro(t)), focar: () => modelo.controle.focus() }
-      blocos.esforco = { erro: (t) => (t && abrir(), esforco.erro(t)), focar: () => esforco.controle.focus() }
+      const ferramentas = itens(agente?.ferramentas).length
+      const b = montar({
+        titulo: 'Modelo e ferramentas',
+        aberto: false,
+        resumo: () => `${f.modelo.trim() || 'Modelo padrão'}${f.esforco && f.esforco !== 'low' ? `, esforço ${ESFORCOS.find(([v]) => v === f.esforco)[1].toLowerCase()}` : ''}${ferramentas ? `, ${plural(ferramentas, 'ferramenta', 'ferramentas')}` : ''}`,
+        filhos: [modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Esta tela só mostra as ferramentas e a entrega de arquivos deste agente. Para mudar, peça no chat com você mesmo ou ao Claude.')],
+      })
+      blocos.modelo = { erro: b.erroDe(modelo.erro), focar: () => modelo.controle.focus() }
+      blocos.esforco = { erro: b.erroDe(esforco.erro), focar: () => esforco.controle.focus() }
       blocos.ferramentas = { erro() {}, lugar }
-      return no
+      return b.no
     }
 
     function blocoApagar() {
@@ -326,6 +350,8 @@ export const tela = {
     function mostrarAvisos() {
       blocos.contatos?.avisos()
       blocos.horario?.avisos()
+      for (const faz of resumir) faz()
+      blocos.silencioso?.semLugar(f.silencioso && !f.destinos.length)
       const mexidos = agente ? mudancas(agente, f) : {}
       const vale = (c) => !(c in mexidos) && !(c === 'silencioso' && 'destinos' in mexidos)
       const porLugar = new Map([blocos.silencioso, blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
@@ -349,7 +375,7 @@ export const tela = {
         agente: () => agente,
         estado: () => atual,
         outraLuz: sujo,
-        ressalva: () => [...disputas(agente).map(fraseDe), sujo() && 'Você tem alterações não salvas: até salvar, vale o que estava gravado.'].filter(Boolean).join(' '),
+        ressalva: () => [...disputas(agente), sujo() && 'Você tem alterações não salvas: até salvar, vale o que estava gravado.'].filter(Boolean).join(' '),
         aoSalvar: receberComMudancas,
         aoSumir: sumiu,
       })
@@ -367,9 +393,9 @@ export const tela = {
     }
 
     function desenhar() {
-      const aberto = corpo.querySelector('details')?.open || (agente?.avisos ?? []).some((a) => campoDoAviso(a) === 'ferramentas')
       blocos = {}
-      corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoAvancado(aberto), agente && blocoApagar()].filter(Boolean))
+      resumir = []
+      corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoAvancado(), agente && blocoApagar()].filter(Boolean))
       const rotulo = agente ? 'Salvar' : 'Criar agente'
       if (salva.rotulo !== rotulo) {
         const tinhaFoco = salva === document.activeElement

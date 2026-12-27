@@ -46,11 +46,15 @@ export function notaDoHorario(horario) {
 
 // ---- Uma linha da lista ----
 
-/** "Responde a todos, 8h às 18h", "Só observa 2 contatos, sempre". */
-export function resumo({ contatos, horario, silencioso }) {
+/**
+ * "Responde a todos, 8h às 18h", "Só observa 3 contatos, sempre". `nomes`: como chamar os contatos, quando são poucos e se
+ * sabe. `hora`: a de agora no servidor; com ela, um agente ligado e fora do horário diz isso.
+ */
+export function resumo({ contatos, horario, silencioso, ativo }, { nomes = [], hora } = {}) {
   const n = itens(contatos).length
-  const quem = contatos ? (n ? plural(n, 'contato', 'contatos') : 'nenhum contato') : silencioso ? 'todos' : 'a todos'
-  return `${silencioso ? 'Só observa' : contatos ? 'Atende' : 'Responde'} ${quem}, ${horarioPorExtenso(horario)}`
+  const quem = contatos ? (n && nomes.length === n ? nomes.join(' e ') : n ? plural(n, 'contato', 'contatos') : 'nenhum contato') : silencioso ? 'todos' : 'a todos'
+  const fora = ativo && hora !== undefined && horasDe(horario).length && !horasDe(horario).includes(hora)
+  return `${silencioso ? 'Só observa' : contatos ? 'Atende' : 'Responde'} ${quem}, ${horarioPorExtenso(horario)}${fora ? ', fora do horário agora' : ''}`
 }
 
 // ---- Formulário ----
@@ -132,7 +136,7 @@ export const pedeConfirmacao = (antes, depois) => (exposicao(depois) > exposicao
 /**
  * Agentes ligados que disputam as mesmas pessoas na mesma hora: `[{ nome, vale, contatos }]`. `nome` perde para
  * `vale`, que é mais antigo (a lista do servidor vem por ordem de criação). `contatos` vazio: os dois atendem todos.
- * `gemeos(jid)`: os outros endereços da mesma pessoa, quando se sabe.
+ * `gemeos(jid)`: os outros endereços da mesma pessoa, quando se sabe. `observa`: quem vale só observa.
  */
 export function sobreposicoes(agentes, gemeos = () => []) {
   const ligados = agentes.filter((a) => a.ativo)
@@ -147,18 +151,37 @@ export function sobreposicoes(agentes, gemeos = () => []) {
       const contatos = itens(novo.contatos).filter((c) => !resolvidos.has(c) && [paraJid(c), ...gemeos(paraJid(c))].some((j) => dele.has(j)))
       if (novo.contatos && !contatos.length) continue
       for (const c of contatos) resolvidos.add(c)
-      achadas.push({ nome: novo.nome, vale: antigo.nome, contatos })
+      achadas.push({ nome: novo.nome, vale: antigo.nome, contatos, observa: !!antigo.silencioso })
       if (!novo.contatos) break
     }
   })
   return achadas
 }
 
-/** A sobreposição em uma frase. `nomes`: como chamar cada contato, quando se sabe. */
-export function fraseDaSobreposicao({ vale, contatos }, nomes = contatos.map(mostrarEndereco)) {
-  const quem = !contatos.length ? 'todos' : nomes.length > 2 ? `${nomes.length} contatos deste agente` : nomes.join(' e ')
-  return `"${vale}" é mais antigo e também atende ${quem}: quando os dois estão no horário, quem age é ele.`
+/**
+ * Agente ligado que só observa uma lista tira essas pessoas dos agentes que atendem todos: cada conversa tem um agente
+ * só (`pickAgent`, em src/agent.ts), e o que tem lista ganha. Devolve quem deixa de responder: `[{ nome, cala, contatos }]`.
+ */
+export function calados(agentes) {
+  const ligados = agentes.filter((a) => a.ativo)
+  return ligados.filter((a) => a.silencioso && itens(a.contatos).length).flatMap((a) => {
+    const horas = new Set(horasDe(a.horario))
+    const geral = ligados.find((g) => !g.contatos && !g.silencioso && horasDe(g.horario).some((h) => horas.has(h)))
+    return geral ? [{ nome: a.nome, cala: geral.nome, contatos: itens(a.contatos) }] : []
+  })
 }
+
+const chamar = (contatos, nomes) => (!contatos.length ? 'todos' : nomes.length > 2 ? `${contatos.length} contatos` : nomes.join(' e '))
+
+/** A sobreposição em uma frase. `nomes`: como chamar cada contato, quando se sabe. `curta`: para a lista. */
+export function fraseDaSobreposicao({ vale, contatos, observa }, nomes = contatos.map(mostrarEndereco), curta = false) {
+  const quem = chamar(contatos, nomes)
+  const fim = observa ? 'ele só observa, e ninguém responde' : 'quem responde é ele'
+  if (curta) return `"${vale}" vem antes para ${quem}: no mesmo horário, ${fim}.`
+  return `"${vale}" é mais antigo e também atende ${quem}. Quando os dois estão no horário, ${fim}.`
+}
+
+export const fraseDoCalado = ({ cala, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto ele observa, "${cala}" não responde a ${chamar(contatos, nomes)}.`
 
 // ---- Avisos do servidor ----
 
