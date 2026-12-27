@@ -127,8 +127,13 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     bridge,
   })
 
-/** `painel`: de onde sai o link pedido no chat do dono consigo mesmo. Ausente em --stdio, que não tem painel. */
-export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'accessLink'>): Promise<void> {
+type StartOptions = {
+  /** De onde sai o link pedido no chat do dono consigo mesmo. Ausente em --stdio, que não tem painel. */
+  painel?: Pick<ReturnType<typeof makePainel>, 'accessLink'>
+  /** A porta local por onde o chat de configuração oferece as ações ao `claude -p`; sem ela (`--stdio`), ele usa a saída estruturada. */
+  assistantPort?: number
+}
+export async function start({ painel, assistantPort }: StartOptions): Promise<void> {
   // Só o nome da variável: o valor pode ser segredo.
   for (const variavel of seedFromEnv(store, process.env)) logger.error(`${variavel} com valor inválido: ignorada, vale o valor anterior`)
   bindSettings((chave) => store.setting('cfg:' + chave))
@@ -193,7 +198,7 @@ export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'access
   })
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
   const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
-  const askCli = cliConfig(store, statusWire, targetWire, sendWire)
+  const askCli = cliConfig(store, statusWire, targetWire, sendWire, assistantPort)
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({
     ask: (turns) => (config.agentEngine === 'claude' ? askCli(turns) : askApi(turns)),

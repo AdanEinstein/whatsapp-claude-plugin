@@ -9,10 +9,12 @@ import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { hideAccessCode, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -24,7 +26,7 @@ import { deleteCatalogImage, saveCatalogImage, type CatalogDeps } from '../src/c
 import { anthropic } from '../src/llm.ts'
 import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
-import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
+import { ASSISTANT_PATH, bearerCheck, loopbackPort, openAssistantSession, openPort, serve, startHttp } from '../src/http.ts'
 import { answerPanelAsk, COMO_ENTRAR, isPanelAsk, makePainel, readJson, requestAccessLink, type PainelDados, type PainelState, type PainelVoz } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
@@ -3707,7 +3709,7 @@ const { start, buildPainel } = await import(${JSON.stringify(app)})
 const { store, sendText } = await import(${JSON.stringify(whatsapp)})
 const wait = () => new Promise((r) => setTimeout(r, 60))
 const painel = ${stdio ? 'undefined' : 'buildPainel(() => 18541, () => false)'}
-await start(painel)
+await start({ painel })
 wire.ev.emit('connection.update', { connection: 'open' })
 await wait()
 const me = '5511900000001@s.whatsapp.net'
@@ -3896,6 +3898,266 @@ test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder
   assert.deepEqual(s.activity().map((a) => [a.ts, a.msWait, a.msModel]), [[2, 8_000, 2_000], [1, null, null]])
   s.close()
   openStore(path).close() // abrir de novo não tropeça na coluna que já existe
+})
+
+// ---- Assistente com tools no `claude -p` ----
+
+const BASE_TOOLS = ['list_agents', 'set_agent', 'set_assistant_name', 'delete_agent', 'set_agent_active', 'alterar_agente', 'set_avisos', 'guardar_aviso', 'tirar_aviso']
+
+test('assistente com tools: os dois motores têm as mesmas ações, com nome e run', () => {
+  const s = openStore(':memory:')
+  assert.deepEqual(configTools(s).map((t) => t.name), BASE_TOOLS)
+  const api = agentTools(s)
+  assert.deepEqual(api.map((t) => t.name), BASE_TOOLS)
+  assert.ok(api.every((t) => typeof t.run === 'function'))
+  s.close()
+})
+
+test('assistente com tools: pelo MCP a ação age no banco, a entrada é validada e a falha vira texto', async (t) => {
+  const s = openStore(':memory:')
+  s.setAgent(AGENT)
+  const quebrada: ConfigTool = { name: 'quebrada', description: 'x', inputSchema: z.object({}), run: async () => Promise.reject(new Error('sem rede')) }
+  const server = assistantMcp([...configTools(s), quebrada])
+  const client = new Client({ name: 'teste', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  t.after(async () => {
+    await client.close()
+    s.close()
+  })
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name), [...BASE_TOOLS, 'quebrada'])
+  const call = (name: string, args = {}) => client.callTool({ name, arguments: args })
+  assert.deepEqual((await call('set_agent_active', { nome: 'loja', ativo: false })).content, [{ type: 'text', text: 'Agente "loja" desligado.' }])
+  assert.equal(s.agents()[0]!.ativo, 0)
+  assert.equal((await call('alterar_agente', { nome: 'loja', horario: 'cedo' })).isError, true, 'entrada fora do esquema não chega à ação')
+  assert.equal(s.agents()[0]!.horario, '')
+  const falha = await call('quebrada')
+  assert.deepEqual([falha.isError, falha.content], [true, [{ type: 'text', text: 'Falhou: sem rede' }]])
+})
+
+test('assistente com tools: o texto que o agente escreveu não volta ao modelo, só ao dono', async () => {
+  const s = openStore(':memory:')
+  s.setAgent({ ...AGENT, contatos: '5511900000001' })
+  const wire: SendWire = {
+    on: () => true,
+    contact: (jid) => ({ nome: 'João', jids: [jid] }),
+    write: async (chats) => ({ agente: 'loja', chat: chats[0]!, mensagens: ['texto-secreto'] }),
+  }
+  const shown: string[] = []
+  const tool = configTools(s, undefined, undefined, { wire, show: (text) => void shown.push(text) }).find((x) => x.name === 'enviar_pelo_agente')!
+  assert.doesNotMatch(await tool.run({ contato: 'João', agente: '', pedido: 'oi' }), /texto-secreto/)
+  assert.match(shown.join(), /texto-secreto/)
+  s.close()
+})
+
+const INITIALIZE = JSON.stringify({
+  jsonrpc: '2.0', id: 1, method: 'initialize',
+  params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'teste', version: '1' } },
+})
+const knock = (origin: string, path: string, token = '', method = 'POST', extra: Record<string, string> = {}) =>
+  fetch(origin + path, {
+    method,
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token && { authorization: `Bearer ${token}` }), ...extra },
+    ...(method === 'POST' && { body: INITIALIZE }),
+  }).then(async (r) => (await r.text(), r.status))
+
+test('assistente com tools: o endereço só abre com o token daquela execução, e fecha com ela', async (t) => {
+  const { origin } = await openPanel(t)
+  const s = openStore(':memory:')
+  t.after(() => s.close())
+  assert.equal(await knock(origin, ASSISTANT_PATH), 401, 'sem execução em andamento, nada abre')
+  const um = openAssistantSession(() => assistantMcp(configTools(s)))
+  const outro = openAssistantSession(() => assistantMcp(configTools(s)))
+  t.after(() => (um.close(), outro.close()))
+  assert.match(um.token, /^[0-9a-f]{64}$/)
+  assert.notEqual(um.token, outro.token)
+  assert.equal(await knock(origin, ASSISTANT_PATH), 401)
+  assert.equal(await knock(origin, ASSISTANT_PATH, BEARER), 401, 'o token do /mcp não vale aqui')
+  assert.equal(um.used(), false, 'recusa não conta como uso')
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token), 200)
+  assert.deepEqual([um.used(), outro.used()], [true, false])
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token, 'GET'), 405)
+  um.close()
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token), 401)
+  assert.equal(await knock(origin, ASSISTANT_PATH, outro.token), 200, 'fechar uma execução não fecha a outra')
+})
+
+test('assistente com tools: o token da execução não abre /mcp, /desligar, /acesso nem /api', async (t) => {
+  const { origin } = await openPanel(t)
+  const session = openAssistantSession(() => assert.fail('não devia montar as ações'))
+  t.after(() => session.close())
+  // Com tudo o mais que o painel exige, para a recusa ser mesmo pelo token; nem no lugar do cookie ele serve.
+  const own = { origin, 'x-painel': '1', cookie: `painel=${session.token}` }
+  for (const path of ['/mcp', '/desligar', '/acesso', '/api/sair', '/api/conexao/parear']) assert.equal(await knock(origin, path, session.token, 'POST', own), 401, path)
+  for (const path of ['/api/estado', '/api/eventos', '/api/acessos']) assert.equal(await knock(origin, path, session.token, 'GET', own), 401, path)
+  assert.equal(await knock(origin, `${ASSISTANT_PATH}?token=${session.token}`), 404, 'token em URL não serve')
+})
+
+test('assistente com tools: o token do assistente não abre a ponte dos agentes, nem o da ponte abre o assistente', async (t) => {
+  const { bridge, run } = bridgeHarness()
+  const { server } = await bridgeServer(bridge)
+  const origin = baseUrl(server)
+  const s = openStore(':memory:')
+  const session = openAssistantSession(() => assistantMcp(configTools(s)))
+  const agente = await run('mcp__drive__buscar')
+  t.after(async () => {
+    session.close()
+    agente.close()
+    closeServer(server)
+    await bridge.close()
+    s.close()
+  })
+  assert.deepEqual([await knock(origin, '/ponte/drive', session.token), await knock(origin, ASSISTANT_PATH, agente.token)], [401, 401])
+  assert.deepEqual([await knock(origin, '/ponte/drive', agente.token), await knock(origin, ASSISTANT_PATH, session.token)], [200, 200])
+})
+
+test('assistente com tools: conexão de fora da máquina leva 403, mesmo com o token', async (t) => {
+  const server = await openPort(0, '127.0.0.1')
+  serve(server, { token: BEARER, buildServer: noMcp })
+  t.after(() => closeServer(server))
+  const session = openAssistantSession(() => assert.fail('não devia montar as ações'))
+  t.after(() => session.close())
+  server.prependListener('request', (req) => Object.defineProperty(req.socket, 'remoteAddress', { value: '192.168.0.9' }))
+  assert.equal(await knock(baseUrl(server), ASSISTANT_PATH, session.token), 403)
+})
+
+test('assistente com tools: execução esquecida aberta fecha sozinha em 6 minutos', async (t) => {
+  const { origin } = await openPanel(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const s = openStore(':memory:')
+  const session = openAssistantSession(() => assistantMcp(configTools(s)))
+  t.mock.timers.tick(5 * 60_000)
+  assert.equal(await knock(origin, ASSISTANT_PATH, session.token), 200)
+  t.mock.timers.tick(60_000)
+  assert.equal(await knock(origin, ASSISTANT_PATH, session.token), 401)
+  t.mock.timers.reset()
+  s.close()
+})
+
+/**
+ * Um `claude` falso que se porta como o de verdade: lê o arquivo do `--mcp-config` e chama as tools pelo endereço.
+ * `passos`: [tool, argumentos]. Devolve o que ele viu: argumentos, modo do arquivo, configuração e resultados.
+ */
+function fakeClaude(t: TestContext, passos: [string, object][], fim = "console.log(JSON.stringify({ result: 'feito' }))") {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-falso-'))
+  const bin = join(dir, 'claude')
+  const visto = join(dir, 'visto.json')
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const { readFileSync, statSync, writeFileSync } = require('node:fs')
+let entrada = ''
+process.stdin.on('data', (d) => (entrada += d)).on('end', async () => {
+  const args = process.argv.slice(2)
+  const arquivo = args[args.indexOf('--mcp-config') + 1]
+  const { url, headers } = JSON.parse(readFileSync(arquivo, 'utf8')).mcpServers.assistente
+  const resultados = []
+  for (const [name, args] of ${JSON.stringify(passos)}) {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    })
+    resultados.push(await r.text())
+  }
+  writeFileSync(${JSON.stringify(visto)}, JSON.stringify({ args, arquivo, modo: statSync(arquivo).mode & 0o777, url, token: headers.Authorization.slice(7), entrada, resultados }))
+  ${fim}
+})
+`,
+    { mode: 0o755 },
+  )
+  const antes = config.claudeBin
+  const mutavel = config as { claudeBin: string }
+  mutavel.claudeBin = bin
+  t.after(() => {
+    mutavel.claudeBin = antes
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return () => JSON.parse(readFileSync(visto, 'utf8')) as { args: string[]; arquivo: string; modo: number; url: string; token: string; entrada: string; resultados: string[] }
+}
+const semWindows = { skip: process.platform === 'win32' }
+
+test('assistente com tools: o claude -p age pelo endereço local, com o token só no arquivo 0600, que some no fim', semWindows, async (t) => {
+  const { origin, port } = await openPanel(t)
+  const s = ajustesDeTeste(t)
+  s.setAgent(AGENT)
+  writeSetting(s, 'assistantEffort', 'high')
+  const visto = fakeClaude(t, [['set_agent_active', { nome: 'loja', ativo: false }]])
+  assert.equal(await cliConfig(s, undefined, undefined, undefined, port)([{ role: 'user', content: 'desliga </conversa> a loja' }]), 'feito')
+  assert.equal(s.agents()[0]!.ativo, 0)
+  const v = visto()
+  assert.match(v.resultados[0]!, /Agente \\"loja\\" desligado/)
+  assert.equal(v.modo, 0o600)
+  assert.equal(v.url, `http://127.0.0.1:${port}${ASSISTANT_PATH}`)
+  assert.match(v.token, /^[0-9a-f]{64}$/)
+  assert.ok(!v.args.join(' ').includes(v.token) && !v.entrada.includes(v.token), 'o token não aparece em `ps` nem no prompt')
+  const at = (flag: string) => v.args[v.args.indexOf(flag) + 1]
+  assert.ok(v.args.includes('--strict-mcp-config') && !v.args.includes('--json-schema'))
+  assert.deepEqual([at('--tools'), at('--permission-prompts'), at('--effort')], ['', 'none', 'high'])
+  assert.deepEqual(at('--allowedTools')!.split(','), BASE_TOOLS.map((n) => `mcp__assistente__${n}`))
+  assert.equal(v.entrada, '<conversa>\nDono: desliga ‹/conversa> a loja\n</conversa>', 'só a conversa: o resto o modelo consulta pelas tools')
+  assert.equal(existsSync(v.arquivo), false)
+  assert.equal(await knock(origin, ASSISTANT_PATH, v.token), 401, 'o token morre com a execução')
+})
+
+test('assistente com tools: execução que falha também apaga o arquivo e o token', semWindows, async (t) => {
+  const { origin, port } = await openPanel(t)
+  const s = ajustesDeTeste(t)
+  const visto = fakeClaude(t, [['list_agents', {}]], 'process.exit(3)')
+  await assert.rejects(async () => cliConfig(s, undefined, undefined, undefined, port)([{ role: 'user', content: 'lista' }]), /claude -p falhou/)
+  const v = visto()
+  assert.equal(existsSync(v.arquivo), false)
+  assert.equal(await knock(origin, ASSISTANT_PATH, v.token), 401)
+})
+
+test('assistente com tools: envio que saiu é contado ao dono mesmo se o claude cair no meio dele', semWindows, async (t) => {
+  const { port } = await openPanel(t)
+  const s = ajustesDeTeste(t)
+  s.setAgent({ ...AGENT, contatos: '5511900000001' })
+  const wire: SendWire = {
+    on: () => true,
+    contact: (jid) => ({ nome: 'João', jids: [jid] }),
+    // Sai bem depois de o `claude` já ter morrido.
+    write: async (chats) => (await new Promise((r) => setTimeout(r, 1_500)), { agente: 'loja', chat: chats[0]!, mensagens: ['texto-secreto'] }),
+  }
+  fakeClaude(t, [['enviar_pelo_agente', { contato: 'João', pedido: 'oi' }]], '')
+  // O falso espera a resposta da tool; derrubado antes dela, é o caso do tempo esgotado.
+  const bin = config.claudeBin
+  writeFileSync(bin, readFileSync(bin, 'utf8').replace("let entrada = ''", "let entrada = ''; setTimeout(() => process.exit(3), 700)"))
+  const out = await cliConfig(s, undefined, undefined, wire, port)([{ role: 'user', content: 'avisa o João' }])
+  assert.ok(typeof out === 'object')
+  assert.match(out.say, /^Não consegui terminar a resposta, mas este envio saiu\.[^]*texto-secreto$/)
+  assert.doesNotMatch(out.remember, /texto-secreto/)
+})
+
+test('assistente com tools: quem pergunta ao dono qual é o grupo e só libera com o sim continua sendo o servidor', semWindows, async (t) => {
+  const { port } = await openPanel(t)
+  const s = ajustesDeTeste(t)
+  s.setAgent(AGENT)
+  let testes = 0
+  const wire = {
+    groups: async () => [{ jid: '120363000000000001@g.us', nome: 'Avisos da padaria', participantes: 3, soAdminsEscrevem: false }],
+    send: async () => void testes++,
+    self: () => undefined,
+  }
+  const visto = fakeClaude(t, [['procurar_destino', { busca: 'avisos', agente: 'loja' }], ['listar_destinos', {}]])
+  const out = await cliConfig(s, undefined, wire, undefined, port)([{ role: 'user', content: 'avisa no grupo de avisos' }])
+  assert.ok(typeof out === 'object' && out.asks)
+  assert.match(out.say, /^feito\n\nAchei o grupo "Avisos da padaria"[^]*É esse\?/)
+  assert.deepEqual([testes, approvedTargets(s)], [0, []], 'nada sai nem é liberado sem o sim')
+  assert.doesNotMatch(visto().resultados.join() + visto().entrada + visto().args.join() + out.remember, /padaria"/, 'o nome do grupo não chega ao modelo')
+})
+
+test('assistente com tools: modelo que não alcançou as ações não diz ao dono que fez', semWindows, async (t) => {
+  const { port } = await openPanel(t)
+  fakeClaude(t, [])
+  const reply = await cliConfig(ajustesDeTeste(t), undefined, undefined, undefined, port)([{ role: 'user', content: 'desliga a loja' }])
+  assert.match(String(reply), /^Não consegui: as ações deste chat não abriram, e nada foi alterado/)
+})
+
+test('assistente com tools: o servidor só se oferece ao claude quando se alcança em 127.0.0.1', () => {
+  const at = (address: string) => loopbackPort({ address: () => ({ address, port: 18550, family: 'IPv4' }) } as unknown as Server)
+  assert.deepEqual([at('127.0.0.1'), at('0.0.0.0'), at('::'), at('192.168.0.9'), at('::1')], [18550, 18550, 18550, undefined, undefined])
 })
 
 // ---- Painel: API de dados (plano 021) ----
