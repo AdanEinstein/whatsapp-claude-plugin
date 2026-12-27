@@ -5547,7 +5547,7 @@ test('ajuste pelo chat: segredo é recusado, e nenhuma saída o repete', async (
     const antes = s.setting(`cfg:${chave}`)
     for (const valor of ['outro-segredo-456', '']) {
       const out = changeSetting(s, chave, valor)
-      assert.match(out, /nada foi gravado.*painel.*`ajuste`.*histórico do WhatsApp/)
+      assert.match(out, /nenhum ajuste mudou.*painel.*`ajuste`.*histórico do WhatsApp/)
       assert.ok(!out.includes('outro-segredo-456'))
       assert.equal(s.setting(`cfg:${chave}`), antes)
     }
@@ -5568,7 +5568,7 @@ test('ajuste pelo chat: chave da API colada na conversa não chega ao modelo, ne
   const chat = configHarness({ ask })
   await chat.say(`agente a chave da API é ${chave}`)
   assert.equal(h.asked.length, 0, 'o servidor responde sozinho')
-  assert.match(chat.sent[0]!.text, /não gravei a chave.*histórico do WhatsApp/)
+  assert.match(chat.sent[0]!.text, /Não usei a chave em nenhum ajuste.*histórico do WhatsApp/)
   await chat.say('agora lista os agentes')
   assert.equal(h.asked.length, 1)
   assert.match(h.asked[0]![0]!.content, /chave escondida pelo servidor/)

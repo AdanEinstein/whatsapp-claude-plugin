@@ -510,7 +510,7 @@ export function changeSetting(store: SettingStore, chave: string, valor: string,
   const key = chave as SettingKey
   const s = settingEntry(key)
   if (s.segredo)
-    return 'Segredo não entra pelo chat, e nada foi gravado. Ele se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se o dono escreveu a chave nesta conversa, avise que a mensagem ficou no histórico do WhatsApp: é melhor apagá-la e trocar a chave. Não repita a chave.'
+    return 'Segredo não entra pelo chat, e nenhum ajuste mudou. Ele se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se o dono escreveu a chave nesta conversa, avise que a mensagem ficou no histórico do WhatsApp: é melhor apagá-la e trocar a chave. Não repita a chave.'
   let texto = valor.trim()
   // Antes da conferência comum: o que é sempre caminho não muda por aqui nem para voltar ao padrão.
   if (s.caminho?.(texto)) return `${s.rotulo}: ${E_CAMINHO}`
@@ -520,7 +520,7 @@ export function changeSetting(store: SettingStore, chave: string, valor: string,
     if (!ON.test(dito) && !OFF.test(dito)) return `${s.rotulo}: use "on" ou "off".`
     texto = ON.test(dito) ? 'on' : 'off'
   }
-  if (key === 'ttsUrl' && shownTtsUrl(texto) !== texto) return 'Endereço com usuário e senha não entra pelo chat, e nada foi gravado: defina no painel ou pelo comando `ajuste` no terminal.'
+  if (key === 'ttsUrl' && shownTtsUrl(texto) !== texto) return 'Endereço com usuário e senha não entra pelo chat, e nenhum ajuste mudou: defina no painel ou pelo comando `ajuste` no terminal.'
   try {
     checkSetting(key, texto)
   } catch (e) {
@@ -607,12 +607,12 @@ export function answerSetting(store: SettingStore, text: string, token?: string,
 
 /*
  * Chave da Anthropic colada na conversa: o servidor a reconhece pelo formato e responde sem chamar o modelo, que assim
- * nunca a vê, não a repete e não a guarda num aviso ou nas instruções de um agente. Nas mensagens seguintes ela segue
+ * nunca a vê, não a repete e não a guarda num aviso ou nas instruções de um agente. A mensagem em si já está em messages.db. Nas mensagens seguintes ela segue
  * escondida no histórico. A chave de outro serviço não tem formato conhecido: para ela valem a recusa da tool e o prompt.
  */
 const API_KEY = /(?<![\w-])sk-[\w-]{12,}/g
 const PASTED_KEY =
-  'Sua mensagem tem uma chave de API. Não usei a mensagem e não gravei a chave, mas ela ficou no histórico do WhatsApp: apague a mensagem e, por segurança, troque a chave. Chave se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se havia outro pedido, mande de novo sem a chave.'
+  'Sua mensagem tem uma chave de API. Não usei a chave em nenhum ajuste, mas a mensagem ficou no histórico do WhatsApp e nas mensagens que este servidor guarda: apague-a no WhatsApp e troque a chave. Chave se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se havia outro pedido, mande de novo sem a chave.'
 export const withoutKeys =
   (ask: ConfigDeps['ask']): ConfigDeps['ask'] =>
   async (turns) => {
