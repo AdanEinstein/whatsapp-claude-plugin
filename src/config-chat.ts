@@ -3,7 +3,9 @@
 // server.ts; aqui só chega texto já autenticado.
 import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
@@ -969,6 +971,20 @@ export const configTools = (store: AgentStore, status?: StatusWire, targets?: Ta
 ]
 /** As mesmas ações no formato do SDK da Anthropic, para o motor `api`. */
 export const agentTools = (...args: Parameters<typeof configTools>) => configTools(...args).map((t) => betaZodTool(t))
+/** As mesmas ações num servidor MCP, para o `claude -p` chamá-las pelo endereço local de uso único (`openAssistantSession`). */
+export function assistantMcp(tools: readonly ConfigTool[]): McpServer {
+  const server = new McpServer({ name: 'assistente', version: serverInfo.version })
+  for (const t of tools)
+    server.registerTool(t.name, { description: t.description, inputSchema: t.inputSchema.shape }, async (input) => {
+      try {
+        return { content: [{ type: 'text', text: await t.run(input) }] }
+      } catch (e) {
+        // O modelo conta a falha ao dono, em vez de a chamada morrer.
+        return { content: [{ type: 'text', text: `Falhou: ${e instanceof Error ? e.message : e}` }], isError: true }
+      }
+    })
+  return server
+}
 
 // Erro do WhatsApp volta como texto: o Claude conta ao dono em vez de a conversa morrer.
 const told = (run: Promise<string>) => run.catch((e) => `Falhou: ${e instanceof Error ? e.message : e}`)

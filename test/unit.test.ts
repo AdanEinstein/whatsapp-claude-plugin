@@ -8,10 +8,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -3663,4 +3665,54 @@ test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder
   assert.deepEqual(s.activity().map((a) => [a.ts, a.msWait, a.msModel]), [[2, 8_000, 2_000], [1, null, null]])
   s.close()
   openStore(path).close() // abrir de novo não tropeça na coluna que já existe
+})
+
+// ---- Assistente com tools no `claude -p` ----
+
+const BASE_TOOLS = ['list_agents', 'set_agent', 'set_assistant_name', 'delete_agent', 'set_agent_active', 'alterar_agente', 'set_avisos', 'guardar_aviso', 'tirar_aviso']
+
+test('assistente com tools: os dois motores têm as mesmas ações, com nome e run', () => {
+  const s = openStore(':memory:')
+  assert.deepEqual(configTools(s).map((t) => t.name), BASE_TOOLS)
+  const api = agentTools(s)
+  assert.deepEqual(api.map((t) => t.name), BASE_TOOLS)
+  assert.ok(api.every((t) => typeof t.run === 'function'))
+  s.close()
+})
+
+test('assistente com tools: pelo MCP a ação age no banco, a entrada é validada e a falha vira texto', async (t) => {
+  const s = openStore(':memory:')
+  s.setAgent(AGENT)
+  const quebrada: ConfigTool = { name: 'quebrada', description: 'x', inputSchema: z.object({}), run: async () => Promise.reject(new Error('sem rede')) }
+  const server = assistantMcp([...configTools(s), quebrada])
+  const client = new Client({ name: 'teste', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  t.after(async () => {
+    await client.close()
+    s.close()
+  })
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name), [...BASE_TOOLS, 'quebrada'])
+  const call = (name: string, args = {}) => client.callTool({ name, arguments: args })
+  assert.deepEqual((await call('set_agent_active', { nome: 'loja', ativo: false })).content, [{ type: 'text', text: 'Agente "loja" desligado.' }])
+  assert.equal(s.agents()[0]!.ativo, 0)
+  assert.equal((await call('alterar_agente', { nome: 'loja', horario: 'cedo' })).isError, true, 'entrada fora do esquema não chega à ação')
+  assert.equal(s.agents()[0]!.horario, '')
+  const falha = await call('quebrada')
+  assert.deepEqual([falha.isError, falha.content], [true, [{ type: 'text', text: 'Falhou: sem rede' }]])
+})
+
+test('assistente com tools: o texto que o agente escreveu não volta ao modelo, só ao dono', async () => {
+  const s = openStore(':memory:')
+  s.setAgent({ ...AGENT, contatos: '5511900000001' })
+  const wire: SendWire = {
+    on: () => true,
+    contact: (jid) => ({ nome: 'João', jids: [jid] }),
+    write: async (chats) => ({ agente: 'loja', chat: chats[0]!, mensagens: ['texto-secreto'] }),
+  }
+  const shown: string[] = []
+  const tool = configTools(s, undefined, undefined, { wire, show: (text) => void shown.push(text) }).find((x) => x.name === 'enviar_pelo_agente')!
+  assert.doesNotMatch(await tool.run({ contato: 'João', agente: '', pedido: 'oi' }), /texto-secreto/)
+  assert.match(shown.join(), /texto-secreto/)
+  s.close()
 })
