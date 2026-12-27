@@ -1,5 +1,6 @@
-// Comando do servidor: `ligar` (o que o hook do plugin chama), `parar` e `estado`.
-// Não importa whatsapp.ts, tools.ts nem app.ts: quem abre os bancos é o servidor, em outro processo.
+// Comando do servidor: `ligar` (o que o hook do plugin chama), `parar`, `estado` e `ajuste`.
+// Não importa whatsapp.ts, tools.ts nem app.ts: quem abre a sessão do WhatsApp é o servidor, em outro processo.
+// `ajuste` e `ligar` abrem só messages.db, para mudar ajustes que o servidor lê a cada uso.
 // config.ts valida o ambiente ao ser importado e lança; por isso entra com import(), dentro do try de cada
 // comando: o hook tem de sair com 0 mesmo com uma variável errada.
 import { spawn } from 'node:child_process'
@@ -9,6 +10,8 @@ import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { serverInfo } from './brand.ts'
+import { describeSettings, resetSetting, seedFromEnv, writeSetting, type SettingInfo } from './settings.ts'
+import type { openStore } from './store.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -139,11 +142,34 @@ async function startServer(port: number, dataDir: string): Promise<string | unde
   return failure ?? (portTaken ? `a porta ${port} está em uso por outro programa` : `sem resposta em ${START_MS / 1000} s`)
 }
 
+/** Abre messages.db da pasta de dados, o mesmo arquivo do servidor, só durante `use`. */
+async function withStore<T>(dataDir: string, use: (store: ReturnType<typeof openStore>) => T): Promise<T> {
+  const { openStore } = await import('./store.ts')
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const store = openStore(join(dataDir, 'messages.db'))
+  try {
+    return use(store)
+  } finally {
+    store.close()
+  }
+}
+
+/** Leva as opções do plugin a um servidor que já está no ar. Falha não derruba o hook: vira uma linha no stderr, sem valores. */
+async function seedRunning(port: number, dataDir: string): Promise<void> {
+  try {
+    const invalid = await withStore(dataDir, (store) => seedFromEnv(store, serverEnv(process.env, dataDir, port)))
+    if (invalid.length) console.error(`WhatsApp: valor inválido, ignorado, em ${invalid.join(', ')}`)
+  } catch (e) {
+    console.error(`WhatsApp: as opções do plugin não chegaram ao servidor (${(e as Error).message})`)
+  }
+}
+
 /** Devolve o motivo da falha, ou nada quando o servidor desta versão está no ar. */
 async function ensureServer(port: number, dataDir: string): Promise<string | undefined> {
   const { health } = await probeUntil(port, SETTLE_MS, (h) => decide(h) !== 'esperar')
   switch (decide(health)) {
     case 'nada':
+      await seedRunning(port, dataDir) // quem sobe o servidor não precisa: ele mesmo lê o ambiente
       return undefined
     case 'esperar':
     case 'não é nosso':
@@ -210,12 +236,33 @@ async function estado(): Promise<void> {
   console.log(`Porta: ${port}\nServidor: ${servidor[health]}\nPasta de dados: ${dataDir}`)
 }
 
+const settingLine = (chave: string, { valor, origem, segredo }: SettingInfo): string => {
+  const shown = segredo ? (valor ? 'definido' : 'não definido') : Array.isArray(valor) ? valor.join(',') : String(valor)
+  return `${chave}: ${shown || '(vazio)'} (${origem})`
+}
+
+/** Subcomando `ajuste`: sem argumento lista; com chave e valor (ou `--padrao`) muda. Lança com frase para o dono; nunca repete segredo. */
+export function adjust(store: ReturnType<typeof openStore>, [chave, ...rest]: string[]): string {
+  const lines = () => Object.entries(describeSettings(store)).map(([name, info]) => [name, settingLine(name, info)] as const)
+  if (chave === undefined) return lines().map(([, line]) => line).join('\n')
+  if (!rest.length) throw new Error('Falta o valor. Uso: ajuste <chave> <valor>, ou ajuste <chave> --padrao')
+  if (rest.length === 1 && rest[0] === '--padrao') resetSetting(store, chave)
+  else writeSetting(store, chave, rest.join(' ')) // nome de voz com espaço dispensa aspas
+  return new Map(lines()).get(chave)!
+}
+
+async function ajuste(): Promise<void> {
+  const { dataDir } = await target()
+  console.log(await withStore(dataDir, (store) => adjust(store, process.argv.slice(3))))
+}
+
 function ajuda(): void {
   console.log(`Uso: node "${SELF}" <subcomando>
 
   ligar    liga o servidor do WhatsApp em segundo plano, se ele estiver parado
   parar    desliga o servidor
   estado   mostra a porta, a versão no ar e a pasta de dados
+  ajuste   lista os ajustes; "ajuste <chave> <valor>" muda um, valendo na hora; "ajuste <chave> --padrao" volta ao padrão
   ajuda    mostra este texto`)
 }
 
@@ -226,6 +273,7 @@ if (program && /^cli\.[jt]s$/.test(basename(program)) && realpathSync(program) =
     ['ligar', ligar],
     ['parar', parar],
     ['estado', estado],
+    ['ajuste', ajuste],
     ['ajuda', ajuda],
   ]).get(name)
   try {
