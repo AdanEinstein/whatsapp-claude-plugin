@@ -39,6 +39,8 @@ const BLOCK_OVERHEAD = 40
 const MAX_DESCRIPTION = 4_000
 const MAX_TOOLS = 500
 const MAX_PAGES = 20
+/** Chamadas por resposta: um agente induzido não fica em laço até o tempo do `claude -p` acabar. */
+const MAX_CALLS = 30
 const CONNECT_TIMEOUT_MS = 30_000
 const CALL_TIMEOUT_MS = 60_000
 /** Quanto a resposta ao cliente espera pelos servidores de origem; o que não ficou pronto serve para a próxima. */
@@ -211,7 +213,7 @@ export function makeBridge(deps: BridgeDeps) {
   const errors = new Map<string, string>()
   const hints = new Map<string, Map<string, Hints>>()
   // A chave é o hash do token: o token em si não fica guardado.
-  const runs = new Map<string, { pairs: Set<string>; expires: number }>()
+  const runs = new Map<string, { pairs: Set<string>; expires: number; calls: number }>()
   /** A liberação única de quem já usava ferramentas; a primeira execução espera por ela. */
   let ready: Promise<void> = Promise.resolve()
 
@@ -486,7 +488,7 @@ export function makeBridge(deps: BridgeDeps) {
     for (const [id, run] of runs) if (run.expires <= now()) runs.delete(id)
     const token = randomBytes(32).toString('hex')
     const id = hash(token)
-    runs.set(id, { pairs: new Set(pairs.map((p) => pairKey(p.servidor, p.ferramenta))), expires: now() + RUN_MS })
+    runs.set(id, { pairs: new Set(pairs.map((p) => pairKey(p.servidor, p.ferramenta))), expires: now() + RUN_MS, calls: 0 })
     return {
       token,
       tools,
@@ -509,6 +511,7 @@ export function makeBridge(deps: BridgeDeps) {
   /** Chama uma ferramenta. A recusa vem sempre antes de falar com a origem. Falha não é repetida: a ferramenta pode ter agido. */
   async function call(token: string, servidor: string, ferramenta: string, args: Record<string, unknown> = {}): Promise<ToolResult> {
     if (!granted(token, servidor, ferramenta)) return fail(NOT_ALLOWED)
+    if (++runOf(token).calls > MAX_CALLS) return fail('Limite de chamadas desta resposta atingido.')
     // A ligação caiu ou o arquivo mudou desde a abertura: o servidor que volta pode ser outro, e é conferido de novo.
     if (!linked(servidor) && !(await sync(servidor))) return fail(FAILED)
     const row = granted(token, servidor, ferramenta)

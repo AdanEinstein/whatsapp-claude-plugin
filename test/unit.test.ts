@@ -3462,6 +3462,18 @@ test('ponte: o modelo só recebe da descrição o que o dono viu ao liberar', as
   }
 })
 
+test('ponte: uma resposta tem teto de chamadas, e a execução seguinte começa do zero', async () => {
+  const { s, bridge, calls, release, run } = bridgeHarness()
+  await release('drive', 'buscar')
+  const { token } = await run('mcp__drive__buscar')
+  await bridge.call(token, 'drive', 'apagar', {}) // recusada: não conta
+  for (let i = 0; i < 30; i++) assert.equal((await bridge.call(token, 'drive', 'buscar', {})).isError, undefined)
+  assert.deepEqual(await bridge.call(token, 'drive', 'buscar', {}), { isError: true, content: [{ type: 'text', text: 'Limite de chamadas desta resposta atingido.' }] })
+  assert.equal(calls.length, 30)
+  assert.equal((await bridge.call((await run('mcp__drive__buscar')).token, 'drive', 'buscar', {})).isError, undefined)
+  s.close()
+})
+
 test('ponte: servidor por HTTP entra desligado, o cabeçalho nunca sai, e tirar apaga tudo dele', async () => {
   const { s, bridge, state } = bridgeHarness()
   const segredo = 'Bearer SEGREDO-DO-CABECALHO'
