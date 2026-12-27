@@ -672,11 +672,19 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
 
 - Só mensagem enviada pela própria conta, no chat dela consigo mesma, é aceita. Quem tem um
   aparelho vinculado à conta configura os agentes.
-- O Claude desse chat só mexe em cinco coisas: os agentes (listar, salvar, ligar, desligar e
+- O Claude desse chat só mexe em seis coisas: os agentes (listar, salvar, ligar, desligar e
   apagar), os destinos de aviso (achar um grupo seu pelo nome, testar, liberar e revogar), os
-  avisos e lembranças, o Status da conta e o próprio nome. Não lê conversas. Só escreve fora deste
+  avisos e lembranças, o Status da conta, os ajustes gerais (destinatários permitidos, limites,
+  modelo, pausa, retenção e os demais) e o próprio nome. Não lê conversas. Só escreve fora deste
   chat em dois casos: a mensagem de teste no destino que você confirmou, e o Status, que vai para a
   agenda inteira.
+- Ajustes gerais mudam na hora: `agente, baixa o limite de envios por minuto para 3`. Apertar uma
+  trava vale direto. Afrouxar (mais destinatários ou destinos, limite maior, endereço público do
+  painel) só vale com o seu `sim` a uma pergunta que o servidor escreve, com o valor de antes e o de
+  depois; quem confere o `sim` é o servidor, não o Claude, e a pergunta caduca em 5 minutos.
+- Chave de API não se manda pelo WhatsApp: ela ficaria no histórico. Chaves se definem no painel ou
+  com `whatsapp-claude ajuste`. Caminhos de arquivo também não mudam pelo chat, nem o que só vale
+  quando o servidor sobe.
 - Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
 - No servidor único (HTTP), os dois motores usam as mesmas ações como tools: o assistente age, vê o
   resultado e só então responde. Com o `claude -p`, o servidor as oferece num endereço local
@@ -684,7 +692,8 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
   mensagem e invalidado no fim dela. Ali só há as ações deste chat, nunca as de ler ou enviar
   mensagens.
 - No modo `--stdio` não há esse endereço: com o `claude -p`, o assistente devolve uma resposta
-  estruturada e o servidor aplica as ações depois, juntando à resposta o que deu errado.
+  estruturada e o servidor aplica as ações depois, juntando à resposta o que deu errado. Por esse
+  caminho o chat não muda os ajustes gerais: use `whatsapp-claude ajuste`.
 
 ### Áudios
 
