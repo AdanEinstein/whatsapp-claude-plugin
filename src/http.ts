@@ -50,6 +50,11 @@ export function openAssistantSession(build: () => McpServer): { token: string; u
     },
   }
 }
+/** A porta por onde o próprio servidor se alcança em 127.0.0.1; `undefined` quando ele só escuta em outro endereço (HOST). */
+export function loopbackPort(server: Server): number | undefined {
+  const at = server.address()
+  return at && typeof at === 'object' && ['127.0.0.1', '0.0.0.0', '::'].includes(at.address) ? at.port : undefined
+}
 const isLoopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address)
 
 /** Responde uma requisição MCP com um servidor só dela, sem sessão. */

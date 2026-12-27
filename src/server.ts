@@ -6,7 +6,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from './config.ts'
-import { bearerCheck, openPort, serve } from './http.ts'
+import { bearerCheck, loopbackPort, openPort, serve } from './http.ts'
 import { logger } from './logger.ts'
 import { readOrCreateToken } from './token.ts'
 
@@ -16,7 +16,7 @@ if (config.stdio) {
   const { buildServer, start } = await import('./app.ts')
   await buildServer().connect(new StdioServerTransport())
   logger.warn(`servidor no ar por stdio, só para esta sessão; dados em ${config.dataDir}`)
-  await start()
+  await start(undefined)
 } else {
   const server = await claimPort()
   // Depois da porta: quem sai sem ela não deixa nem o token na pasta.
@@ -26,7 +26,7 @@ if (config.stdio) {
   const painel = buildPainel(() => (server.address() as AddressInfo).port, bearerCheck(token))
   serve(server, { token, buildServer, onShutdown: () => process.exit(0), painel: painel.handle })
   logger.warn(`servidor no ar por HTTP na porta ${config.port}; dados em ${config.dataDir}`)
-  await start()
+  await start(loopbackPort(server))
 }
 
 async function claimPort(): Promise<Server> {

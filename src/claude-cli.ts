@@ -1,9 +1,12 @@
 // Motor alternativo: em vez da Claude API com chave, chama o Claude Code instalado (`claude -p`),
 // que usa o login do próprio dono. Cada resposta é um processo novo, sem tools nativas, sem
 // settings e sem sessão gravada: mensagem de cliente é texto não confiável. MCP só entra para o
-// agente em que o dono liberou tools, e só as tools que ele listou (ver `claudeArgs`).
+// agente em que o dono liberou tools, e só as tools que ele listou (ver `claudeArgs`), e para o chat de configuração,
+// que recebe as ações dele, e só elas, por um endereço local de uso único.
 import { execFile } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { z } from 'zod'
 import {
   addAviso,
@@ -11,11 +14,13 @@ import {
   agentShape,
   agentWarnings,
   approvedTargets,
+  assistantMcp,
   assistantName,
   assistantNameShape,
   assistantRun,
   avisos,
   avisosShape,
+  configTools,
   findShape,
   findTarget,
   hasPendingTarget,
@@ -45,6 +50,7 @@ import {
 } from './config-chat.ts'
 import { config } from './config.ts'
 import { toJid } from './guard.ts'
+import { ASSISTANT_PATH, openAssistantSession } from './http.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
 import type { AgentReply } from './agent.ts'
@@ -368,10 +374,75 @@ export function applyConfig(
   return extra.length ? `${resposta}\n\n(${extra.join(' ')})` : resposta
 }
 
-/** `ask` do chat de configuração pelo `claude -p`. */
+const TOOL_RULES = `
+As tools aparecem com o prefixo mcp__assistente__ (ex.: mcp__assistente__list_agents). A conversa com o dono vem dentro de <conversa>; a última fala é a que você responde. Escreva só o texto da sua resposta, sem prefixo.`
+
+/** Uma pergunta do dono com as ações como tools: o modelo age, vê o resultado e só então responde, como no motor `api`. */
+async function askWithTools(
+  port: number,
+  turns: Turn[],
+  store: AgentStore,
+  status?: StatusWire,
+  targets?: TargetWire,
+  sender?: SendWire,
+): Promise<string | Said> {
+  const shown: string[] = []
+  // As ações em andamento: o `claude` pode cair, ou estourar o tempo, com um envio ainda saindo.
+  const running = new Set<Promise<string>>()
+  const tools = configTools(store, status, targets, sender && { wire: sender, show: (text) => void shown.push(text) }).map((t) => ({
+    ...t,
+    run: (input: unknown) => {
+      const run = t.run(input)
+      running.add(run)
+      return run.finally(() => running.delete(run))
+    },
+  }))
+  const session = openAssistantSession(() => assistantMcp(tools))
+  let dir: string | undefined
+  let reply: unknown
+  try {
+    // O token vai num arquivo que só o dono lê, e nunca na linha de comando, que aparece em `ps`.
+    dir = mkdtempSync(join(tmpdir(), 'wa-assistente-'))
+    const mcpConfig = join(dir, 'mcp.json')
+    const server = { type: 'http', url: `http://127.0.0.1:${port}${ASSISTANT_PATH}`, headers: { Authorization: `Bearer ${session.token}` } }
+    writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { assistente: server } }), { flag: 'wx', mode: 0o600 })
+    const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
+    reply = await runClaude(
+      `${systemPrompt(assistantName(store), avisos(store))}\n${TOOL_RULES}`,
+      `<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`,
+      undefined,
+      { mcpConfig, tools: tools.map((t) => `mcp__assistente__${t.name}`) },
+      assistantRun(),
+    )
+  } catch (e) {
+    await Promise.allSettled(running)
+    if (!shown.length) throw e
+    logger.error(e)
+  } finally {
+    session.close()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
+  await Promise.allSettled(running)
+  // Sem chegar às ações o modelo não fez nada, mesmo que diga que fez.
+  if (!session.used()) {
+    logger.warn('chat de configuração: o claude -p não abriu o endereço das ações')
+    return 'Não consegui: as ações deste chat não abriram, e nada foi alterado. Repita o pedido em instantes.'
+  }
+  const text = typeof reply === 'string' ? reply.trim() : ''
+  // Mensagem que já saiu para um contato não pode sumir atrás de um pedido para repetir.
+  const said = text || (shown.length ? 'Não consegui terminar a resposta, mas este envio saiu.' : 'O modelo não devolveu resposta. Repita o pedido com outras palavras.')
+  return withShown(targets ? withTargetQuestion(store, said) : said, shown)
+}
+
+/**
+ * `ask` do chat de configuração pelo `claude -p`. Com `port` (o servidor em HTTP), o modelo usa as ações como tools.
+ * Sem ela (`--stdio`), uma resposta estruturada só, aplicada depois. O caminho é escolhido antes de chamar o modelo e
+ * nunca trocado no meio: uma ação já feita se repetiria.
+ */
 export const cliConfig =
-  (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) =>
+  (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire, port?: number) =>
   async (turns: Turn[]): Promise<string | Said | undefined> => {
+    if (port) return askWithTools(port, turns, store, status, targets, sender)
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
     // Em <destinos> vão só identificadores: o nome de um grupo é texto de terceiros e nunca entra neste prompt.
     const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<status>\n${escapeTags(JSON.stringify(statuses(store)))}\n</status>\n<destinos>\n${escapeTags(JSON.stringify({ liberadosNoChat: approvedTargets(store), daConfiguracao: list(config.agentTargets.join(',')) }))}\n</destinos>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`

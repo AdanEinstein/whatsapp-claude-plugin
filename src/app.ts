@@ -39,7 +39,8 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     version: serverInfo.version,
   })
 
-export async function start(): Promise<void> {
+/** `assistantPort`: a porta local por onde o chat de configuração oferece as ações ao `claude -p`; sem ela (`--stdio`), ele usa a saída estruturada. */
+export async function start(assistantPort: number | undefined): Promise<void> {
   // Só o nome da variável: o valor pode ser segredo.
   for (const variavel of seedFromEnv(store, process.env)) logger.error(`${variavel} com valor inválido: ignorada, vale o valor anterior`)
   bindSettings((chave) => store.setting('cfg:' + chave))
@@ -108,7 +109,7 @@ export async function start(): Promise<void> {
   const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
   const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
-  const askCli = cliConfig(store, statusWire, targetWire, sendWire)
+  const askCli = cliConfig(store, statusWire, targetWire, sendWire, assistantPort)
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({
     ask: (turns) => (config.agentEngine === 'claude' ? askCli(turns) : askApi(turns)),
