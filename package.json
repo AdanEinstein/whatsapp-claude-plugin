@@ -27,7 +27,7 @@
     "start": "node src/server.ts",
     "check": "node --test test/smoke.test.ts",
     "typecheck": "tsc",
-    "test": "node --test test/unit.test.ts",
+    "test": "node --test test/unit.test.ts \"test/painel*.test.js\"",
     "build": "esbuild src/server.ts src/cli.ts src/token.ts --bundle --platform=node --format=esm --packages=external --minify --legal-comments=none --outdir=dist",
     "prepack": "npm run build"
   },
