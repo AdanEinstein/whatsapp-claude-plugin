@@ -55,6 +55,19 @@ const segredo = (env: string, rotulo: string): Setting<string> => ({
   rotulo,
 })
 
+const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Esforco = (typeof ESFORCOS)[number]
+const esforco = (env: string, padrao: Esforco, rotulo: string): Setting<Esforco> => ({
+  env,
+  padrao,
+  ler(raw) {
+    if (raw === '') return padrao
+    if (!(ESFORCOS as readonly string[]).includes(raw)) throw new Error(`${rotulo}: use low, medium, high, xhigh ou max.`)
+    return raw as Esforco
+  },
+  rotulo,
+})
+
 /** Os ajustes que valem na hora. O que é caminho de programa ou só faz sentido na subida fica em config.ts. */
 export const SETTINGS = {
   /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio pelas tools; o agente autônomo só é limitado quando ela está preenchida. */
@@ -76,6 +89,10 @@ export const SETTINGS = {
     rotulo: 'Motor dos agentes',
   },
   agentModel: texto('WHATSAPP_AGENT_MODEL', 'claude-opus-5-5', 'Modelo dos agentes'),
+  /** Modelo do chat de configuração. Vazio = o dos agentes. */
+  assistantModel: texto('WHATSAPP_ASSISTANT_MODEL', '', 'Modelo do assistente de configuração'),
+  /** Quanto o modelo pensa no chat de configuração. */
+  assistantEffort: esforco('WHATSAPP_ASSISTANT_EFFORT', 'low', 'Esforço do assistente de configuração'),
   anthropicApiKey: segredo('ANTHROPIC_API_KEY', 'Chave da Claude API'),
   /** Teto do servidor para o campo `destinos` dos agentes: números ou JIDs, separados por vírgula. Vazia = nenhum. */
   agentTargets: lista('WHATSAPP_AGENT_DESTINOS', 'Destinos dos agentes', { trava: true }),
@@ -108,6 +125,8 @@ export const SETTINGS = {
   ttsLang: texto('WHATSAPP_TTS_LANG', 'pt', 'Idioma da voz'),
   /** Passou disso, a resposta vai em texto. Folgado de propósito: sem placa de vídeo a fala leva minutos. */
   ttsTimeoutSeconds: inteiro('WHATSAPP_TTS_TIMEOUT_SECONDS', 300, 'Segundos de espera pela voz'),
+  /** Endereço pelo qual o painel é aberto de fora desta máquina, com `https://`. Vazio = só local. Entra na lista de endereços aceitos. */
+  painelUrl: { env: 'WHATSAPP_PAINEL_URL', padrao: '', ler: (raw: string) => raw.trim(), trava: true, rotulo: 'Endereço público do painel' },
 } satisfies Record<string, Setting<unknown>>
 
 export type SettingKey = keyof typeof SETTINGS

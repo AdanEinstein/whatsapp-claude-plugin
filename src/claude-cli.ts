@@ -13,6 +13,7 @@ import {
   approvedTargets,
   assistantName,
   assistantNameShape,
+  assistantRun,
   avisos,
   avisosShape,
   findShape,
@@ -407,9 +408,10 @@ export const cliConfig =
     // Em <destinos> vão só identificadores: o nome de um grupo é texto de terceiros e nunca entra neste prompt.
     const prompt = `<agentes>\n${escapeTags(JSON.stringify(store.agents()))}\n</agentes>\n<status>\n${escapeTags(JSON.stringify(statuses(store)))}\n</status>\n<destinos>\n${escapeTags(JSON.stringify({ liberadosNoChat: approvedTargets(store), daConfiguracao: list(config.agentTargets.join(',')) }))}\n</destinos>\n<conversa>\n${transcript(lines, 'Dono')}\n</conversa>`
     const { $schema: _, ...schema } = z.toJSONSchema(configOutput) // o `claude` não resolve a URL do rascunho
-    const out = await runClaude(`${systemPrompt(assistantName(store), avisos(store))}\n${CLI_RULES}`, prompt, schema)
+    const out = await runClaude(`${systemPrompt(assistantName(store), avisos(store))}\n${CLI_RULES}`, prompt, schema, undefined, assistantRun())
     const reply = applyConfig(out, store, undefined, sender?.contact)
-    if (reply === undefined) return reply
+    if (reply === undefined)
+      return 'O modelo respondeu fora do formato e nada foi alterado. Repita o pedido com outras palavras; se acontecer de novo, aumente o esforço do assistente ou troque o modelo dele nos ajustes.'
     // O modelo fala das ações como feitas; o resultado real vai junto, para o dono ver o id ou a falha.
     // Por último, e depois de "salvar": o agente que vai escrever pode ter sido criado ou ligado nesta mesma resposta.
     const sent = sender ? await applySend(out, store, sender) : { done: '', shown: [] }

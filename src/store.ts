@@ -108,8 +108,14 @@ export const mcpToolName = (servidor: string, ferramenta: string): string =>
 
 export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
-export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string }
+/** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
+export type ActivityTimes = { msWait?: number | null; msModel?: number | null; msVoice?: number | null; msSend?: number | null }
+export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string } & ActivityTimes
+/** Mediana de cada etapa nas respostas medidas; nula a etapa que nenhuma delas teve. */
+export type ActivitySummary = { respostas: number; esperaMs: number | null; modeloMs: number | null; vozMs: number | null; envioMs: number | null }
 export type StoredActivity = ActivityEntry & { id: number }
+/** Um aparelho que entrou no painel. Datas em milissegundos; `label` é o User-Agent, texto de quem pediu. */
+export type PanelSession = { idHash: string; created: number; seen: number; label: string }
 const SAME_ACTIVITY_MS = 10 * 60_000
 
 export function openStore(path: string) {
@@ -194,11 +200,20 @@ export function openStore(path: string) {
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, chat TEXT NOT NULL, agent TEXT NOT NULL,
     outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
     ms_model INTEGER, ms_voice INTEGER, ms_send INTEGER)`)
+  for (const column of ['ms_wait', 'ms_model', 'ms_voice', 'ms_send'])
+    try {
+      db.exec(`ALTER TABLE activity ADD COLUMN ${column} INTEGER`) // bancos de antes dos tempos por etapa
+    } catch {
+      // coluna já existe
+    }
   const lastActivity = db.prepare('SELECT id, ts, outcome, reason FROM activity WHERE chat = ? ORDER BY id DESC LIMIT 1')
-  const addActivity = db.prepare('INSERT INTO activity (ts, chat, agent, outcome, reason, detail) VALUES (?,?,?,?,?,?)')
+  const addActivity = db.prepare(
+    'INSERT INTO activity (ts, chat, agent, outcome, reason, detail, ms_wait, ms_model, ms_voice, ms_send) VALUES (?,?,?,?,?,?,?,?,?,?)',
+  )
   const repeatActivity = db.prepare('UPDATE activity SET ts = ?, detail = ? WHERE id = ?')
   const listActivity = db.prepare(
-    `SELECT id, ts, chat, agent, outcome, reason, detail FROM activity
+    `SELECT id, ts, chat, agent, outcome, reason, detail,
+       ms_wait AS msWait, ms_model AS msModel, ms_voice AS msVoice, ms_send AS msSend FROM activity
      WHERE (?1 IS NULL OR id < ?1) AND (?2 IS NULL OR chat IN (SELECT value FROM json_each(?2)))
      ORDER BY id DESC LIMIT ?3`,
   )
@@ -231,6 +246,20 @@ export function openStore(path: string) {
   const allowedMcp = db.prepare(
     `SELECT t.server AS servidor, t.tool AS ferramenta FROM mcp_tools t JOIN mcp_servers s ON s.name = t.server
      WHERE t.enabled = 1 AND s.enabled = 1 ORDER BY t.server, t.tool`,
+  )
+  // Sessões do painel. Só o SHA-256 do identificador: quem lê o banco não entra no painel com o que achou aqui.
+  db.exec('CREATE TABLE IF NOT EXISTS painel_sessoes(id_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, seen INTEGER NOT NULL, label TEXT NOT NULL)')
+  const addPanel = db.prepare('INSERT INTO painel_sessoes VALUES (?,?,?,?)')
+  // ponytail: teto de 20 aparelhos; subir se alguém precisar.
+  const capPanel = db.prepare('DELETE FROM painel_sessoes WHERE rowid NOT IN (SELECT rowid FROM painel_sessoes ORDER BY seen DESC, rowid DESC LIMIT 20)')
+  const panelSeen = db.prepare('SELECT seen FROM painel_sessoes WHERE id_hash = ?')
+  const seePanel = db.prepare('UPDATE painel_sessoes SET seen = ? WHERE id_hash = ?')
+  const allPanel = db.prepare('SELECT id_hash AS idHash, created, seen, label FROM painel_sessoes ORDER BY seen DESC, rowid DESC')
+  const dropPanel = db.prepare('DELETE FROM painel_sessoes WHERE id_hash = ?')
+  // `ms_model` só existe em resposta a mensagem: ficam de fora as linhas antigas e os envios a pedido do dono.
+  const timedActivity = db.prepare(
+    `SELECT ms_wait AS esperaMs, ms_model AS modeloMs, ms_voice AS vozMs, ms_send AS envioMs FROM activity
+     WHERE ts >= ? AND outcome = 'respondida' AND ms_model IS NOT NULL`,
   )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
@@ -347,11 +376,23 @@ export function openStore(path: string) {
         if (last && last.outcome === e.outcome && last.reason === e.reason && e.ts - last.ts < SAME_ACTIVITY_MS)
           return void repeatActivity.run(e.ts, e.detail, last.id)
       }
-      addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail)
+      addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail, e.msWait ?? null, e.msModel ?? null, e.msVoice ?? null, e.msSend ?? null)
     },
     /** As mais recentes primeiro. `before`: só linhas com `id` menor (paginação); `chats`: só esses endereços. */
     activity: (limit = 50, before?: number, chats?: string[]): StoredActivity[] =>
       listActivity.all(before ?? null, chats ? JSON.stringify(chats) : null, limit).map((r) => ({ ...r }) as StoredActivity),
+    /** Mediana dos tempos de cada etapa nas respostas desde `sinceSeconds`; nulo = nenhuma resposta medida. */
+    activityTimes(sinceSeconds: number): ActivitySummary | null {
+      // ponytail: mediana em memória sobre os últimos 7 dias; milhares de linhas no máximo
+      const rows = timedActivity.all(sinceSeconds * 1000)
+      if (!rows.length) return null
+      const median = (column: string): number | null => {
+        const v = rows.flatMap((r) => (r[column] === null ? [] : [Number(r[column])])).sort((a, b) => a - b)
+        const half = v.length >> 1
+        return v.length ? Math.round(v.length % 2 ? v[half]! : (v[half - 1]! + v[half]!) / 2) : null
+      }
+      return { respostas: rows.length, esperaMs: median('esperaMs'), modeloMs: median('modeloMs'), vozMs: median('vozMs'), envioMs: median('envioMs') }
+    },
     /** Catálogo de imagens que os agentes podem enviar. */
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),
@@ -374,6 +415,24 @@ export function openStore(path: string) {
     setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
     setSetting: (key: string, value: string): void => void putSetting.run(key, value),
     deleteSetting: (key: string): void => void dropSetting.run(key),
+    addPanelSession(idHash: string, label: string, now: number): void {
+      addPanel.run(idHash, now, now, label)
+      capPanel.run()
+    },
+    /** A sessão ainda vale? Conta o uso; a vencida (sem uso há mais de `maxAgeMs`) é apagada. */
+    touchPanelSession(idHash: string, now: number, maxAgeMs: number): boolean {
+      const row = panelSeen.get(idHash) as { seen: number } | undefined
+      if (!row) return false
+      if (now - row.seen > maxAgeMs) {
+        dropPanel.run(idHash)
+        return false
+      }
+      if (now - row.seen > 60 * 60_000) seePanel.run(now, idHash) // de hora em hora: não é uma escrita por requisição
+      return true
+    },
+    /** Da usada há menos tempo para a mais antiga. */
+    panelSessions: (): PanelSession[] => allPanel.all().map((r) => ({ ...r }) as PanelSession),
+    dropPanelSession: (idHash: string): boolean => Number(dropPanel.run(idHash).changes) > 0,
     close: (): void => db.close(),
   }
 }
