@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
-import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseShape, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, setChatPause, statuses, statusShape, updateAgent } from './config-chat.ts'
+import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseShape, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, setAutonomous, setChatPause, statuses, statusShape, updateAgent } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
@@ -56,10 +56,13 @@ export function buildServer(): McpServer {
       description:
         'Estado da conexão com o WhatsApp: desconectado, conectando, aguardando_qr ou conectado. ' +
         '"outraSessaoAtiva" verdadeiro = a conta está pareada, mas outra sessão do Claude está com a conexão. ' +
-        '"parado" verdadeiro = o servidor não vai tentar de novo sozinho; "ultimoErro" diz o que fazer.',
+        '"parado" verdadeiro = o servidor não vai tentar de novo sozinho; "ultimoErro" diz o que fazer. ' +
+        '"pareado" = há uma conta ligada a este servidor; "conectadoDesde" = quando a conexão abriu; "causa" = por que está fora: ' +
+        'revogada (sessão encerrada no celular), tomada (outro programa ou sessão está com a conexão), recusada (pelo WhatsApp), ' +
+        'desatualizado (versão antiga do plugin) ou queda.',
     },
     async () => {
-      const { status, account, lastError, downSince, retryAt, halted } = getState()
+      const { status, account, lastError, downSince, retryAt, halted, paired, connectedSince, cause } = getState()
       const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString())
       // `outraSessaoAtiva`: outra sessão do Claude nesta máquina está com a conexão; whatsapp_take_over a traz para cá.
       return text(
@@ -70,6 +73,9 @@ export function buildServer(): McpServer {
           foraDesde: iso(downSince),
           proximaTentativa: iso(retryAt),
           parado: halted ? true : undefined,
+          pareado: paired,
+          causa: cause,
+          conectadoDesde: iso(connectedSince),
           outraSessaoAtiva: status !== 'conectado' && otherSessionActive(),
         }),
       )
@@ -405,14 +411,13 @@ export function buildServer(): McpServer {
       inputSchema: { ligado: z.boolean() },
     },
     async ({ ligado }) => {
-      if (ligado && !config.agentEnabled)
+      const { permitido, ativos } = setAutonomous(store, ligado, false) // tool nunca liga a permissão
+      if (ligado && !permitido)
         return fail(
           'O modo autônomo não está permitido neste servidor. Essa permissão é uma trava: só o usuário a muda, fora das ' +
             'tools (ajuste agentEnabled com o valor "on", ou "on" em "Modo autônomo" na configuração do plugin). Com ela, ' +
             'dá para ligar e desligar por aqui.',
         )
-      store.setSetting('autonomousOff', ligado ? '' : '1')
-      const ativos = store.agents().filter((a) => a.ativo).length
       return text(ligado ? `Modo autônomo ligado. Agentes ativos: ${ativos}.` : 'Modo autônomo desligado. Nenhum agente responde até ligar de novo.')
     },
   )

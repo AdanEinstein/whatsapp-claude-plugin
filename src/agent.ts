@@ -7,13 +7,15 @@
 //    no chat de configuração depois de uma mensagem de teste), conferidos aqui;
 //  - agente silencioso não escreve para o contato de jeito nenhum;
 //  - o LLM não tem tools, salvo as que o dono listou naquele agente (motor `claude -p`);
+//  - arquivo devolvido por ferramenta só sai se o dono ligou aquele jeito de entrega no agente (`entregas`), só para a
+//    conversa que escreveu, com o tipo conferido pelos bytes. Dentro disso, quando entregar depende do modelo;
 //  - limites por chat, por minuto e por dia; pausa quando o dono responde pelo celular;
 //  - o agente só escreve primeiro (`write`) a pedido do dono, e só a contato que o dono listou nele.
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
 import { explainEngineError } from './errors.ts'
-import { makeRateLimit, toJid } from './guard.ts'
+import { cleanName, fileKind, makeRateLimit, MAX_ATTACH_BYTES, MAX_ATTACHMENTS, sizeText, toJid, type Como } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
@@ -63,8 +65,10 @@ export type WriteResult =
     }
   | { erro: string }
 
-/** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
-export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
+/** Resposta de um motor que deixa o agente agir: texto e arquivos para o cliente e mensagens para outros destinos. */
+export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[]; anexos?: AttachmentAsk[] }
+/** Um arquivo que uma ferramenta devolveu e o agente pediu para entregar. Repare: não há destinatário. */
+export type AttachmentAsk = { como: Como; bytes: Buffer; nome: string; origem: string }
 
 const current = <T extends number | string[]>(value: T | (() => T)): T => (typeof value === 'function' ? value() : value)
 const jidSet = (list: string[]) => new Set(list.map((s) => s.trim()).filter(Boolean).map(toJid))
@@ -88,6 +92,34 @@ export function extraSends(
   if (refused.length)
     logger.warn({ agent: agent.nome, destinos: refused.map((e) => e.jid) }, 'agente: destino fora da lista, envio recusado')
   return wanted.filter((e) => allowed.has(e.jid)).slice(0, MAX_EXTRA_SENDS)
+}
+
+/** Um anexo já conferido, pronto para sair. `nome` limpo e com a extensão do tipo real; sem legenda e sem destinatário. */
+export type Attachment = { como: Como; mime: string; nome: string; bytes: Buffer }
+
+/**
+ * Dos anexos que o modelo pediu, os que podem sair: agente que fala, com aquele jeito de entrega ligado, e arquivo cujos
+ * bytes são de um tipo aceito que admite aquele jeito. É esta conferência, e não o prompt, que segura a entrega.
+ */
+export function acceptAttachments(agent: Agent, asked: AttachmentAsk[] = []): Attachment[] {
+  const enabled = agent.silencioso ? [] : (agent.entregas ?? '').split(',').map((s) => s.trim())
+  const out: Attachment[] = []
+  for (const a of asked) {
+    const kind = fileKind(a.bytes, a.nome)
+    const why = !enabled.includes(a.como)
+      ? 'jeito de entrega não ligado neste agente'
+      : a.bytes.length > MAX_ATTACH_BYTES
+        ? 'grande demais'
+        : !kind?.como.includes(a.como)
+          ? 'tipo que não sai deste jeito'
+          : out.length >= MAX_ATTACHMENTS
+            ? 'passou do limite por resposta'
+            : undefined
+    // Sem o nome do arquivo nem o conteúdo: são dados do dono.
+    if (why) logger.warn({ agent: agent.nome, origem: a.origem, como: a.como, motivo: why }, 'agente: anexo recusado')
+    else out.push({ como: a.como, mime: kind!.mime, nome: cleanName(a.nome, kind!.ext), bytes: a.bytes })
+  }
+  return out
 }
 
 export type Deps = {
@@ -147,6 +179,11 @@ export type Deps = {
     list: () => CatalogEntry[]
     send: (chat: string, nome: string, caption: string, agent: string) => Promise<string | undefined>
   }
+  /**
+   * Presente = agente com `entregas` pode mandar ao contato um arquivo que uma ferramenta devolveu. O `chat` é sempre o
+   * da conversa que escreveu: vem do runner, e o anexo não carrega destinatário.
+   */
+  attachments?: { send: (chat: string, a: Attachment, agent: string) => Promise<string | undefined> }
   /**
    * Até quando cada conversa está em pausa (ms). Presente = a pausa sobrevive a reinício e a tool
    * `set_chat_pause` alcança; ausente = só na memória.
@@ -305,6 +342,20 @@ export const splitSilence = (reply: string): string => reply.replaceAll(new RegE
  */
 export const stripReactionLabels = (reply: string): string => reply.replaceAll(/\[(agente )?reagiu [^\]]*\]/gi, '').trim()
 
+/**
+ * Tira os rótulos com que os anexos aparecem para o modelo: a etiqueta da bandeja (`[anexo a1: …]`) e o que fica no
+ * histórico (`[documento: nome]`). Copiados na resposta, não podem chegar ao contato. `[imagem: …]` sai em `splitImage`.
+ */
+export const stripAttachmentLabels = (reply: string): string => reply.replaceAll(/\[(anexo a\d+|documento|audio|texto):[^\]\n]*\]/gi, '').trim()
+
+/** O que houve com os anexos de uma resposta, para o registro: jeito, tipo e tamanho, nunca nome nem conteúdo. */
+type FilesReport = { saiu: string[]; falhou: number }
+const filesDetail = ({ saiu, falhou }: FilesReport, recusados = 0): string => {
+  const n = (count: number, what: string) => (count ? `${count} ${count === 1 ? 'anexo' : 'anexos'} ${what}` : '')
+  const plural = (count: number, what: string) => (count === 1 ? what : `${what}s`)
+  return [saiu.length ? `entregou ${saiu.join(', ')}` : '', n(falhou, falhou === 1 ? 'não saiu' : 'não saíram'), n(recusados, plural(recusados, 'recusado'))].filter(Boolean).join(' e ')
+}
+
 /** O agente reagiu na vez anterior dele nesta conversa? Duas reações seguidas ficam estranhas. */
 export function reactedLastTurn(history: StoredMessage[]): boolean {
   let i = history.length - 1
@@ -403,6 +454,8 @@ export function makeAgentRunner(d: Deps) {
     return [...out]
   }
 
+  const sendable = (agent: Agent, answer: AgentReply): Attachment[] => (d.attachments ? acceptAttachments(agent, answer.anexos) : [])
+
   /**
    * O histórico como o agente o lê agora, com o que ele ainda não tinha lido no fim. `markSeen` só é chamada quando
    * a resposta é aceita: se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
@@ -440,6 +493,9 @@ export function makeAgentRunner(d: Deps) {
       voice,
       noVoice,
       times,
+      attachments = [],
+      files = { saiu: [], falhou: 0 },
+      halted,
     }: {
       image?: string
       emoji?: string
@@ -449,6 +505,11 @@ export function makeAgentRunner(d: Deps) {
       noVoice?: (why: string) => void
       /** Preenchido com o tempo gasto na voz e nos envios, inclusive nas tentativas que falharam. */
       times?: ActivityTimes
+      attachments?: Attachment[]
+      /** Preenchido com o que houve com cada anexo. */
+      files?: FilesReport
+      /** O dono entrou na conversa? Conferido antes de cada anexo: enviar um arquivo demora. */
+      halted?: () => boolean
     } = {},
     out: string[] = [],
   ): Promise<string[]> {
@@ -483,6 +544,32 @@ export function makeAgentRunner(d: Deps) {
           logger.error(e) // arquivo sumiu ou envio falhou: a resposta segue só em texto
         }
       }
+      // Antes do texto, que costuma falar deles. Cada um é um envio e gasta saldo; só o primeiro, numa resposta sem mais
+      // nada, usa o que quem chama já contou. Sem saldo, o anexo não sai e o texto sai.
+      let counted = !parts.length && !image && !emoji
+      for (const [i, a] of attachments.entries()) {
+        const why = halted?.() ? 'o dono entrou na conversa' : !counted && !(perMinute.left() > 0 && perDay.left() > 0) ? 'limite de envio atingido' : undefined
+        if (why) {
+          logger.warn({ agent: agent.nome, motivo: why }, 'agente: anexo não enviado')
+          files.falhou += attachments.length - i
+          break
+        }
+        if (!counted) {
+          perMinute()
+          perDay()
+        }
+        counted = false
+        try {
+          // Também o de texto: por `send` o conteúdo dele ficaria no histórico, como se fosse fala do agente.
+          track(await timed('msSend', () => d.attachments!.send(chat, a, agent.nome)))
+          out.push(`[${a.como}: ${a.nome}]`)
+          files.saiu.push(`${a.como} (${a.mime}, ${sizeText(a.bytes.length)})`)
+        } catch (e) {
+          logger.error(e) // o arquivo não foi: o texto segue
+          files.falhou++
+        }
+      }
+      if (attachments.length && halted && paused(chat)) return out // pausada enquanto os arquivos subiam: o texto fica com o dono
       // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
       const voz = voice ? speaking() : undefined
       if (voz) {
@@ -540,6 +627,7 @@ export function makeAgentRunner(d: Deps) {
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
     let etapa: 'motor' | 'envio' = 'motor'
+    const files: FilesReport = { saiu: [], falhou: 0 }
     try {
       const { history, oldest, markSeen } = reading(chat)
       if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
@@ -583,16 +671,21 @@ export function makeAgentRunner(d: Deps) {
       const raw = await d.ask(prompt, history, agent)
       times.msModel = now() - asked
       const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
-      const reacted = splitReaction(stripReactionLabels(answer.texto), emojis)
+      const reacted = splitReaction(stripAttachmentLabels(stripReactionLabels(answer.texto)), emojis)
       const voiced = splitVoice(reacted.text)
       const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(voiced.text), catalog)
       const emoji = quiet ? undefined : reacted.emoji
       // O silencioso não escreve para o contato nem como "destino": vale para os dois endereços dele.
       const extras = extraSends(agent, answer.enviar, targets()).filter((e) => !quiet || (e.jid !== chat && e.jid !== alts.get(chat)))
-      if ((!text && !image && !emoji && !extras.length) || paused(chat)) {
+      const calado = !text && answer.texto.toLowerCase().includes(NO_REPLY.toLowerCase())
+      // Quem decidiu não responder também não entrega arquivo.
+      const anexos = calado ? [] : sendable(agent, answer)
+      const recusados = calado ? 0 : (answer.anexos?.length ?? 0) - anexos.length
+      if ((!text && !image && !emoji && !anexos.length && !extras.length) || paused(chat)) {
         if (paused(chat)) note(chat, agent.nome, 'em_pausa', 'pausa', pauseDetail(chat)) // o dono respondeu enquanto o LLM pensava
         else if (quiet) note(chat, agent.nome, 'calado', 'observador')
-        else if (answer.texto.toLowerCase().includes(NO_REPLY.toLowerCase())) note(chat, agent.nome, 'calado', 'instrucoes')
+        else if (calado) note(chat, agent.nome, 'calado', 'instrucoes')
+        else if (recusados) note(chat, agent.nome, 'sem_resposta', 'anexo_nao_entregue', filesDetail({ saiu: [], falhou: 0 }, recusados))
         else note(chat, agent.nome, 'sem_resposta', 'motor_vazio')
         return void markSeen()
       }
@@ -626,7 +719,7 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       const destinos = `${avisados.size} ${avisados.size === 1 ? 'destino' : 'destinos'}`
-      if (!text && !image && !emoji) {
+      if (!text && !image && !emoji && !anexos.length) {
         if (avisados.size) note(chat, agent.nome, 'avisou_o_dono', '', destinos)
         else note(chat, agent.nome, 'sem_resposta', semSaldoDeAviso && !perDay.left() ? 'limite_dia' : 'erro_envio') // nenhum aviso saiu
         return
@@ -638,12 +731,18 @@ export function makeAgentRunner(d: Deps) {
       const noVoice = (why: string): void => {
         if (text && !image) semVoz = withoutBody(why)
       }
-      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice, times })
-      const detalhe = [semVoz, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
+      const halted = () => paused(chat) || ownerTyping(chat) > 0
+      const saiu = await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice, times, attachments: anexos, files, halted })
+      const arquivos = filesDetail(files, recusados)
+      if (anexos.length && !saiu.length && !emoji) {
+        const parou = [arquivos, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
+        return paused(chat) ? note(chat, agent.nome, 'em_pausa', 'pausa', pauseDetail(chat)) : note(chat, agent.nome, 'sem_resposta', 'anexo_nao_entregue', parou, times)
+      }
+      const detalhe = [semVoz, arquivos, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
       note(chat, agent.nome, 'respondida', semVoz ? 'sem_voz' : '', detalhe, times)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
-      note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', explainEngineError(e))
+      note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', [filesDetail(files), explainEngineError(e)].filter(Boolean).join('; '))
     } finally {
       busy.delete(chat) // antes de tudo: nada abaixo pode deixar o chat travado
       if (typing) {
@@ -693,6 +792,7 @@ export function makeAgentRunner(d: Deps) {
       busy.add(chat) // a resposta a uma mensagem que chegar agora espera este envio
       const mensagens: string[] = []
       let semVoz: string | undefined
+      const files: FilesReport = { saiu: [], falhou: 0 }
       const done =(incompleto?: string): WriteResult => {
         const until = Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat))
         return { agente: agent.nome, chat, mensagens, ...(until > now() ? { pausadaAte: until } : {}), ...(incompleto ? { incompleto } : {}), ...(semVoz ? { semVoz } : {}) }
@@ -706,18 +806,23 @@ export function makeAgentRunner(d: Deps) {
         // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
         if (typeof raw === 'object' && raw.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
         const answer = typeof raw === 'string' ? raw : (raw?.texto ?? '')
-        const voiced = splitVoice(splitReaction(stripReactionLabels(answer), []).text)
+        const voiced = splitVoice(splitReaction(stripAttachmentLabels(stripReactionLabels(answer)), []).text)
         const { text, image } = splitImage(splitSilence(voiced.text), catalog)
-        if (!text && !image) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
+        const asked: AgentReply = typeof raw === 'object' ? raw : { texto: answer }
+        const anexos = sendable(agent, asked)
+        if (!text && !image && !anexos.length) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
         markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
         // Não há áudio a responder: só vai em voz se o dono pediu (no pedido ou nas instruções do agente).
-        await deliver(chat, agent, text, { image, voice: voiced.voice === true, noVoice: (why) => (semVoz = why) }, mensagens)
-        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono')
-        return mensagens.length ? done() : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
+        // Sem `halted`: foi o dono quem mandou escrever agora, mesmo com a conversa em pausa.
+        await deliver(chat, agent, text, { image, voice: voiced.voice === true, noVoice: (why) => (semVoz = why), attachments: anexos, files }, mensagens)
+        const recusados = (asked.anexos?.length ?? 0) - anexos.length
+        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono', filesDetail(files, recusados))
+        const faltou = filesDetail({ saiu: [], falhou: files.falhou }, recusados)
+        return mensagens.length ? done(faltou || undefined) : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
       } catch (e) {
         logger.error(e)
         const why = e instanceof Error ? e.message : String(e)
-        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono')
+        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono', filesDetail(files))
         else note(chat, agent.nome, 'sem_resposta', 'erro_motor', explainEngineError(e))
         // Parte já saiu: dizer "nada foi enviado" seria mentira para o dono.
         return mensagens.length ? done(why) : { erro: `O agente "${agent.nome}" não conseguiu escrever: ${why}` }

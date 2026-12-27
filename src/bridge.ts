@@ -6,7 +6,9 @@
 //    lista do agente; faltando um, a recusa vem antes de chamar a origem;
 //  - os argumentos fixos são impostos aqui: o modelo não os vê nem os troca;
 //  - ferramenta liberada que muda de descrição ou de esquema volta a pedir liberação;
-//  - tudo que vem da origem é dado de terceiro: resultado vai cortado e rotulado, erro vira frase fixa.
+//  - tudo que vem da origem é dado de terceiro: resultado vai cortado e rotulado, erro vira frase fixa;
+//  - arquivo devolvido fica na bandeja da execução, só em memória: o modelo recebe uma etiqueta, nunca os bytes. Entregar
+//    ou não é decisão do runner (agent.ts), e só para a conversa que escreveu.
 // O que ele NÃO garante: dentro do que foi liberado, quando o agente usa depende do modelo, e quem escreve para o
 // agente pode tentar induzi-lo.
 import { createHash, randomBytes } from 'node:crypto'
@@ -21,9 +23,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { CallToolRequestSchema, CallToolResultSchema, ErrorCode, ListToolsRequestSchema, ListToolsResultSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolRequestSchema, CallToolResultSchema, ErrorCode, ListToolsRequestSchema, ListToolsResultSchema, McpError, ReadResourceResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
+import { cleanName, fileKind, MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, sizeText } from './guard.ts'
 import { logger } from './logger.ts'
 import { getSecret, hasSecret, setSecret } from './settings.ts'
 import { mcpToolName, type McpServerRow, type McpToolRow, type openStore } from './store.ts'
@@ -41,6 +44,11 @@ const MAX_TOOLS = 500
 const MAX_PAGES = 20
 /** Chamadas por resposta: um agente induzido não fica em laço até o tempo do `claude -p` acabar. */
 const MAX_CALLS = 30
+/** Tetos da bandeja de anexos de uma resposta: bytes somados e arquivos que a origem mandou, aceitos ou não. */
+export const MAX_TRAY_BYTES = 25 * 1024 * 1024
+export const MAX_TRAY_FILES = 10
+/** Uma etiqueta de anexo nunca passa disto. */
+const LABEL_ROOM = 250
 const CONNECT_TIMEOUT_MS = 30_000
 const CALL_TIMEOUT_MS = 60_000
 /** Quanto a resposta ao cliente espera pelos servidores de origem; o que não ficou pronto serve para a próxima. */
@@ -55,8 +63,12 @@ type Schema = { properties?: Record<string, unknown>; required?: string[]; [key:
 export type Upstream = {
   tools: () => Promise<{ name: string; description?: string; inputSchema: object; annotations?: object }[]>
   call: (tool: string, args: Record<string, unknown>) => Promise<{ content: unknown[]; isError?: boolean }>
+  /** Lê um recurso que a própria origem citou num resultado (`resources/read`). */
+  read: (uri: string) => Promise<{ contents: unknown[] }>
   close: () => Promise<void>
 }
+/** Um arquivo que uma ferramenta devolveu nesta execução. `nome` já limpo; `origem` = `mcp__servidor__tool`. */
+export type TrayItem = { bytes: Buffer; nome: string; origem: string }
 /** Um servidor do arquivo de MCPs, no formato do `--mcp-config`: por comando ou por URL. */
 export type FileServer = { command?: string; args?: string[]; env?: Record<string, string>; type?: string; url?: string; headers?: Record<string, string> }
 type Store = ReturnType<typeof openStore>
@@ -78,7 +90,8 @@ export type BridgeDeps = {
 }
 
 /** `chat` é opcional: quem gera a resposta (`cliReply`) não sabe de que conversa ela é. */
-export type RunRequest = { agente: string; chat?: string; ferramentas: string[] }
+/** `anexos`: o agente pode entregar arquivo. Sem isso não há bandeja, e o arquivo devolvido é descartado na chegada. */
+export type RunRequest = { agente: string; chat?: string; ferramentas: string[]; anexos?: boolean }
 export type BridgeRun = {
   token: string
   /** Nomes `mcp__servidor__tool` que valem nesta execução. */
@@ -143,34 +156,53 @@ function explain(e: unknown): string {
 
 /** Tipo de mídia e de bloco são texto de terceiro: só passa o que tem cara de tipo. */
 const cleanType = (s: unknown) => (typeof s === 'string' && /^[\w.+-]{1,60}(\/[\w.+-]{1,60})?$/.test(s) ? s : 'desconhecido')
-const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`)
+const base64Size = (data: string) => Buffer.byteLength(data, 'base64') // conta, sem decodificar
+
+/** Um bloco de resultado como a origem o manda: nada aqui é confiável, nem o formato. */
+export type Block = {
+  type?: unknown
+  text?: unknown
+  data?: unknown
+  mimeType?: unknown
+  name?: unknown
+  uri?: unknown
+  resource?: { uri?: unknown; mimeType?: unknown; blob?: unknown; text?: unknown }
+}
+
+/** Sem bandeja: o arquivo não é guardado, e o modelo sabe só que ele existia. */
+const discard = async (b: Block): Promise<string> => {
+  const data = b.data ?? b.resource?.blob
+  return `[arquivo que não pode ser entregue: ${cleanType(b.mimeType ?? b.resource?.mimeType ?? b.type)}${typeof data === 'string' ? `, ${sizeText(base64Size(data))}` : ''}]`
+}
 
 /**
- * O resultado da origem como o modelo o recebe: só texto, rotulado como dado, cortado por bloco e no total.
- * `structuredContent` fica de fora: o `claude` o entregaria no lugar do texto, por fora deste filtro.
+ * O resultado da origem como o modelo o recebe: só texto, rotulado como dado, cortado por bloco e no total. Arquivo vira
+ * a etiqueta que `stow` devolver. `structuredContent` fica de fora: o `claude` o entregaria no lugar do texto, por fora
+ * deste filtro.
  */
-export function filterResult(content: unknown[]): ToolResult {
+// ponytail: arquivo que a origem manda em base64 dentro de um bloco de texto não é reconhecido como anexo; o caminho é
+// reconhecer aqui, antes do corte, um texto grande que é base64 válido e conferir o tipo pelos bytes.
+export async function filterResult(content: unknown[], stow: (b: Block) => Promise<string> = discard): Promise<ToolResult> {
   const open = '<resultado_ferramenta>\n'
   const close = '\n</resultado_ferramenta>'
   const cut = '\n[cortado]'
   const out: ToolResult['content'] = []
   let left = MAX_RESULT
   for (const raw of content) {
-    const b = (raw ?? {}) as { type?: unknown; text?: unknown; data?: unknown; mimeType?: unknown; resource?: { mimeType?: unknown; blob?: unknown; text?: unknown } }
+    const b = (raw ?? {}) as Block
+    const said = b.type === 'text' ? b.text : b.type === 'resource' && b.resource?.blob === undefined ? b.resource?.text : undefined
     let text: string
-    if (b.type === 'text' && typeof b.text === 'string') {
-      if (!b.text) continue
+    if (typeof said === 'string') {
+      if (!said) continue
       const room = Math.min(MAX_TEXT, left - BLOCK_OVERHEAD - open.length - close.length)
       if (room <= cut.length) break
-      // Só o `<`: ninguém fecha o rótulo de dentro. As quebras de linha ficam.
-      const safe = b.text.replaceAll('<', '‹')
+      // Só o `<`: ninguém fecha o rótulo de dentro. As quebras de linha ficam. O `[anexo a1:` escrito pela origem também
+      // não vira etiqueta: só vale a que está na bandeja, e ela só tem o que a origem mandou.
+      const safe = said.replaceAll('<', '‹')
       text = open + (safe.length > room ? safe.slice(0, room - cut.length) + cut : safe) + close
     } else {
-      // ponytail: arquivo devolvido por ferramenta é descartado; a bandeja de anexos do plano 032 entra aqui.
-      const data = b.data ?? b.resource?.blob
-      const bytes = typeof data === 'string' ? Math.floor((data.length * 3) / 4) : String(b.resource?.text ?? '').length
-      text = `[conteúdo binário omitido: ${cleanType(b.mimeType ?? b.resource?.mimeType ?? b.type)}, ${size(bytes)}]`
-      if (text.length + BLOCK_OVERHEAD > left) break
+      if (left < LABEL_ROOM + BLOCK_OVERHEAD) break // sem espaço para a etiqueta, o arquivo nem é guardado
+      text = await stow(b)
     }
     out.push({ type: 'text', text })
     left -= text.length + BLOCK_OVERHEAD
@@ -213,7 +245,8 @@ export function makeBridge(deps: BridgeDeps) {
   const errors = new Map<string, string>()
   const hints = new Map<string, Map<string, Hints>>()
   // A chave é o hash do token: o token em si não fica guardado.
-  const runs = new Map<string, { pairs: Set<string>; expires: number; calls: number }>()
+  type Run = { pairs: Set<string>; expires: number; calls: number; tray?: { items: Map<string, TrayItem>; files: number; bytes: number } }
+  const runs = new Map<string, Run>()
   /** A liberação única de quem já usava ferramentas; a primeira execução espera por ela. */
   let ready: Promise<void> = Promise.resolve()
 
@@ -475,7 +508,7 @@ export function makeBridge(deps: BridgeDeps) {
    * Abre uma execução: um token que só alcança as ferramentas deste agente, e só até `close`. Antes, confere com os
    * servidores de origem se o que está liberado continua igual; servidor fora do ar fica sem as ferramentas dele.
    */
-  async function openRun({ ferramentas }: RunRequest): Promise<BridgeRun> {
+  async function openRun({ ferramentas, anexos }: RunRequest): Promise<BridgeRun> {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<false>((resolve) => (timer = setTimeout(resolve, deps.openWaitMs ?? OPEN_WAIT_MS, false)))
     await Promise.race([ready, late])
@@ -493,7 +526,7 @@ export function makeBridge(deps: BridgeDeps) {
     for (const [id, run] of runs) if (run.expires <= now()) runs.delete(id)
     const token = randomBytes(32).toString('hex')
     const id = hash(token)
-    runs.set(id, { pairs: new Set(pairs.map((p) => pairKey(p.servidor, p.ferramenta))), expires: now() + RUN_MS, calls: 0 })
+    runs.set(id, { pairs: new Set(pairs.map((p) => pairKey(p.servidor, p.ferramenta))), expires: now() + RUN_MS, calls: 0, ...(anexos ? { tray: { items: new Map(), files: 0, bytes: 0 } } : {}) })
     return {
       token,
       tools,
@@ -513,10 +546,55 @@ export function makeBridge(deps: BridgeDeps) {
     }))
   }
 
+  /** O arquivo que esta execução guardou com esta etiqueta. De outra execução, fechada ou vencida: nada. */
+  function take(token: string, etiqueta: string): TrayItem | undefined {
+    const run = runs.get(hash(token))
+    return run && run.expires > now() ? run.tray?.items.get(etiqueta) : undefined
+  }
+
+  /** Guarda na bandeja o arquivo de um bloco e devolve o que o modelo vê no lugar dele. Nunca lança. */
+  async function stow(run: Run, up: Upstream, origem: string, b: Block): Promise<string> {
+    const { tray } = run
+    if (!tray) return discard(b)
+    if (++tray.files > MAX_TRAY_FILES) return '[anexo recusado: limite de arquivos desta resposta atingido]'
+    let data: unknown = b.data ?? b.resource?.blob
+    let uri = b.resource?.uri
+    if (b.type === 'resource_link' && typeof b.uri === 'string') {
+      uri = b.uri
+      try {
+        // Só pela origem que citou o recurso: o endereço é texto de terceiro, e nunca é aberto daqui.
+        const { contents } = await up.read(uri as string)
+        const c = (contents[0] ?? {}) as { blob?: unknown; text?: unknown }
+        data = c.blob ?? (typeof c.text === 'string' ? Buffer.from(c.text).toString('base64') : undefined)
+      } catch (e) {
+        logger.warn({ origem, motivo: explain(e) }, 'ponte: recurso citado pela ferramenta não pôde ser lido')
+        return '[anexo indisponível: não consegui ler o arquivo na origem]'
+      }
+    }
+    if (typeof data !== 'string') return '[anexo indisponível: a origem não mandou o conteúdo]'
+    // Pelo tamanho do texto, antes de decodificar.
+    const tooBig = `[anexo grande demais: ${sizeText(base64Size(data))}]`
+    if (base64Size(data) > MAX_ATTACH_BYTES || tray.bytes + base64Size(data) > MAX_TRAY_BYTES) return tooBig
+    const bytes = Buffer.from(data, 'base64')
+    const nome = (typeof b.name === 'string' && b.name ? b.name : typeof uri === 'string' ? uri.replace(/[?#].*$/, '') : '').slice(-300)
+    const kind = fileKind(bytes, nome)
+    if (!kind) return '[anexo de tipo não aceito]'
+    if (kind.mime.startsWith('image/') && bytes.length > MAX_IMAGE_BYTES) return tooBig
+    tray.bytes += bytes.length
+    const etiqueta = `a${tray.items.size + 1}`
+    // Imagem e áudio chegam sem nome: vale a ordem entre os do mesmo tipo.
+    const what = kind.como.includes('imagem') ? 'imagem' : kind.como.includes('audio') ? 'audio' : 'arquivo'
+    const same = [...tray.items.values()].filter((i) => i.nome.startsWith(`${what}-`)).length
+    const item = { bytes, nome: cleanName(nome || `${what}-${same + 1}`, kind.ext), origem }
+    tray.items.set(etiqueta, item)
+    return `[anexo ${etiqueta}: ${kind.mime}, ${sizeText(bytes.length)}, ${item.nome}]`
+  }
+
   /** Chama uma ferramenta. A recusa vem sempre antes de falar com a origem. Falha não é repetida: a ferramenta pode ter agido. */
   async function call(token: string, servidor: string, ferramenta: string, args: Record<string, unknown> = {}): Promise<ToolResult> {
     if (!granted(token, servidor, ferramenta)) return fail(NOT_ALLOWED)
-    if (++runOf(token).calls > MAX_CALLS) return fail('Limite de chamadas desta resposta atingido.')
+    const run = runOf(token)
+    if (++run.calls > MAX_CALLS) return fail('Limite de chamadas desta resposta atingido.')
     // A ligação caiu ou o arquivo mudou desde a abertura: o servidor que volta pode ser outro, e é conferido de novo.
     if (!linked(servidor) && !(await sync(servidor))) return fail(FAILED)
     const row = granted(token, servidor, ferramenta)
@@ -524,9 +602,10 @@ export function makeBridge(deps: BridgeDeps) {
     let used: Link | undefined
     try {
       used = link(servidor)
-      const out = await (await used.up).call(ferramenta, { ...args, ...(JSON.parse(row.fixos) as Record<string, unknown>) })
+      const up = await used.up
+      const out = await up.call(ferramenta, { ...args, ...(JSON.parse(row.fixos) as Record<string, unknown>) })
       // A mensagem da origem é texto de terceiro e pode trazer segredo: não é repassada.
-      return out.isError ? fail(FAILED) : filterResult(out.content)
+      return out.isError ? fail(FAILED) : await filterResult(out.content, (b) => stow(run, up, fullName(row), b))
     } catch (e) {
       // ponytail: derruba a ligação para todos que a usam; separar por execução se conversas simultâneas sofrerem com isso.
       drop(servidor, used)
@@ -628,7 +707,7 @@ export function makeBridge(deps: BridgeDeps) {
     for (const nome of [...links.keys()]) drop(nome)
   }
 
-  return { catalog, allowedFor, allow, setFixed, setServerOn, addHttpServer, removeHttpServer, view, openRun, list, call, migrate, handle, close }
+  return { catalog, allowedFor, allow, setFixed, setServerOn, addHttpServer, removeHttpServer, view, openRun, list, call, take, migrate, handle, close }
 }
 
 /** O endereço do portão visto desta máquina; ausente = o servidor só escuta noutra interface, e a ponte recusa quem não é local. */
@@ -793,6 +872,7 @@ export function makeConnect(deps: {
           throw e
         }
       },
+      read: async (uri) => client.request({ method: 'resources/read', params: { uri } }, ReadResourceResultSchema, { timeout }),
       close: () => client.close(),
     }
   }

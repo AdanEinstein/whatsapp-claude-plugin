@@ -8,10 +8,10 @@ import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { explainEngineError } from './errors.ts'
-import { makeRateLimit, toJid } from './guard.ts'
+import { COMO, makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
-import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, voiceServerRefusal, type Setting, type SettingKey } from './settings.ts'
+import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
 import { shownTtsUrl, voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
 import { API_KEY, HIDDEN_KEY, mcpToolName, type Agent } from './store.ts'
@@ -51,6 +51,10 @@ const agentFields = {
   silencioso: z
     .boolean()
     .describe('true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)'),
+  entregas: z
+    .string()
+    .regex(new RegExp(`^$|^(${COMO.join('|')})(\\s*,\\s*(${COMO.join('|')}))*$`), 'Só texto, documento, imagem ou audio, separados por vírgula')
+    .describe('Como o agente pode entregar ao cliente um arquivo que uma ferramenta devolveu: texto, documento, imagem, audio, separados por vírgula; vazio = não entrega. Só a pedido explícito do dono'),
 }
 
 // A descrição repetida no invólucro mantém o esquema de `set_agent` igual, byte a byte.
@@ -71,6 +75,8 @@ export const agentShape = {
   // Sem default de propósito: omitido, vale o que já estava gravado. Com default `false`, quem regravasse um
   // agente silencioso sem repetir o campo faria o observador começar a responder ao contato.
   silencioso: described(agentFields.silencioso.optional(), agentFields.silencioso),
+  // Com default, ao contrário do de cima: aqui o lado seguro é o vazio, e regravar o agente sem o campo desliga a entrega.
+  entregas: described(agentFields.entregas.default(''), agentFields.entregas),
 }
 
 /** Só `nome` é obrigatório; cada outro campo, se vier, substitui o gravado. */
@@ -88,6 +94,7 @@ export const agentPatchShape = {
   modelo: agentFields.modelo.optional(),
   esforco: agentFields.esforco.optional(),
   silencioso: agentFields.silencioso.optional(),
+  entregas: agentFields.entregas.optional(),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -213,6 +220,7 @@ export function updateAgent(
     destinos: saved.destinos ?? '',
     modelo: saved.modelo ?? '',
     esforco: saved.esforco ?? '',
+    entregas: saved.entregas ?? '',
   }
   const changes = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))
   return saveAgent(store, agentInput.parse({ ...current, ...changes }), limits)
@@ -761,6 +769,21 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
  */
 export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
   config.agentEnabled && store.setting('autonomousOff') !== '1'
+
+/**
+ * Liga ou pausa o modo autônomo, e devolve como ficou. Pausar nunca mexe na permissão (`agentEnabled`, uma trava).
+ * `permitir`: quem chama pode ligar também a permissão (o painel pode; tool, nunca). Sem ela e sem `permitir`,
+ * ligar não muda nada.
+ */
+export function setAutonomous(
+  store: Pick<AgentStore, 'agents'> & Parameters<typeof writeSetting>[0],
+  ligado: boolean,
+  permitir: boolean,
+): { modoAutonomo: boolean; permitido: boolean; ativos: number } {
+  if (ligado && permitir && !config.agentEnabled) writeSetting(store, 'agentEnabled', 'on')
+  if (!ligado || config.agentEnabled) store.setSetting('autonomousOff', ligado ? '' : '1')
+  return { modoAutonomo: autonomousOn(store), permitido: config.agentEnabled, ativos: store.agents().filter((a) => a.ativo).length }
+}
 
 /** Teto de endereços no escopo de um aviso (um contato pode ocupar dois: número e LID). */
 const MAX_SCOPE_CHATS = 20

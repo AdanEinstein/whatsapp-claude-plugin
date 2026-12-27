@@ -11,14 +11,14 @@ import { claudeReply, makeAgentRunner } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, setAutonomous, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { hideSecrets, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, shownTtsUrl, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
-import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
+import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendAttachment, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 import { catalog } from './tools.ts'
 export { buildServer } from './tools.ts'
@@ -94,6 +94,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     },
     state: getState,
     summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.unreadChats().length }),
+    autonomo: (ligado) => setAutonomous(store, ligado, true),
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
@@ -144,7 +145,7 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
     logger.warn(`WHATSAPP_TTS_VOICE aponta para ${voiceFilePath()}, que não existe: as respostas vão em texto`)
   // Sem porta nossa (--stdio), ou com ela só noutra interface, o `claude -p` não tem como chegar ao portão.
   const base = config.stdio ? undefined : bridgeBase(config.host, config.port)
-  const agentBridge = base ? { openRun: bridge.openRun, configFile: (run: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(run, base) } : undefined
+  const agentBridge = base ? { openRun: bridge.openRun, take: bridge.take, configFile: (run: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(run, base) } : undefined
   if (agentBridge) void bridge.migrate() // sem esperar: a primeira execução espera por ela, a conexão não
   else if (store.agents().some((a) => a.ferramentas))
     logger.warn('há agentes com ferramentas, mas elas só funcionam no servidor único por HTTP em 127.0.0.1 (sem --stdio): por aqui eles respondem sem elas')
@@ -187,6 +188,8 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
         return sendImage(chat, loaded.image, loaded.mime, caption, via)
       },
     },
+    // Arquivo que uma ferramenta devolveu. O runner já conferiu agente, tipo e limites, e só passa a conversa de origem.
+    attachments: { send: sendAttachment },
     voice: {
       on: voiceOn,
       wasAudio,

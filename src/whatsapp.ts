@@ -2,15 +2,16 @@
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, getAudioDuration, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { AGENT_REACTED, hideSecrets, openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
-import { loadImage } from './guard.ts'
+import { attachedVoice, attachmentContent, loadImage } from './guard.ts'
+import type { Attachment } from './agent.ts'
 import type { GroupInfo, StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
-import { nextReconnect } from './reconnect.ts'
+import { nextReconnect, type Causa } from './reconnect.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
 
@@ -25,6 +26,8 @@ let retryTimer: NodeJS.Timeout | undefined
 let retryAt: number | undefined // quando é a próxima tentativa (ms)
 let halted: string | undefined // parado até o dono agir, com o motivo
 let downSince: number | undefined // desde quando está fora (ms)
+let connectedSince: number | undefined // desde quando está conectado (ms)
+let cause: Causa | undefined // por que a conexão fechou da última vez; some quando ela abre
 
 /** Cancela a tentativa agendada, se houver. */
 function cancelRetry(): void {
@@ -109,8 +112,14 @@ export async function connect(): Promise<void> {
   const s = makeWASocket({ auth: auth.state, logger })
   sock = s
   s.ev.on('creds.update', auth.saveCreds)
-  s.ev.on('messages.upsert', async ({ messages: raw, type }) => {
+  s.ev.on('messages.upsert', async ({ messages: received, type }) => {
     const receivedAt = Date.now() // antes da transcrição: um áudio não "chega" na hora em que acaba de ser transcrito
+    // O eco de uma reação ou de um anexo do agente ganha aqui o rótulo certo, antes de tudo: a reação chega com cara de
+    // reação do dono, e do anexo nem o conteúdo nem a mídia podem ser guardados.
+    const raw = received.map((m) => {
+      const own = m.key?.id ? ownLabels.get(m.key.id) : undefined
+      return own ? { ...m, message: { conversation: own } } : m
+    })
     // Só mensagem recebida conta: a resposta do dono tem de pausar o agente na hora.
     const chats = raw.flatMap((m) => (!m.key?.fromMe && m.key?.remoteJid ? [m.key.remoteJid] : []))
     for (const chat of chats) arriving.set(chat, (arriving.get(chat) ?? 0) + 1)
@@ -124,14 +133,9 @@ export async function connect(): Promise<void> {
         : raw
       // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
       if (config.agentEnabled) await Promise.all(raw.map((m) => keepPhoto(m, (x) => downloadMediaMessage(x, 'buffer', {}))))
-      // O eco de uma reação do agente chega com cara de reação do dono: aqui ele ganha o rótulo certo.
-      const labelled = messages.map((m) => {
-        const own = m.key?.id ? agentReactions.get(m.key.id) : undefined
-        return own ? { ...m, message: { conversation: own } } : m
-      })
-      saveAll(labelled, type === 'notify')
+      saveAll(messages, type === 'notify')
       try {
-        upsertHook?.(labelled, type === 'notify', receivedAt)
+        upsertHook?.(messages, type === 'notify', receivedAt)
       } catch (e) {
         logger.error(e)
       }
@@ -185,6 +189,8 @@ export async function connect(): Promise<void> {
       attempts = 0
       halted = undefined
       downSince = undefined
+      connectedSince = Date.now()
+      cause = undefined
       cancelRetry()
       writeFileSync(OWNER_FILE, String(process.pid)) // esta sessão é a ativa agora
       void syncContactsOnce(s)
@@ -198,8 +204,10 @@ export async function connect(): Promise<void> {
       sock = undefined
       status = 'desconectado'
       downSince ??= Date.now()
+      connectedSince = undefined
       const next = nextReconnect(code, attempts)
       lastError = next.motivo
+      cause = next.causa
       // O 440 não para: o laço de `startConnection` retoma quando nenhuma outra sessão estiver com a conexão.
       // Marcado antes dos `await` abaixo, para o laço não entrar no meio com a credencial velha.
       if ('parar' in next && paired && code !== DisconnectReason.connectionReplaced) halted = next.motivo
@@ -280,7 +288,28 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
   return open()
 }
 
-export const getState = () => ({ status, qr, lastError, account: sock?.user?.id, downSince, retryAt, halted })
+/**
+ * Por que está fora do ar, calculado na leitura. Outra sessão dona da conexão vem antes da causa guardada: ela pode
+ * ter assumido depois de uma queda, ou já estar ativa quando este servidor subiu, e o que resolve é retomar.
+ */
+const currentCause = (): Causa | undefined => {
+  if (status === 'conectado') return undefined
+  if (hasSession() && otherSessionActive()) return 'tomada'
+  return cause
+}
+
+export const getState = () => ({
+  status,
+  qr,
+  lastError,
+  account: sock?.user?.id,
+  downSince,
+  retryAt,
+  halted,
+  paired: hasSession(),
+  connectedSince,
+  cause: currentCause(),
+})
 
 // O que as tools desta sessão enviam (send_message, send_image). No chat do dono consigo mesmo isso não é o dono
 // digitando: sem esta marca, um envio aprovado para o próprio número seria lido como comando do chat de
@@ -326,17 +355,23 @@ export async function listGroups(): Promise<GroupInfo[]> {
 /** O JID de telefone da própria conta, quando conectada. */
 export const selfJid = (): string | undefined => (sock?.user ? jidNormalizedUser(sock.user.id) : undefined)
 
-// Reações enviadas pelo agente, por id: o texto com que ficam no store.
-const agentReactions = new Map<string, string>()
+// Reações e anexos enviados pelo agente, por id: o texto com que ficam no store.
+const ownLabels = new Map<string, string>()
+/**
+ * O id de um envio, escolhido ANTES de enviar: o eco, chegue quando chegar e por qual endereço for, já é reconhecido
+ * e gravado com este rótulo (ver o tratador de `messages.upsert`).
+ */
+function labelledId(text: string): string {
+  const id = generateMessageIDV2(sock?.user?.id)
+  if (ownLabels.size > 1000) ownLabels.clear() // ponytail: ecos que nunca chegaram
+  ownLabels.set(id, text)
+  return id
+}
 /** Reage a uma mensagem recebida. No store fica `[agente reagiu 👍]`, que não conta como hábito do dono. */
 export async function sendReaction(jid: string, messageId: string, emoji: string, via: string): Promise<string | undefined> {
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
   const text = `${AGENT_REACTED}${emoji}]`
-  // O id é escolhido antes de enviar: o eco, chegue quando chegar e por qual endereço for, já é reconhecido
-  // e gravado com o rótulo do agente (ver o tratador de `messages.upsert`).
-  const id = generateMessageIDV2(sock.user?.id)
-  if (agentReactions.size > 1000) agentReactions.clear() // ponytail: ecos que nunca chegaram
-  agentReactions.set(id, text)
+  const id = labelledId(text)
   const sent = await sock.sendMessage(jid, { react: { text: emoji, key: { remoteJid: jid, id: messageId, fromMe: false } } }, { messageId: id })
   if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
   const entry = { ts: new Date().toISOString(), chat: jid, text, via, reaction: true }
@@ -362,6 +397,23 @@ export async function sendVoice(jid: string, ogg: Buffer, text: string, via: str
   // Guardado como texto: o histórico que o agente relê precisa do que ele disse, não de `[audio]`.
   if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
   const entry = { ts: new Date().toISOString(), chat: jid, text, via, audio: true }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
+}
+
+/**
+ * Envia ao contato um arquivo que uma ferramenta devolveu, já conferido por quem chama: documento, imagem, mensagem de
+ * texto ou, de um áudio, mensagem de voz. No store e no log fica só `[documento: nome]`, nunca o conteúdo.
+ */
+// ponytail: áudio de arquivo vai sempre como mensagem de voz, nunca como arquivo de áudio.
+export async function sendAttachment(jid: string, a: Attachment, via: string): Promise<string | undefined> {
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const bytes = a.como === 'audio' ? await attachedVoice(a.bytes, a.mime) : a.bytes
+  const seconds = a.como === 'audio' ? await getAudioDuration(bytes) : undefined
+  const text = `[${a.como}: ${a.nome}]`
+  const sent = await sock.sendMessage(jid, attachmentContent({ ...a, bytes }, seconds), { messageId: labelledId(text) })
+  if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via, attachment: true }
   await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
   return sent?.key.id ?? undefined
 }

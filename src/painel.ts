@@ -14,6 +14,7 @@ import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, autonomousOn, avisos, avisosShape, listPauses, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
+import type { Causa } from './reconnect.ts'
 import { checkSetting, describeSettings, saveSettings, SETTING_KEYS, SETTINGS, type Setting, type SettingKey } from './settings.ts'
 import type { Agent, openStore, PanelSession } from './store.ts'
 import { isVoiceFile, MAX_VOICE_BYTES, shownTtsUrl } from './voice.ts'
@@ -83,6 +84,11 @@ export type PainelState = {
   downSince?: number
   retryAt?: number
   halted?: string
+  /** Há conta pareada? */
+  paired: boolean
+  /** Por que a conexão está fora; ausente quando conectado ou nunca caiu. */
+  cause?: Causa
+  connectedSince?: number
 }
 
 export type PainelDeps = {
@@ -103,6 +109,8 @@ export type PainelDeps = {
   state: () => PainelState
   /** Resumo para a faixa de situação: modo autônomo e quantas conversas pedem o dono. */
   summary: () => { modoAutonomo: boolean; pedemODono: number }
+  /** Liga ou pausa o modo autônomo; ligar liga também a permissão. Ausente, a rota responde 404. */
+  autonomo?: (ligado: boolean) => { modoAutonomo: boolean; permitido: boolean; ativos: number }
   pair: () => Promise<void>
   resume: () => Promise<boolean>
   version: string
@@ -670,7 +678,7 @@ export function makePainel(d: PainelDeps) {
 
   /** O que muda de verdade: é o que decide mandar um evento novo. O texto do QR não entra. */
   const situation = () => {
-    const { status, account, lastError, downSince, retryAt, halted } = d.state()
+    const { status, account, lastError, downSince, retryAt, halted, paired, cause, connectedSince } = d.state()
     const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString())
     const { modoAutonomo, pedemODono } = d.summary()
     return {
@@ -682,6 +690,9 @@ export function makePainel(d: PainelDeps) {
         foraDesde: iso(downSince),
         proximaTentativa: iso(retryAt),
         parado: halted !== undefined,
+        pareado: paired,
+        causa: cause,
+        conectadoDesde: iso(connectedSince),
       },
       modoAutonomo,
       pedemODono,
@@ -782,6 +793,17 @@ export function makePainel(d: PainelDeps) {
       run({ res, params }) {
         if (!d.sessions.drop(params[0]!)) throw new HttpError(404, 'Este acesso não existe mais.')
         sendJson(res, 200, { ok: true })
+      },
+    },
+    // ---- Modo autônomo ----
+    // Ligar por aqui liga também a permissão, que é uma trava: só o painel faz isso, nenhuma tool. Pausar não a desliga.
+    {
+      method: 'PUT',
+      path: /^\/api\/autonomo$/,
+      async run({ req, res }) {
+        if (!d.autonomo) throw new HttpError(404, 'Este servidor não muda o modo autônomo pelo painel.')
+        const { ligado } = await body(req, z.strictObject({ ligado: z.boolean() }))
+        sendJson(res, 200, d.autonomo(ligado))
       },
     },
     // ---- Ferramentas dos agentes (ponte MCP) ----
