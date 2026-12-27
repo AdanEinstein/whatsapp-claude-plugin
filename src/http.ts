@@ -1,4 +1,5 @@
 // Transporte HTTP: MCP stateless em POST /mcp e desligamento em POST /desligar, com token Bearer; GET /health aberto.
+// POST /ponte/<servidor> é do portão MCP (bridge.ts), com o token dele.
 // As rotas do painel são de painel.ts, com autenticação própria.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -15,6 +16,8 @@ type ServeOptions = {
   buildServer: () => McpServer
   /** Chamado por POST /desligar, depois de a resposta sair. */
   onShutdown?: () => void
+  /** O portão MCP. Confere o próprio token, o da execução: o do /mcp não vale aqui, nem o dele lá. */
+  bridge?: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   /** O painel web: devolve `true` quando a requisição era dele e já foi respondida. */
   painel?: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>
 }
@@ -41,7 +44,7 @@ export function openPort(port: number, host: string): Promise<Server> {
  * Liga o MCP e as rotas a um servidor já aberto.
  * O token trafega em texto no cabeçalho: publicar só atrás de TLS (proxy reverso ou túnel).
  */
-export function serve(server: Server, { token, buildServer, onShutdown, painel }: ServeOptions): void {
+export function serve(server: Server, { token, buildServer, onShutdown, painel, bridge }: ServeOptions): void {
   if (token.length < MIN_TOKEN_LENGTH)
     throw new Error(`WHATSAPP_MCP_TOKEN ausente ou curto (mínimo ${MIN_TOKEN_LENGTH} caracteres)`)
   const authorized = bearerCheck(token)
@@ -49,6 +52,7 @@ export function serve(server: Server, { token, buildServer, onShutdown, painel }
   // Toda requisição passa por aqui: rota nova entra neste tratador.
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.url === '/health') return void res.writeHead(200, { 'x-whatsapp-versao': serverInfo.version }).end('ok')
+    if (bridge && req.url?.startsWith('/ponte/')) return bridge(req, res)
     if (painel && (await painel(req, res))) return
     if (req.url !== '/mcp' && req.url !== '/desligar') return void res.writeHead(404).end()
     if (!authorized(req.headers.authorization)) return void res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end()
