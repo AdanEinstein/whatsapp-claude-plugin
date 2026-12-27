@@ -6,7 +6,7 @@ import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
 import { explainEngineError } from './errors.ts'
-import { makeRateLimit, toJid } from './guard.ts'
+import { COMO, makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { voiceOn } from './voice.ts'
@@ -48,6 +48,10 @@ const agentFields = {
   silencioso: z
     .boolean()
     .describe('true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)'),
+  entregas: z
+    .string()
+    .regex(new RegExp(`^$|^(${COMO.join('|')})(\\s*,\\s*(${COMO.join('|')}))*$`), 'Só texto, documento, imagem ou audio, separados por vírgula')
+    .describe('Como o agente pode entregar ao cliente um arquivo que uma ferramenta devolveu: texto, documento, imagem, audio, separados por vírgula; vazio = não entrega. Só a pedido explícito do dono'),
 }
 
 // A descrição repetida no invólucro mantém o esquema de `set_agent` igual, byte a byte.
@@ -68,6 +72,8 @@ export const agentShape = {
   // Sem default de propósito: omitido, vale o que já estava gravado. Com default `false`, quem regravasse um
   // agente silencioso sem repetir o campo faria o observador começar a responder ao contato.
   silencioso: described(agentFields.silencioso.optional(), agentFields.silencioso),
+  // Com default, ao contrário do de cima: aqui o lado seguro é o vazio, e regravar o agente sem o campo desliga a entrega.
+  entregas: described(agentFields.entregas.default(''), agentFields.entregas),
 }
 
 /** Só `nome` é obrigatório; cada outro campo, se vier, substitui o gravado. */
@@ -85,6 +91,7 @@ export const agentPatchShape = {
   modelo: agentFields.modelo.optional(),
   esforco: agentFields.esforco.optional(),
   silencioso: agentFields.silencioso.optional(),
+  entregas: agentFields.entregas.optional(),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -209,6 +216,7 @@ export function updateAgent(
     destinos: saved.destinos ?? '',
     modelo: saved.modelo ?? '',
     esforco: saved.esforco ?? '',
+    entregas: saved.entregas ?? '',
   }
   const changes = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))
   return saveAgent(store, agentInput.parse({ ...current, ...changes }), limits)

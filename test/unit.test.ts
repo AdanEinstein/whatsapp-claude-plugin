@@ -336,7 +336,7 @@ test('agente aberto: ferramentas aceita só nome exato de tool MCP; store guarda
   for (const ruim of ['Bash', 'mcp__agenda__*', 'mcp__agenda', 'Read,mcp__a__b', 'mcp__a__b;rm'])
     assert.ok(!shape.safeParse(ruim).success, ruim)
   const s = openStore(':memory:')
-  const cheio = { ...AGENT, imagens: 1, ferramentas: 'mcp__a__b', destinos: '120363@g.us', modelo: 'claude-haiku-5-5', esforco: 'high', silencioso: 1 }
+  const cheio = { ...AGENT, imagens: 1, ferramentas: 'mcp__a__b', destinos: '120363@g.us', modelo: 'claude-haiku-5-5', esforco: 'high', silencioso: 1, entregas: 'documento, audio' }
   s.setAgent(cheio)
   assert.deepEqual(s.agents(), [cheio]) // cada campo volta na sua coluna
   s.close()
@@ -875,7 +875,7 @@ test('config: as tools do Claude criam, listam e apagam agentes no store', async
   const [list, set, , del] = agentTools(s)
   const novo = { nome: 'loja', instrucoes: 'Atenda.', ativo: true, contatos: '', horario: '8-18' }
   assert.match(String(await set!.run(novo as never)), /salvo, ativo/)
-  assert.deepEqual(JSON.parse(String(await list!.run({} as never))), [{ ...novo, ativo: 1, imagens: 0, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: 0 }])
+  assert.deepEqual(JSON.parse(String(await list!.run({} as never))), [{ ...novo, ativo: 1, imagens: 0, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: 0, entregas: '' }])
   assert.match(String(await del!.run({ nome: 'loja' } as never)), /apagado/)
   assert.match(String(await del!.run({ nome: 'loja' } as never)), /Não existe/)
   assert.deepEqual(s.agents(), [])
@@ -1057,7 +1057,7 @@ test('claude -p: applyConfig salva, apaga e recusa saída fora do esquema', () =
     store,
   )
   assert.equal(reply, 'Feito.\n\n(Não existe agente: sumiu.)')
-  assert.deepEqual(saved, [{ nome: 'padaria', instrucoes: 'atende', ativo: 1, contatos: '', horario: '', imagens: 0, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: 0 }])
+  assert.deepEqual(saved, [{ nome: 'padaria', instrucoes: 'atende', ativo: 1, contatos: '', horario: '', imagens: 0, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: 0, entregas: '' }])
   assert.equal(applyConfig({ resposta: 'x', salvar: [{ nome: 'a', instrucoes: 'b', horario: '99-1' }] }, store), undefined)
   assert.equal(saved.length, 1, 'saída inválida não aplica nada')
   assert.equal(applyConfig({ resposta: 'Agora sou a Bia.', nome_assistente: 'Bia' }, store), 'Agora sou a Bia.')
@@ -2527,8 +2527,8 @@ test('alteração parcial: silencioso liga quando dito e, omitido, fica como est
 
 test('alteração parcial: o esquema de set_agent é o mesmo de antes da separação dos padrões', () => {
   const schema = z.object(agentShape)
-  assert.equal(JSON.stringify(z.toJSONSchema(schema)), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"}},"required":["nome","instrucoes","ativo","contatos","horario","imagens","ferramentas","destinos","modelo","esforco"],"additionalProperties":false}')
-  assert.equal(JSON.stringify(z.toJSONSchema(schema, { io: 'input' })), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"}},"required":["nome","instrucoes"]}')
+  assert.equal(JSON.stringify(z.toJSONSchema(schema)), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"},"entregas":{"default":"","description":"Como o agente pode entregar ao cliente um arquivo que uma ferramenta devolveu: texto, documento, imagem, audio, separados por vírgula; vazio = não entrega. Só a pedido explícito do dono","type":"string","pattern":"^$|^(texto|documento|imagem|audio)(\\\\s*,\\\\s*(texto|documento|imagem|audio))*$"}},"required":["nome","instrucoes","ativo","contatos","horario","imagens","ferramentas","destinos","modelo","esforco","entregas"],"additionalProperties":false}')
+  assert.equal(JSON.stringify(z.toJSONSchema(schema, { io: 'input' })), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"},"entregas":{"default":"","description":"Como o agente pode entregar ao cliente um arquivo que uma ferramenta devolveu: texto, documento, imagem, audio, separados por vírgula; vazio = não entrega. Só a pedido explícito do dono","type":"string","pattern":"^$|^(texto|documento|imagem|audio)(\\\\s*,\\\\s*(texto|documento|imagem|audio))*$"}},"required":["nome","instrucoes"]}')
   assert.deepEqual(z.toJSONSchema(z.object(agentPatchShape), { io: 'input' }).required, ['nome'])
   assert.deepEqual(z.object(agentPatchShape).parse({ nome: 'mae' }), { nome: 'mae' }, 'campo omitido não ganha padrão')
 })
@@ -4550,4 +4550,42 @@ test('bandeja: arquivo citado por endereço é lido na própria origem, e a falh
   await devolver(Array(50).fill(link('x://1')))
   assert.equal(pedidos.length, 10, 'citar muitos arquivos não gera muitas leituras')
   s.close()
+})
+
+test('entregas: nasce vazio, só aceita os quatro jeitos, e omitir ao regravar desliga; alterar outro campo mantém', () => {
+  assert.equal(agentInput.parse({ nome: 'x', instrucoes: 'y' }).entregas, '')
+  for (const ok of ['', 'texto', 'documento, imagem ,audio']) assert.ok(agentShape.entregas.safeParse(ok).success, ok)
+  for (const ruim of ['video', 'tudo', 'documento;audio', 'documento,', 'Documento']) assert.ok(!agentShape.entregas.safeParse(ruim).success, ruim)
+  const s = openStore(':memory:')
+  saveAgent(s, agentInput.parse({ nome: 'loja', instrucoes: 'Atenda.', entregas: 'documento' }))
+  updateAgent(s, { nome: 'loja', horario: '8-18' })
+  setAgentActive(s, 'loja', true)
+  assert.equal(s.agents()[0]!.entregas, 'documento')
+  updateAgent(s, { nome: 'loja', entregas: '' })
+  assert.equal(s.agents()[0]!.entregas, '')
+  updateAgent(s, { nome: 'loja', entregas: 'audio' })
+  saveAgent(s, agentInput.parse({ nome: 'loja', instrucoes: 'Atenda.' }))
+  assert.equal(s.agents()[0]!.entregas, '')
+  s.close()
+})
+
+test('entregas: banco de antes da coluna abre com ela vazia e sem trocar o silencioso de lugar', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-entregas-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'messages.db')
+  const old = new DatabaseSync(path)
+  // Ordem real de um banco que passou por todas as versões.
+  old.exec(`CREATE TABLE agents(name TEXT PRIMARY KEY, instructions TEXT NOT NULL, enabled INTEGER NOT NULL, contacts TEXT NOT NULL, hours TEXT NOT NULL,
+    images INTEGER NOT NULL DEFAULT 0, tools TEXT NOT NULL DEFAULT '', targets TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', silent INTEGER NOT NULL DEFAULT 0)`)
+  old.exec("INSERT INTO agents VALUES ('mae', 'Observe.', 1, '55', '', 0, '', '', '', '', 1)")
+  old.close()
+  for (let vez = 0; vez < 2; vez++) {
+    const s = openStore(path)
+    const [a] = s.agents()
+    assert.deepEqual([a!.silencioso, a!.entregas], [1, ''])
+    s.setAgent(a!)
+    s.setAgent({ ...AGENT, nome: 'loja', entregas: 'documento', silencioso: 0 })
+    assert.deepEqual(s.agents().map((x) => [x.nome, x.silencioso, x.entregas]), [['mae', 1, ''], ['loja', 0, 'documento']])
+    s.close()
+  }
 })

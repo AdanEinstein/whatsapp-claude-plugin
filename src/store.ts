@@ -61,6 +61,8 @@ export type Agent = {
   esforco?: string
   /** 1 = só observa: nunca envia nada ao contato; o que ele pode fazer é avisar nos `destinos`. */
   silencioso?: number
+  /** Jeitos de entregar ao contato um arquivo vindo de ferramenta: texto, documento, imagem, audio, separados por vírgula. Vazio = nenhum. */
+  entregas?: string
 }
 
 /** Como uma reação fica guardada: `[reagiu 👍]`. A do agente leva outro rótulo, para não contar como hábito do dono. */
@@ -157,12 +159,19 @@ export function openStore(path: string) {
   } catch {
     // coluna já existe
   }
+  try {
+    db.exec("ALTER TABLE agents ADD COLUMN deliveries TEXT NOT NULL DEFAULT ''") // bancos de antes da entrega de anexo
+  } catch {
+    // coluna já existe
+  }
+  // Com o nome de cada coluna: a ordem delas no arquivo depende da versão que o criou.
   const upsertAgent = db.prepare(
-    `INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+    `INSERT INTO agents (name, instructions, enabled, contacts, hours, images, tools, targets, model, effort, silent, deliveries)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
      instructions = excluded.instructions, enabled = excluded.enabled,
      contacts = excluded.contacts, hours = excluded.hours, images = excluded.images,
      tools = excluded.tools, targets = excluded.targets, model = excluded.model, effort = excluded.effort,
-     silent = excluded.silent`,
+     silent = excluded.silent, deliveries = excluded.deliveries`,
   )
   const myReactions = db.prepare(
     `SELECT m.text AS text FROM messages m JOIN reactions r ON r.chat = m.chat AND r.id = m.id
@@ -193,7 +202,7 @@ export function openStore(path: string) {
   const allAgents = db.prepare(
     `SELECT name AS nome, instructions AS instrucoes, enabled AS ativo, contacts AS contatos, hours AS horario,
      images AS imagens, tools AS ferramentas, targets AS destinos,
-     model AS modelo, effort AS esforco, silent AS silencioso FROM agents ORDER BY rowid`,
+     model AS modelo, effort AS esforco, silent AS silencioso, deliveries AS entregas FROM agents ORDER BY rowid`,
   )
   // Uma linha por decisão do agente sobre uma conversa. Nunca guarda texto de mensagem: só situação e motivo.
   db.exec(`CREATE TABLE IF NOT EXISTS activity(
@@ -344,7 +353,7 @@ export function openStore(path: string) {
     agendaJids: (): string[] => agenda.all().map((r) => String(r.jid)),
     agents: (): Agent[] => allAgents.all().map((r) => ({ ...r }) as Agent),
     setAgent(a: Agent): void {
-      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '', +!!a.silencioso)
+      upsertAgent.run(a.nome, a.instrucoes, +!!a.ativo, a.contatos, a.horario, +!!a.imagens, a.ferramentas ?? '', a.destinos ?? '', a.modelo ?? '', a.esforco ?? '', +!!a.silencioso, a.entregas ?? '')
     },
     /**
      * O hábito do dono de reagir nesta conversa (passe os dois endereços do contato): quantas vezes reagiu
