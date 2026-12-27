@@ -98,20 +98,23 @@ export function buildServer(): McpServer {
     },
   )
 
-  server.registerTool(
-    'whatsapp_take_over',
-    {
-      description:
-        'Traz a conexão do WhatsApp para esta sessão do Claude. Use quando whatsapp_status mostrar ' +
-        '"outraSessaoAtiva" e o usuário quiser usar o WhatsApp aqui. A outra sessão perde a conexão, e o ' +
-        'atendente automático passa a rodar nesta. Só a pedido do usuário. Não serve para parear: sem conta ' +
-        'pareada, use whatsapp_login_qr.',
-    },
-    async () =>
-      (await ensureConnected())
-        ? text('Conexão nesta sessão. As outras sessões ficam só com leitura até pedirem a conexão de volta.')
-        : fail('Não foi possível conectar. Se a conta não está pareada, use whatsapp_login_qr.'),
-  )
+  // Só no modo antigo: com um servidor só não há outra sessão de quem tomar a conexão.
+  if (config.stdio) {
+    server.registerTool(
+      'whatsapp_take_over',
+      {
+        description:
+          'Traz a conexão do WhatsApp para esta sessão do Claude. Use quando whatsapp_status mostrar ' +
+          '"outraSessaoAtiva" e o usuário quiser usar o WhatsApp aqui. A outra sessão perde a conexão, e o ' +
+          'atendente automático passa a rodar nesta. Só a pedido do usuário. Não serve para parear: sem conta ' +
+          'pareada, use whatsapp_login_qr.',
+      },
+      async () =>
+        (await ensureConnected())
+          ? text('Conexão nesta sessão. As outras sessões ficam só com leitura até pedirem a conexão de volta.')
+          : fail('Não foi possível conectar. Se a conta não está pareada, use whatsapp_login_qr.'),
+    )
+  }
 
   server.registerTool(
     'whatsapp_login_qr',
