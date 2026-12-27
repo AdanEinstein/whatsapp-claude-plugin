@@ -22,7 +22,7 @@ const NOMES = [
   // Modo autônomo
   'autonomo',
   // Atividade e pausas (100 a 199)
-
+  'atividade',
   // Avisos (200 a 299)
 
   // Agentes (300 a 399)
