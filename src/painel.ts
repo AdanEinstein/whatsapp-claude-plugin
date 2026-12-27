@@ -496,7 +496,7 @@ export function makePainel(d: PainelDeps) {
     const isEntry = path === '/entrar' || path === '/acesso'
     if (path !== '/' && !path.startsWith('/painel/') && !isApi && !isEntry) return false
 
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     if (isApi || isEntry) res.setHeader('Cache-Control', 'no-store')

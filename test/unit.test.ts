@@ -3355,7 +3355,7 @@ test('painel: toda resposta leva os cabeçalhos de segurança; as de dado e de e
   const fresh = [reply, failed, await ask('/api/estado'), await ask('/api/estado', { cookie }), await ask('/api/nada', { cookie }), await ask('/acesso', {}, 'POST'), await ask('/entrar')]
   const all = [...fresh, await ask('/'), await ask('/painel/entrar.js'), await ask('/painel/nao-ha.js'), await ask('/', { host: 'evil.example' })]
   for (const { headers } of all) {
-    assert.equal(headers['content-security-policy'], "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+    assert.equal(headers['content-security-policy'], "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
     assert.deepEqual([headers['x-content-type-options'], headers['referrer-policy']], ['nosniff', 'no-referrer'])
     assert.equal(headers['access-control-allow-origin'], undefined)
   }
