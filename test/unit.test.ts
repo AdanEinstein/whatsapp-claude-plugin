@@ -3508,8 +3508,8 @@ test('painel: PUT /api/autonomo exige sessão e origem, confere o corpo e devolv
   const put = (corpo: unknown, headers: Record<string, string>) => ask('/api/autonomo', headers, 'PUT', JSON.stringify(corpo))
   const own = { cookie, origin, 'x-painel': '1' }
   assert.equal((await put({ ligado: true }, { origin, 'x-painel': '1' })).status, 401)
-  for (const headers of [{ cookie, 'x-painel': '1' }, { cookie, origin }, { ...own, origin: 'https://evil.example' }])
-    assert.equal((await put({ ligado: true }, headers)).status, 403)
+  const deFora: Record<string, string>[] = [{ cookie, 'x-painel': '1' }, { cookie, origin }, { ...own, origin: 'https://evil.example' }]
+  for (const headers of deFora) assert.equal((await put({ ligado: true }, headers)).status, 403)
   for (const ruim of [{ ligado: true, permitir: true }, { ligado: 'sim' }, {}, null]) assert.equal((await put(ruim, own)).status, 400, JSON.stringify(ruim))
   assert.equal((await ask('/api/autonomo', own)).status, 405, 'GET não muda nada')
   assert.deepEqual(calls, [])
