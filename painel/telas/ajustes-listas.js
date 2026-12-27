@@ -243,7 +243,9 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     const comTeste = liberadosNoChat.map(nomear)
     const daLista = daConfiguracao.filter((d) => !comTeste.some((l) => mesmoNumero(l.jid, d.jid))).map(nomear)
     liberados = [...comTeste, ...daLista]
-    const detalhe = (d) => (d.jid.endsWith('@g.us') ? 'Grupo' : d.nome === nomeDoNumero(d.jid) ? 'Número' : nomeDoNumero(d.jid))
+    // Dois grupos de mesmo nome só se distinguem pelo fim do identificador.
+    const repetido = (d) => liberados.filter((o) => o.nome === d.nome).length > 1
+    const detalhe = (d) => (d.jid.endsWith('@g.us') ? `Grupo${repetido(d) ? `, final ${d.jid.split('@')[0].slice(-4)}` : ''}` : d.nome === nomeDoNumero(d.jid) ? 'Número' : nomeDoNumero(d.jid))
     trocar(
       corpo,
       liberados.length

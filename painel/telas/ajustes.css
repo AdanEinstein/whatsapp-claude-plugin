@@ -19,6 +19,9 @@
 .campo input:read-only { border-color: var(--rule); color: var(--ink-2); }
 .ajuste .recado { margin: 0; align-items: center; }
 .ajuste .salvar:hover, .ajuste:focus-within .salvar { border-color: transparent; background: var(--amber); color: var(--flap); }
+.ajuste .recado[data-tom="certo"] .icone { animation: riscar 0.28s var(--ease); }
+@keyframes riscar { from { clip-path: inset(0 100% 0 0); } }
+@media (prefers-reduced-motion: reduce) { .ajuste .recado[data-tom="certo"] .icone { animation: none; } }
 .ajuste .chave { border: 0; padding-block: 0; }
 .ajuste ::placeholder { color: var(--ink-2); opacity: 1; }
 .ajuste-origem { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); min-height: 2rem; margin-block-start: var(--e1); font-size: var(--t-nota); color: var(--ink-2); }
@@ -26,7 +29,7 @@
   .ajuste { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: auto auto 1fr; column-gap: var(--e6); }
   .ajuste :is(.campo, .ajuste-de-chave) { display: contents; }
   .ajuste > *, .ajuste .campo > *, .ajuste-de-chave > .recado { grid-column: 2; }
-  .ajuste .chave { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template: subgrid / subgrid; align-items: start; }
+  .ajuste .chave { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template: subgrid / subgrid; gap: 0 var(--e6); align-items: start; }
   .ajuste-de-chave > .recado { grid-row: 3; }
   .ajuste-de-chave + .ajuste-origem { grid-row: 2; }
   .ajuste .chave-controle { flex-direction: row-reverse; justify-self: start; }

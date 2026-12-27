@@ -95,7 +95,7 @@ function inicio(corpo, { estado, tarefas }) {
       for (const [id, no] of textos) no.textContent = resumoDe(id, ajustes)
       outros.hidden = !ajustesDe('outros', ajustes).length
       const intocado = ajustes.every((a) => a.origem === 'padrao')
-      if (intocado !== !!primeiro.firstChild) trocar(primeiro, intocado && el('p', { className: 'quadro' }, 'Tudo está no padrão, e o servidor já funciona assim. Se for mudar uma coisa só, comece por ', el('a', { href: '#/ajustes?grupo=destinatarios' }, 'quem pode receber'), ': sem ninguém na lista, o Claude não envia mensagens.'))
+      if (intocado !== !!primeiro.firstChild) trocar(primeiro, intocado && el('div', { className: 'quadro' }, el('p', {}, 'Tudo está no padrão, e o servidor já funciona assim. Se for mudar uma coisa só, comece por ', el('a', { href: '#/ajustes?grupo=destinatarios' }, 'quem pode receber'), ': sem ninguém na lista, o Claude não envia mensagens.')))
     },
   }
 }
