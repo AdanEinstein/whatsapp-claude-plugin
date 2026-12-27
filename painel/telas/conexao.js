@@ -99,7 +99,7 @@ export const tela = {
       return el(
         'div',
         { className: 'parear' },
-        el('p', { className: 'so-estreito' }, 'Está no celular da conta? Ele não consegue ler a própria tela. Abra o painel no computador, com outro link: lá, o terminal da máquina do servidor cria um.'),
+        el('p', { className: 'so-estreito' }, 'Vai ler com este celular? Ele não consegue ler a própria tela. Abra o painel no computador: lá você entra com outro link, criado no terminal da máquina do servidor.'),
         el('div', { className: 'parear-qr' }, quadro, nota && el('p', { className: 'nota' }, nota)),
         el('ol', { className: 'passos' }, PASSOS.map((p) => el('li', {}, p))),
       )

@@ -173,9 +173,9 @@ div.linha.pede { background: none; color: var(--ink); }
 
 .chave { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e2) var(--e4); align-items: center; padding-block: var(--e3); border-block: 1px solid var(--rule); cursor: pointer; }
 .chave-rotulo { flex: 1 1 9rem; font-size: var(--t-linha); line-height: 1.3; }
-.chave-controle { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); }
+.chave-controle { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3); min-height: var(--toque); }
 .chave-situacao { font-size: var(--t-nota); color: var(--ink-2); }
-.chave-texto { flex: 1 1 100%; max-width: 62ch; font-size: var(--t-nota); color: var(--ink-2); }
+.chave-texto { flex: 1 1 100%; padding-inline-end: max(0px, 100% - 62ch); font-size: var(--t-nota); color: var(--ink-2); }
 .chave input { appearance: none; position: relative; flex: none; inline-size: 3.5rem; block-size: 2rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; transition: background-color 0.18s var(--ease); }
 .chave input::before { content: ""; position: absolute; inset-block: 3px; inset-inline-start: 3px; inline-size: 1.375rem; border-radius: 2px; background: var(--ink-2); transition: transform 0.18s var(--ease), background-color 0.18s var(--ease); }
 .chave input:checked { background: var(--ink); border-color: var(--ink); }
@@ -196,6 +196,7 @@ div.linha.pede { background: none; color: var(--ink); }
 
 .quadro { display: grid; gap: var(--e3); padding: var(--e4); border-radius: 4px; background: var(--rail); }
 .quadro > * { min-inline-size: 0; overflow-wrap: anywhere; }
+.quadro, .botao { hyphens: auto; }
 .confirmacao { margin-block-start: var(--e4); background: var(--flap); } /* o preto é da situação e do risco */
 .risco { color: var(--risk); }
 .confirmacao .acoes { margin-block-start: var(--e2); }
