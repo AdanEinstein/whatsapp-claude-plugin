@@ -1,0 +1,11 @@
+{
+  "description": "Liga o servidor do WhatsApp quando ele está parado",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/src/cli.ts\" ligar", "timeout": 30 }]
+      }
+    ]
+  }
+}
