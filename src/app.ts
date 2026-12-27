@@ -11,7 +11,7 @@ import { claudeReply, makeAgentRunner } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { hideAccessCode, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
@@ -202,8 +202,8 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({
     ask: (turns) => (config.agentEngine === 'claude' ? askCli(turns) : askApi(turns)),
-    // O "sim" do dono à pergunta de qual grupo liberar é conferido pelo servidor, sem passar pelo modelo.
-    intercept: (text, token) => answerTarget(store, targetWire, text, token),
+    // O "sim" do dono a uma pergunta do servidor (qual grupo liberar, ou afrouxar uma trava) é conferido aqui, sem o modelo.
+    intercept: async (text, token) => (await answerTarget(store, targetWire, text, token)) ?? answerSetting(store, text, token),
     send: (chat, text) => sendText(chat, text, 'config'),
     wakeWords: () => wakeWords(store),
     sessionMs: 10 * 60_000,

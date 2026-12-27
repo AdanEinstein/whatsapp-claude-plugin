@@ -364,7 +364,7 @@ test('agente aberto: salvar avisa o que este servidor não vai cumprir', () => {
   s.close()
 
   // Motor claude -p: o aviso vai junto da resposta.
-  const fake = { agents: () => [], setAgent: () => {}, deleteAgent: () => true, setting: () => undefined, setSetting: () => {} }
+  const fake = { agents: () => [], setAgent: () => {}, deleteAgent: () => true, setting: () => undefined, setSetting: () => {}, deleteSetting: () => {} }
   const reply = applyConfig({ resposta: 'Pronto.', salvar: [{ nome: 'loja', instrucoes: 'x', destinos: '5511977770000' }] }, fake, servidor)
   assert.match(String(reply), /^Pronto\.\n\n\(Agente "loja": .*WHATSAPP_AGENT_DESTINOS/)
 })
@@ -1054,6 +1054,7 @@ test('claude -p: applyConfig salva, apaga e recusa saída fora do esquema', () =
     deleteAgent: (n: string) => n === 'velho',
     setting: (k: string) => settings[k],
     setSetting: (k: string, v: string) => void (settings[k] = v),
+    deleteSetting: (k: string) => void delete settings[k],
   }
   const reply = applyConfig(
     { resposta: 'Feito.', salvar: [{ nome: 'padaria', instrucoes: 'atende', ativo: true }], apagar: ['velho', 'sumiu'] },
@@ -1341,6 +1342,7 @@ test('avisos: item com validade some na hora, lembrança fica, e todo agente rec
     deleteAgent: () => false,
     setting: (k: string) => settings[k],
     setSetting: (k: string, v: string) => void (settings[k] = v),
+    deleteSetting: (k: string) => void delete settings[k],
   }
   const save = agentTools(store).find((t) => t.name === 'set_avisos')!
   const fora = { texto: 'Domingo, 20/12, das 13h às 18h: fora, numa obra.', expira: '2026-12-20T18:00', para: TODOS }
@@ -3902,7 +3904,7 @@ test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder
 
 // ---- Assistente com tools no `claude -p` ----
 
-const BASE_TOOLS = ['list_agents', 'set_agent', 'set_assistant_name', 'delete_agent', 'set_agent_active', 'alterar_agente', 'set_avisos', 'guardar_aviso', 'tirar_aviso']
+const BASE_TOOLS = ['list_agents', 'set_agent', 'set_assistant_name', 'delete_agent', 'set_agent_active', 'alterar_agente', 'set_avisos', 'guardar_aviso', 'tirar_aviso', 'ver_ajustes', 'mudar_ajuste']
 
 test('assistente com tools: os dois motores têm as mesmas ações, com nome e run', () => {
   const s = openStore(':memory:')

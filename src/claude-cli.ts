@@ -38,6 +38,8 @@ import {
   statusShape,
   systemPrompt,
   updateAgent,
+  withoutKeys,
+  withServerQuestion,
   withShown,
   withTargetQuestion,
   type AgentStore,
@@ -299,7 +301,8 @@ const CLI_RULES = `
 Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar um agente, ponha-o inteiro em "salvar"; para mudar um que já existe (no lugar de alterar_agente e de set_agent_active), ponha em "alterar" o nome e só os campos que mudam; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; para acrescentar um aviso (no lugar de guardar_aviso), "avisos_guardar"; para tirar um (no lugar de tirar_aviso), o id em "avisos_tirar"; "avisos" (a lista inteira) só para apagar todos, com []. Para mudar um aviso, ponha o id em "avisos_tirar" e o item novo em "avisos_guardar", repetindo o expira e o para dele, a não ser que o dono tenha pedido para mudá-los. As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as listas vazias.
 Status: os que estão no ar vêm em <status>. Para publicar, "status_publicar"; para apagar, os ids em "status_apagar".
 Destinos: no lugar de procurar_destino, ponha em "destino_procurar" o nome do grupo como o dono falou (ou "eu") e o nome do agente; no lugar de revogar_destino, os nomes em "destino_revogar". Os identificadores já liberados vêm em <destinos>. A busca é feita depois da sua resposta, e a pergunta de confirmação do servidor vai junto dela. Um agente novo e o destino dele podem ir na mesma resposta ("salvar" é aplicado antes).
-Escrever a um contato: no lugar da tool enviar_pelo_agente, ponha em "enviar_pelo_agente" o contato, o pedido e, se o dono disse, o agente. O envio é feito depois da sua resposta, e o resultado e o texto enviado vão junto dela: diga só que pediu ao agente; nunca que a mensagem já chegou, nem qual foi o texto.`
+Escrever a um contato: no lugar da tool enviar_pelo_agente, ponha em "enviar_pelo_agente" o contato, o pedido e, se o dono disse, o agente. O envio é feito depois da sua resposta, e o resultado e o texto enviado vão junto dela: diga só que pediu ao agente; nunca que a mensagem já chegou, nem qual foi o texto.
+Ajustes gerais: nesta execução ver_ajustes e mudar_ajuste não existem, e nenhum campo da resposta os substitui: você não vê nem muda ajuste nenhum. Se o dono pedir, diga que neste modo do servidor o chat não muda ajustes, e que ele pode mudar com o comando \`ajuste\` no terminal (\`ajuste\` sozinho lista todos). Chave de API também é por lá: neste modo pode não haver painel.`
 
 /** Publica e apaga o Status que o Claude pediu; devolve o que aconteceu, para ir junto da resposta. */
 export async function applyStatus(output: unknown, store: AgentStore, wire: StatusWire): Promise<string> {
@@ -463,7 +466,7 @@ async function askWithTools(
   const text = typeof reply === 'string' ? reply.trim() : ''
   // Mensagem que já saiu para um contato não pode sumir atrás de um pedido para repetir.
   const said = text || (shown.length ? 'Não consegui terminar a resposta, mas este envio saiu.' : 'O modelo não devolveu resposta. Repita o pedido com outras palavras.')
-  return withShown(targets ? withTargetQuestion(store, said) : said, shown)
+  return withShown(withServerQuestion(store, said, !!targets), shown)
 }
 
 /**
@@ -473,7 +476,7 @@ async function askWithTools(
  */
 export const cliConfig =
   (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire, port?: number) =>
-  async (turns: Turn[]): Promise<string | Said | undefined> => {
+  withoutKeys(async (turns) => {
     if (port) return askWithTools(port, turns, store, status, targets, sender)
     const lines = turns.map((t) => ({ mine: t.role === 'assistant', text: t.content }))
     // Em <destinos> vão só identificadores: o nome de um grupo é texto de terceiros e nunca entra neste prompt.
@@ -489,4 +492,4 @@ export const cliConfig =
     const done = [status ? await applyStatus(out, store, status) : '', targets ? await applyTargets(out, store, targets) : '', sent.done].filter(Boolean)
     const full = done.length ? `${reply}\n\n(${done.join(' ')})` : reply
     return withShown(targets ? withTargetQuestion(store, full) : full, sent.shown)
-  }
+  })
