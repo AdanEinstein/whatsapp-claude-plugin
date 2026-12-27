@@ -84,7 +84,7 @@ export function buildServer(): McpServer {
             permitidoNoServidor: config.agentEnabled,
             motor: config.agentEngine,
             modeloPadrao: config.agentModel,
-            chaveDaClaudeApiDefinida: !!process.env.ANTHROPIC_API_KEY,
+            chaveDaClaudeApiDefinida: !!config.anthropicApiKey,
             respostasPorConversaPorHora: config.agentPerChatHour,
             respostasPorDia: config.agentPerDay,
             minutosDePausaQuandoODonoResponde: config.agentPauseMinutes,

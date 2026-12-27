@@ -9,12 +9,12 @@
 //  - o LLM não tem tools, salvo as que o dono listou naquele agente (motor `claude -p`);
 //  - limites por chat, por minuto e por dia; pausa quando o dono responde pelo celular;
 //  - o agente só escreve primeiro (`write`) a pedido do dono, e só a contato que o dono listou nele.
-import Anthropic from '@anthropic-ai/sdk'
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
 import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
+import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
 import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type ActivityEntry, type Agent, type Outcome, type StoredMessage } from './store.ts'
@@ -744,16 +744,13 @@ export function makeAgentRunner(d: Deps) {
   }
 }
 
-let client: Anthropic | undefined
-
-/** `ask` de produção: uma chamada à Messages API, sem tools. Credencial: ANTHROPIC_API_KEY. */
+/** `ask` de produção: uma chamada à Messages API, sem tools, com a chave em uso. */
 export async function claudeReply(system: string, history: StoredMessage[], agent?: Agent): Promise<string | undefined> {
   if (agent?.ferramentas || agent?.destinos)
     logger.warn({ agent: agent.nome }, 'agente: ferramentas e destinos só valem no motor claude -p; ignorados na Claude API')
-  client ??= new Anthropic()
   const turns = history.slice(history.findIndex((m) => !m.deMim)) // a API exige começar por `user`
   const photos = loadPhotos(turns)
-  const res = await client.messages.create({
+  const res = await anthropic().messages.create({
     model: agent?.modelo || config.agentModel,
     max_tokens: 16000, // inclui o raciocínio; o tamanho da resposta é contido pelo prompt
     output_config: { effort: (agent?.esforco || 'low') as 'low' | 'medium' | 'high' | 'xhigh' | 'max' },
