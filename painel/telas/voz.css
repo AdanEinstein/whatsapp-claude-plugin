@@ -16,14 +16,17 @@
 
 /* A lista de vozes: tabela de horários, uma escolha só */
 .voz-opcoes { border-block-end: 1px solid var(--rule); }
-.voz-opcao { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--e4); align-items: center; min-height: 3.5rem; padding-block: var(--e2); border-block-start: 1px solid var(--rule); cursor: pointer; }
+.voz-opcao { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--e4); align-items: center; min-height: 3.5rem; padding-block: var(--e2); border-block-start: 1px solid var(--rule); cursor: pointer; }
 @media (hover: hover) { .voz-opcao:hover { background: var(--teal-deep); } }
 .voz-opcao input { appearance: none; display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 50%; background: var(--rail); cursor: pointer; }
 .voz-opcao input::before { content: ""; inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: var(--ink); transform: scale(0); transition: transform 0.18s var(--ease); }
 .voz-opcao input:checked { border-color: var(--ink); }
 .voz-opcao input:checked::before { transform: none; }
-.voz-nome { font-size: var(--t-linha); line-height: 1.3; overflow-wrap: anywhere; }
+/* Com o texto ampliado, "Salvo" desce para baixo do nome em vez de espremê-lo. */
+.voz-linha { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--e4); min-inline-size: 0; }
+.voz-nome { flex: 1 1 6rem; min-inline-size: 0; font-size: var(--t-linha); line-height: 1.3; overflow-wrap: anywhere; }
 .voz-detalhe { display: block; font-size: var(--t-nota); color: var(--ink-2); }
+.voz-marca:not(:empty) { min-inline-size: 5rem; }
 .voz-marca { font-size: var(--t-nota); color: var(--ink-2); }
 .voz-escolher .campo { margin-block-end: var(--e4); }
 .voz-escolher > .nota:not(:empty) { margin-block-start: var(--e3); }

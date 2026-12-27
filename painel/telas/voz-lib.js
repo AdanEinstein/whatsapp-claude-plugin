@@ -24,7 +24,7 @@ export function fimDaPausa(ms, fuso, agora = new Date()) {
 const pedeArquivo = (falha) => /clone_ref_too_long|recusou o arquivo de voz/.test(falha?.erro ?? '')
 
 /**
- * A situação da voz: o que dizer e qual é a única ação em âmbar ("tentar", "amostra", "enviar" ou nenhuma).
+ * A situação da voz: o que dizer e qual é a única ação em âmbar ("tentar", "amostra", "enviar", "outro" arquivo, "endereco" ou nenhuma).
  * `nome`: o da voz em uso, quando a tela sabe. `conferir`: oferece olhar de novo; `endereco`: oferece ir ao endereço e à chave do servidor de voz.
  * `pede`: algo está errado e só o dono resolve.
  */
@@ -43,12 +43,12 @@ export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
     return { ...s, texto: 'Escolha uma voz para responder em áudio. Depois, ouça uma amostra.' }
   }
   if (pausadaAte > agora.getTime())
-    return { chave: 'pausa', titulo: `Voz em pausa ${fimDaPausa(pausadaAte, fuso, agora)}`, texto: 'A última resposta em áudio falhou. Durante a pausa, as respostas saem em texto.', ambar: pedeArquivo(ultimaFalha) ? 'enviar' : 'tentar', pede: true }
+    return { chave: 'pausa', titulo: `Voz em pausa ${fimDaPausa(pausadaAte, fuso, agora)}`, texto: 'A última resposta em áudio falhou. Durante a pausa, as respostas saem em texto.', ambar: pedeArquivo(ultimaFalha) ? 'outro' : 'tentar', pede: true }
   if (!alcancavel)
     return local
       ? { chave: 'fechado', titulo: 'Servidor de voz fechado', texto: 'O VoiceStudio liga sozinho quando um agente vai falar, em até 3 minutos. Para ligar agora, grave uma amostra.', ambar: 'amostra', conferir: true }
       : { chave: 'fora', titulo: 'Servidor de voz sem resposta', texto: `${servidor} não respondeu. Enquanto isso, as respostas saem em texto. Veja se ele está ligado e se o endereço está certo.`, conferir: true, endereco: true, pede: true }
-  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', conferir: true, endereco: true, pede: true }
+  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', ambar: /recusou a chave/.test(oQueFazer) ? 'endereco' : undefined, conferir: true, endereco: true, pede: true }
   const emUso = vozEmUso(vozes, vozAtual)
   if (emUso) return { chave: 'pronta', titulo: 'Voz pronta', texto: `Em uso: ${emUso.nome}.`, ambar: 'amostra' }
   // Arquivo se importa de novo sozinho no uso seguinte. Um nome que sumiu, não: o servidor de voz falaria com outra voz.

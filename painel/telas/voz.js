@@ -182,8 +182,10 @@ export const tela = {
     }, { ocupado: 'Tirando da pausa…' })
     const conferir = botao('Conferir de novo', async () => {
       respostaDaSituacao.limpar()
+      const antes = situacaoAntes
       try {
         await carregar()
+        if (situacaoAntes !== antes) return // a situação nova já diz o que é
         if (!voz.alcancavel) respostaDaSituacao.erro('O servidor de voz continua sem responder.')
         else if (!voz.vozes) respostaDaSituacao.erro('O servidor de voz respondeu com o mesmo erro.')
       } catch (e) {
@@ -197,10 +199,12 @@ export const tela = {
       lugarDoServidor.querySelector('input').focus()
     })
 
+    const enviarOutro = botao('Enviar outro arquivo', () => enviando || arquivo.click())
+
     let ambar
     let formulario = false // com o formulário do servidor de voz aberto, a lâmpada é do botão dele
     function acender() {
-      for (const [nome, no] of [['tentar', tentar], ['amostra', pedirAmostra], ['enviar', pedirArquivo]]) no.classList.toggle('principal', ambar === nome && !formulario)
+      for (const [nome, no] of [['tentar', tentar], ['amostra', pedirAmostra], ['enviar', pedirArquivo], ['outro', enviarOutro], ['endereco', irAoServidor]]) no.classList.toggle('principal', ambar === nome && !formulario)
     }
 
     let situacaoAntes = ''
@@ -215,7 +219,7 @@ export const tela = {
       titulo.replaceChildren(...(s.pede ? [icone('atencao')] : []), s.titulo)
       texto.textContent = semCrases(s.texto)
       trocar(motivo, falhou && detalhar(falhou))
-      const acoes = [s.chave === 'pausa' && tentar, s.conferir && conferir, s.endereco && irAoServidor].filter(Boolean)
+      const acoes = [s.ambar === 'outro' && enviarOutro, s.ambar === 'endereco' && irAoServidor, s.chave === 'pausa' && tentar, s.conferir && conferir, s.endereco && s.ambar !== 'endereco' && irAoServidor].filter(Boolean)
       if (acoes.length !== lugarDaAcao.children.length || acoes.some((no, i) => no !== lugarDaAcao.children[i])) trocar(lugarDaAcao, acoes)
     }
 
@@ -276,8 +280,7 @@ export const tela = {
         'label',
         { className: 'voz-opcao' },
         el('input', { type: 'radio', name: 'voz', value: v.id, onchange: () => void escolherVoz(v) }),
-        el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)),
-        el('span', { className: 'voz-marca', 'aria-hidden': 'true' }),
+        el('span', { className: 'voz-linha' }, el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)), el('span', { className: 'voz-marca', 'aria-hidden': 'true' })),
       )
     /** "Salvando…" e "Salvo" na própria linha: em lista longa, o recado de baixo fica fora da tela. */
     const marcar = (id, texto) => {
@@ -289,6 +292,11 @@ export const tela = {
     let gravando = false
     function escolherVoz(v) {
       respostaDaEscolha.limpar()
+      if (v.id === 'arquivo') {
+        // Só mostra a voz em uso: não é um id que o servidor conheça, e nunca sai daqui.
+        lugarDaEscolha.replaceChildren()
+        return mostrarLista()
+      }
       // Voz de arquivo que ainda não entrou no servidor de voz só volta com outro envio: pergunta antes.
       if (!gravando && voz.arquivo && !voz.vozAtual) return perguntarAntes(v)
       querida = v
@@ -301,11 +309,10 @@ export const tela = {
         radios().find((r) => r.checked)?.focus()
       }
       mostrarLista() // a marca volta para a voz em uso até a resposta
-      if (v.id === 'arquivo') return lugarDaEscolha.replaceChildren()
       const pergunta = confirmacao({
-        titulo: 'Deixar a voz do arquivo?',
+        titulo: 'Parar de usar a voz do arquivo?',
         texto: 'Ela ainda não entrou no servidor de voz. Para usá-la de novo, você vai precisar enviar o arquivo outra vez.',
-        confirmar: 'Deixar esta voz',
+        confirmar: 'Parar de usar',
         ocupado: 'Salvando…',
         principal: false,
         aoConfirmar: async () => {
@@ -362,16 +369,20 @@ export const tela = {
       if (!escolhido || enviando) return
       respostaDoEnvio.limpar()
       const recusa = recusaDoArquivo(escolhido)
-      if (recusa) return respostaDoEnvio.erro(recusa)
+      if (recusa) {
+        respostaDoEnvio.erro(recusa)
+        return respostaDoEnvio.no.scrollIntoView({ block: 'nearest' })
+      }
       // Arquivo que está só na nuvem do celular falha aqui, e não como falta de contato.
       if (!(await escolhido.slice(0, 1).arrayBuffer().catch(() => undefined))) return respostaDoEnvio.erro('Este aparelho não conseguiu ler o arquivo. Baixe-o para o aparelho e envie de novo.')
       enviando = true
       ocupada++
-      pedirArquivo.setAttribute('aria-disabled', 'true')
+      for (const no of [pedirArquivo, enviarOutro]) no.setAttribute('aria-disabled', 'true')
       const antes = voz.arquivo
       const aviso = espera(`Enviando ${escolhido.name}`, 'Deixe esta tela aberta. Se o VoiceStudio estiver fechado, ligá-lo leva até 3 minutos.')
       esperas.push(aviso)
       lugarDoEnvio.replaceChildren(aviso.no)
+      lugarDoEnvio.scrollIntoView({ block: 'nearest' }) // o pedido pode ter vindo do alto da tela
       dito.textContent = `Enviando ${escolhido.name}`
       vigiar(1_000)
       let erro
@@ -388,7 +399,7 @@ export const tela = {
       enviando = false
       ocupada--
       lugarDoEnvio.replaceChildren()
-      pedirArquivo.removeAttribute('aria-disabled')
+      for (const no of [pedirArquivo, enviarOutro]) no.removeAttribute('aria-disabled')
       const valeu = voz.arquivo && voz.arquivo !== antes && voz.vozAtual
       if (!erro) respostaDoEnvio.certo(leu && nomeEmUso() ? `Pronto. "${nomeEmUso()}" já é a voz das respostas em áudio.` : 'Pronto. A voz do arquivo já é a das respostas em áudio.')
       else if (erro.status === 0 && valeu) respostaDoEnvio.certo('A resposta do servidor se perdeu, mas a voz nova já está em uso.')
