@@ -1,6 +1,8 @@
 // Travas de envio: allowlist de destinatários, limite por minuto, validação de imagens e dos anexos que vêm de ferramenta.
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { sep } from 'node:path'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, sep } from 'node:path'
 
 /** Aceita JID completo ou número de telefone (qualquer formatação) e devolve o JID. */
 export const toJid = (chat: string): string =>
@@ -188,6 +190,51 @@ export function cleanName(nome: string, ext: string): string {
 /** `90 KB`, para etiqueta de anexo e registro. */
 export const sizeText = (bytes: number): string =>
   bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
+
+/** O leitor do ffmpeg para cada áudio aceito: dito por nós, para ele não adivinhar o formato de um arquivo de terceiro. */
+const DEMUXER: Record<string, string> = { 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/mp4': 'mov' }
+
+/**
+ * Um áudio vindo de ferramenta vira ogg/opus, o formato das mensagens de voz. O arquivo é de terceiro: formato fixo, só
+ * a trilha de som (a capa de um MP3 viraria vídeo) e nenhum endereço que ele cite é aberto.
+ */
+export async function attachedVoice(bytes: Buffer, mime: string): Promise<Buffer> {
+  const format = DEMUXER[mime]
+  if (!format) throw new Error('anexo: áudio de tipo não aceito')
+  // M4A costuma ter o índice no fim, e pelo cano o ffmpeg não volta para lê-lo: só ele passa por um arquivo, em pasta
+  // própria (0700) apagada no fim.
+  const dir = format === 'mov' ? await mkdtemp(join(tmpdir(), 'wa-anexo-')) : undefined
+  try {
+    if (dir) await writeFile(join(dir, 'audio'), bytes, { mode: 0o600 })
+    const out = await new Promise<Buffer>((resolve, reject) => {
+      const child = execFile(
+        'ffmpeg',
+        ['-v', 'error', '-protocol_whitelist', dir ? 'file' : 'pipe', '-f', format, '-i', dir ? join(dir, 'audio') : 'pipe:0',
+          '-map', '0:a:0', '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-f', 'ogg', 'pipe:1'],
+        { encoding: 'buffer', maxBuffer: 20 * 1024 * 1024, timeout: 60_000 },
+        (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      )
+      child.stdin?.on('error', reject)
+      child.stdin?.end(dir ? undefined : bytes)
+    })
+    // Arquivo estragado pode dar saída 0 com quase nada dentro: 1 KB é menos de meio segundo de som.
+    if (out.length < 1024) throw new Error('anexo: o áudio não pôde ser lido')
+    return out
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * A mensagem do WhatsApp para um anexo, sem legenda. Miniatura, duração e onda vão sempre preenchidas (nulo = sem): o que
+ * falta, o Baileys calcula de uma cópia que ele grava aberta na pasta temporária do sistema. Assim ela só recebe o
+ * arquivo já cifrado para envio, com a chave só na memória.
+ */
+export function attachmentContent(a: { como: Como; mime: string; nome: string; bytes: Buffer }, seconds?: number) {
+  if (a.como === 'imagem') return { image: a.bytes, mimetype: a.mime, jpegThumbnail: null as unknown as string }
+  if (a.como === 'audio') return { audio: a.bytes, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: seconds ?? 0, waveform: null as unknown as Uint8Array }
+  return { document: a.bytes, mimetype: a.mime, fileName: a.nome }
+}
 
 /**
  * Carrega a imagem a enviar, de um arquivo ou de base64. Com `dir`, o arquivo tem de estar dentro

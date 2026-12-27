@@ -2,12 +2,13 @@
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, getAudioDuration, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
 import { AGENT_REACTED, openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
-import { loadImage } from './guard.ts'
+import { attachedVoice, attachmentContent, loadImage } from './guard.ts'
+import type { Attachment } from './agent.ts'
 import type { GroupInfo, StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
 import { nextReconnect } from './reconnect.ts'
@@ -362,6 +363,23 @@ export async function sendVoice(jid: string, ogg: Buffer, text: string, via: str
   // Guardado como texto: o histórico que o agente relê precisa do que ele disse, não de `[audio]`.
   if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
   const entry = { ts: new Date().toISOString(), chat: jid, text, via, audio: true }
+  await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
+  return sent?.key.id ?? undefined
+}
+
+/**
+ * Envia ao contato um arquivo que uma ferramenta devolveu, já conferido por quem chama: documento, imagem ou, de um
+ * áudio, mensagem de voz. No store e no log fica só `[documento: nome]`.
+ */
+// ponytail: áudio de arquivo vai sempre como mensagem de voz, nunca como arquivo de áudio.
+export async function sendAttachment(jid: string, a: Attachment, via: string): Promise<string | undefined> {
+  if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
+  const bytes = a.como === 'audio' ? await attachedVoice(a.bytes, a.mime) : a.bytes
+  const seconds = a.como === 'audio' ? await getAudioDuration(bytes) : undefined
+  const sent = await sock.sendMessage(jid, attachmentContent({ ...a, bytes }, seconds))
+  const text = `[${a.como}: ${a.nome}]`
+  if (sent) saveAll([{ ...sent, message: { conversation: text } }], false)
+  const entry = { ts: new Date().toISOString(), chat: jid, text, via, attachment: true }
   await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
   return sent?.key.id ?? undefined
 }

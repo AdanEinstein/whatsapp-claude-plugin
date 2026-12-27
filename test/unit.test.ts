@@ -4,16 +4,16 @@ import { execFileSync } from 'node:child_process'
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import type { WAMessage } from 'baileys'
+import { getAudioDuration, prepareWAMessageMedia, type WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripAttachmentLabels, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type AgentReply, type Attachment, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
-import { cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
+import { attachedVoice, attachmentContent, cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
 import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
@@ -4827,4 +4827,77 @@ test('entrega: num envio a pedido do dono vai só para o contato, mesmo em pausa
   assert.deepEqual(h.files.map((f) => f.chat), [CHAT])
   assert.ok('mensagens' in out)
   assert.deepEqual([out.mensagens, out.incompleto], [['[documento: contrato.pdf]', 'Segue.'], '1 anexo recusado'])
+})
+
+/** Aponta a pasta temporária do sistema para uma só do teste e devolve o que passou por ela. */
+function watchTmp(t: TestContext) {
+  const before = process.env.TMPDIR
+  const dir = mkdtempSync(join(tmpdir(), 'wa-tmp-'))
+  process.env.TMPDIR = dir
+  t.after(() => {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return { dir, list: () => readdirSync(dir) }
+}
+
+test('envio de anexo: nada do arquivo toca o disco aberto; o que o WhatsApp grava para subir já está cifrado', async (t) => {
+  const tmp = watchTmp(t)
+  const ogg = Buffer.concat([OGG, Buffer.alloc(2000, 'zebra')])
+  for (const [a, chave] of [
+    [{ como: 'documento', mime: 'application/pdf', nome: 'contrato.pdf', bytes: PDF }, 'documentMessage'],
+    [{ como: 'documento', mime: 'image/png', nome: 'foto.png', bytes: PNG }, 'documentMessage'],
+    [{ como: 'imagem', mime: 'image/png', nome: 'foto.png', bytes: PNG }, 'imageMessage'],
+    [{ como: 'audio', mime: 'audio/ogg', nome: 'som.ogg', bytes: ogg }, 'audioMessage'],
+  ] as const) {
+    let visto: string[] = []
+    const m = await prepareWAMessageMedia(attachmentContent(a, 7), {
+      upload: async (path) => {
+        visto = tmp.list()
+        assert.ok(!readFileSync(path).includes(a.bytes.subarray(0, 16)), 'o arquivo para subir está cifrado')
+        return { mediaUrl: 'x', directPath: 'x' }
+      },
+    })
+    assert.equal(visto.length, 1, visto.join())
+    assert.match(visto[0]!, /-enc$/, 'só a cópia cifrada')
+    assert.deepEqual(tmp.list(), [], 'apagada no fim')
+    const out = m[chave]!
+    assert.equal(out.mimetype, a.como === 'audio' ? 'audio/ogg; codecs=opus' : a.mime)
+    assert.ok(!('caption' in out && out.caption), 'sem legenda')
+    if (chave === 'documentMessage') assert.equal(m.documentMessage!.fileName, a.nome)
+    if (chave === 'audioMessage') assert.deepEqual([m.audioMessage!.ptt, m.audioMessage!.seconds], [true, 7])
+  }
+})
+
+const temFfmpeg = (() => {
+  try {
+    return !!execFileSync('ffmpeg', ['-version'])
+  } catch {
+    return false
+  }
+})()
+test('envio de anexo: áudio vira voz só com a trilha de som, sem seguir o que o arquivo cita e sem deixar rastro', { skip: !temFfmpeg && 'ffmpeg não instalado' }, async (t) => {
+  const tmp = watchTmp(t)
+  const dir = mkdtempSync(join(tmp.dir, 'fonte-'))
+  const ff = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: dir })
+  ff('-f', 'lavfi', '-i', 'color=red:s=64x64', '-frames:v', '1', 'capa.png')
+  ff('-f', 'lavfi', '-i', 'sine=d=2', 'puro.mp3')
+  ff('-i', 'puro.mp3', '-i', 'capa.png', '-map', '0', '-map', '1', '-c', 'copy', '-disposition:v', 'attached_pic', 'capa.mp3')
+  ff('-f', 'lavfi', '-i', 'sine=d=90', '-c:a', 'aac', 'indice-no-fim.m4a') // maior que o buffer do cano
+  ff('-f', 'lavfi', '-i', 'sine=d=2', 'som.wav')
+  ff('-f', 'lavfi', '-i', 'sine=d=2', '-c:a', 'libopus', 'som.ogg')
+  for (const [nome, segundos] of [['capa.mp3', 2], ['indice-no-fim.m4a', 90], ['som.wav', 2], ['som.ogg', 2]] as const) {
+    const bytes = readFileSync(join(dir, nome))
+    const ogg = await attachedVoice(bytes, fileKind(bytes, nome)!.mime)
+    assert.equal(fileKind(ogg)?.mime, 'audio/ogg', nome)
+    assert.ok(!ogg.includes('theora'), nome)
+    assert.ok(Math.abs((await getAudioDuration(ogg))! - segundos) < 0.5, nome)
+  }
+  // A lista de reprodução que aponta para um arquivo daqui, escondida atrás de uma etiqueta ID3.
+  const lista = Buffer.from(`ID3\x03\0\0\0\0\0\0#EXTM3U\n#EXTINF:2,\nfile://${join(dir, 'puro.mp3')}\n#EXT-X-ENDLIST\n`, 'latin1')
+  await assert.rejects(attachedVoice(lista, 'audio/mpeg'))
+  await assert.rejects(attachedVoice(readFileSync(join(dir, 'indice-no-fim.m4a')).subarray(0, 5000), 'audio/mp4'))
+  await assert.rejects(attachedVoice(PDF, 'application/pdf'), /tipo não aceito/)
+  assert.deepEqual(tmp.list().filter((n) => !n.startsWith('fonte-')), [], 'nenhuma pasta temporária sobrou')
 })

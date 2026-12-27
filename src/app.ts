@@ -16,7 +16,7 @@ import { makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { seedFromEnv } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
-import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
+import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendAttachment, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 export { buildServer } from './tools.ts'
 
@@ -101,6 +101,8 @@ export async function start(): Promise<void> {
         return sendImage(chat, loaded.image, loaded.mime, caption, via)
       },
     },
+    // Arquivo que uma ferramenta devolveu. O runner já conferiu agente, tipo e limites, e só passa a conversa de origem.
+    attachments: { send: sendAttachment },
     voice: {
       on: voiceOn,
       wasAudio,
