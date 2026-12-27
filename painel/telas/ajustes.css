@@ -1,0 +1,65 @@
+.ajustes section + section { margin-block-start: var(--e6); }
+.ajustes section .lista { margin-block-start: var(--e3); }
+.ajustes > div:not(:empty) + section { margin-block-start: var(--e6); }
+.ajustes code { font: 400 0.875rem/1.4 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
+.ajustes .risco { white-space: pre-line; } /* mais de uma trava: uma por linha */
+
+/* ---- Um ajuste: nome e efeito, controle, e de onde veio o valor ---- */
+
+.ajuste { display: grid; padding-block: var(--e5); border-block-start: 1px solid var(--rule); }
+.ajuste:first-child { padding-block-start: 0; border-block-start: 0; }
+.ajuste > *, .ajuste .campo > * { min-inline-size: 0; }
+.ajuste-texto { display: grid; gap: var(--e1); }
+.ajuste-texto label, .ajuste-nome { font: 400 var(--t-linha)/1.3 var(--text); letter-spacing: 0; text-transform: none; }
+.ajuste .campo-ajuda { max-inline-size: 62ch; line-height: 1.4; }
+.ajuste-linha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); }
+.campo .ajuste-linha :is(input, select) { flex: 1 1 11rem; inline-size: auto; min-inline-size: 0; max-inline-size: 26rem; }
+.campo .de-segredo input { flex-basis: 16rem; }
+.de-numero .ajuste-linha input { flex: 0 1 7rem; font-variant-numeric: tabular-nums; }
+.campo input:read-only { border-color: var(--rule); color: var(--ink-2); }
+.ajuste .recado { margin: 0; align-items: center; }
+.ajuste .salvar:hover, .ajuste:focus-within .salvar { border-color: transparent; background: var(--amber); color: var(--flap); }
+.ajuste .chave { border: 0; padding-block: 0; }
+.ajuste ::placeholder { color: var(--ink-2); opacity: 1; }
+.ajuste-origem { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); min-height: 2rem; margin-block-start: var(--e1); font-size: var(--t-nota); color: var(--ink-2); }
+@media (min-width: 56rem) {
+  .ajuste { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: auto auto 1fr; column-gap: var(--e6); }
+  .ajuste :is(.campo, .ajuste-de-chave) { display: contents; }
+  .ajuste > *, .ajuste .campo > *, .ajuste-de-chave > .recado { grid-column: 2; }
+  .ajuste .chave { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template: subgrid / subgrid; align-items: start; }
+  .ajuste-de-chave > .recado { grid-row: 3; }
+  .ajuste-de-chave + .ajuste-origem { grid-row: 2; }
+  .ajuste .chave-controle { flex-direction: row-reverse; justify-self: start; }
+  .ajuste .chave-texto { grid-column: 1; padding: 0; }
+  .ajuste-texto { grid-column: 1 !important; grid-row: 1 / span 3; align-content: start; }
+}
+
+/* ---- Listas com um botão por linha ---- */
+
+.grupo > * + *, .procura > * + * { margin-block-start: var(--e5); }
+/* Vazio não ocupa lugar, mas continua na página: é onde o leitor de tela ouve a resposta. */
+.ajustes .grupo :is(div, p):empty { margin-block-start: 0; }
+.ajuste + .grupo { border-block-start: 1px solid var(--rule); padding-block-start: var(--e5); }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-height: 4rem; padding-block: var(--e2); }
+.item .botao { grid-column: 2; grid-row: 1 / span 2; }
+.item .botao.discreto { justify-content: end; min-inline-size: var(--toque); }
+.item:not(:has(.linha-texto)) .botao { grid-row: 1; }
+.item .linha-texto { grid-row: 2; }
+.item .linha-titulo { font-variant-numeric: tabular-nums; }
+@media (min-width: 56rem) {
+  .item { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(7.5rem, auto); }
+  .item .botao { justify-self: end; }
+  .item .linha-texto { grid-column: 2; grid-row: 1; }
+  .item .botao { grid-column: 3; grid-row: 1; }
+}
+
+/* ---- O que é raro fica fechado ---- */
+
+.mais { margin-block-start: var(--e5); border-block: 1px solid var(--rule); }
+.mais summary { display: flex; align-items: center; gap: var(--e2); min-height: 3rem; color: var(--ink-2); cursor: pointer; list-style: none; }
+.mais summary::-webkit-details-marker { display: none; }
+.mais summary::before { content: ""; flex: none; inline-size: 0.5rem; block-size: 0.5rem; margin-inline: 0.2rem; border: solid currentColor; border-width: 1.75px 1.75px 0 0; rotate: 45deg; }
+.mais[open] summary::before { rotate: 135deg; }
+.mais summary:hover { color: var(--ink); }
+.mais > :last-child { margin-block-end: var(--e4); }
+.mais .dados { margin-block-start: var(--e3); border-block-end: 0; }
