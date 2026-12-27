@@ -11,7 +11,7 @@ import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, as
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
-import { isVoiceFile, voiceFilePath, voiceOn } from './voice.ts'
+import { isVoiceFile, shownTtsUrl, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
@@ -113,7 +113,7 @@ export function buildServer(): McpServer {
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
           voz: {
             ligada: voiceOn(),
-            servidor: voiceOn() ? config.ttsUrl : null,
+            servidor: voiceOn() ? shownTtsUrl() : null,
             voz: isVoiceFile() ? null : config.ttsVoice || null,
             arquivoDeVoz: isVoiceFile() ? voiceFilePath() : null,
             segundosDeEspera: config.ttsTimeoutSeconds,
