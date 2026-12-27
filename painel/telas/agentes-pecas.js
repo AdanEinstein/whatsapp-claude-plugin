@@ -1,9 +1,11 @@
 // Peças das telas de agentes: aviso, opção de marcar, bloco de campos e a chave que liga um agente.
 import { api } from '../api.js'
 import { chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
-import { pedeConfirmacao } from './agentes-lib.js'
+import { horasDe, lerHorario, pedeConfirmacao } from './agentes-lib.js'
 
 export const rotaDoAgente = (nome) => `/api/agentes/${encodeURIComponent(nome)}`
+/** O agente como está no servidor agora; `undefined` se não existe mais. */
+export const lerAgente = async (nome) => (await api('/api/agentes')).agentes.find((a) => a.nome === nome)
 export const enderecoDoAgente = (nome) => `#/agente?${new URLSearchParams({ nome })}`
 
 /** Algo que o dono precisa saber sobre o que está logo acima. `filhos`: texto ou nós. */
@@ -39,85 +41,111 @@ export const confirmarExposicao = ({ tipo, nome, texto, ...resto }) =>
     ...resto,
   })
 
-/** Quando a mudança começa a valer: agente ligado não age sem o modo autônomo nem sem WhatsApp. */
-export function efeito({ ativo, silencioso }, { modoAutonomo, conexao }) {
+/** A hora de agora no relógio do servidor, "19:48". */
+export const relogio = (fuso) => new Date().toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' })
+
+/** Quando a mudança começa a valer: agente ligado não age sem o modo autônomo, sem WhatsApp nem fora do horário. */
+export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, fuso }) {
   if (!ativo) return 'Salvo. Ele parou agora.'
   const age = silencioso ? 'observa' : 'responde'
   if (!modoAutonomo) return `Salvo. Ele só ${age} quando você ligar o modo autônomo.`
   if (conexao.status !== 'conectado') return `Salvo. Ele só ${age} quando o WhatsApp conectar.`
-  return 'Salvo. Ele está ligado a partir de agora.'
+  const horas = horasDe(horario)
+  if (horas.length && !horas.includes(parseInt(relogio(fuso)))) return `Salvo. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
+  return 'Salvo. Ele está ligado.'
 }
 
 /**
  * A chave de um agente. Desligar vale na hora; ligar um agente que atende todos pergunta antes, ali mesmo.
  * `agente()` e `estado()`: os de agora. `aoSalvar(agente)`: o que o servidor devolveu. `aoSumir()`: ele não existe mais.
- * `outraLuz()`: já há um botão ou linha âmbar na tela. Devolve `{ no, lugar, ocupado(), limpar() }`.
+ * `aoReler(agente)`: antes de ligar, a tela relê o agente, porque o chat pode ter mudado quem ele atende; o padrão é
+ * `aoSalvar`. `outraLuz()`: já há um botão ou linha âmbar na tela. `ressalva()`: frase a mais na pergunta.
+ * Devolve `{ no, lugar, ocupado(), terminar(), limpar() }`; `terminar` espera a gravação que estiver correndo.
  */
-export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '' }) {
+export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '' }) {
   const resposta = recado()
   const pergunta = el('div')
-  let gravando = false
+  let correndo // a promessa da gravação, ou da releitura antes dela
+  const ligado = () => agente()?.ativo ?? false
 
-  async function gravar(ativo) {
-    gravando = true
+  /** Um pedido por vez. Devolve o valor que ficou valendo. */
+  function correr(faz) {
     controle.controle.setAttribute('aria-busy', 'true')
-    try {
-      const novo = await api(rotaDoAgente(agente().nome), { metodo: 'PATCH', corpo: { ativo } })
-      aoSalvar(novo)
-      resposta.certo(efeito(novo, estado()))
-    } catch (e) {
-      if (e.status === 404) aoSumir()
-      else resposta.erro(e)
-    } finally {
-      gravando = false
+    correndo = (async () => {
+      try {
+        await faz()
+      } catch (e) {
+        if (e.status === 404) aoSumir()
+        else resposta.erro(e)
+      }
+      correndo = undefined
       controle.controle.removeAttribute('aria-busy')
-    }
-    return agente().ativo
+      aoTerminar()
+      return ligado()
+    })()
+    return correndo
   }
+  async function enviar(ativo) {
+    const novo = await api(rotaDoAgente(agente().nome), { metodo: 'PATCH', corpo: { ativo } })
+    aoSalvar(novo)
+    resposta.certo(efeito(novo, estado()))
+  }
+  const gravar = (ativo) => correr(() => enviar(ativo))
 
   function fechar() {
     const tinhaFoco = pergunta.contains(document.activeElement)
     pergunta.replaceChildren()
-    controle.marcar(agente().ativo)
+    controle.marcar(ligado())
     if (tinhaFoco) controle.controle.focus()
   }
 
   const controle = chave({
     rotulo,
     texto,
-    ligado: agente().ativo,
+    ligado: ligado(),
     aoMudar(ligar) {
       aoComecar()
-      resposta.limpar()
-      const tipo = pedeConfirmacao(agente(), { ...agente(), ativo: ligar })
-      if (!tipo) {
-        fechar()
-        return gravar(ligar)
-      }
-      const no = confirmarExposicao({
-        tipo,
-        nome: agente().nome,
-        texto: [estado().modoAutonomo ? '' : 'Ele começa quando você ligar o modo autônomo.', ressalva()].filter(Boolean).join(' '),
-        confirmar: 'Ligar assim mesmo',
-        ocupado: 'Ligando…',
-        principal: !outraLuz(),
-        aoConfirmar: async () => {
-          await gravar(true)
-          fechar()
-        },
-        aoCancelar: fechar,
+      limpar()
+      if (!ligar) return gravar(false)
+      return correr(async () => {
+        const novo = await lerAgente(agente().nome)
+        if (!novo) return aoSumir()
+        aoReler(novo)
+        const tipo = pedeConfirmacao(novo, { ...novo, ativo: true })
+        if (tipo) return perguntar(tipo)
+        await enviar(true)
       })
-      pergunta.replaceChildren(no)
-      focar(no)
-      no.scrollIntoView({ block: 'nearest' })
-      return false
     },
   })
+
+  function perguntar(tipo) {
+    const no = confirmarExposicao({
+      tipo,
+      nome: agente().nome,
+      texto: [estado().modoAutonomo ? '' : 'Ele começa quando você ligar o modo autônomo.', ressalva()].filter(Boolean).join(' '),
+      confirmar: 'Ligar assim mesmo',
+      ocupado: 'Ligando…',
+      principal: !outraLuz(),
+      aoConfirmar: async () => {
+        await gravar(true)
+        fechar()
+      },
+      aoCancelar: fechar,
+    })
+    pergunta.replaceChildren(no)
+    focar(no)
+    no.scrollIntoView({ block: 'nearest' })
+  }
+  function limpar() {
+    resposta.limpar()
+    fechar()
+  }
   return {
     no: controle.no,
     lugar: el('div', { className: 'agente-lugar' }, pergunta, resposta.no),
     marcar: controle.marcar,
-    ocupado: () => gravando || !!pergunta.firstChild,
-    limpar: resposta.limpar,
+    ocupado: () => !!correndo || !!pergunta.firstChild,
+    terminar: () => correndo,
+    limpar,
   }
 }

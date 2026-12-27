@@ -2,7 +2,7 @@
 import { api } from '../api.js'
 import { el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
 import { agendaDaTela } from './agente-contatos.js'
-import { avisoCurto, fraseDaSobreposicao, itens, resumo, sobreposicoes } from './agentes-lib.js'
+import { avisoCurto, fraseDaSobreposicao, horasDe, itens, notaDoHorario, resumo, sobreposicoes } from './agentes-lib.js'
 import { aviso, chaveDoAgente, enderecoDoAgente } from './agentes-pecas.js'
 
 const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
@@ -21,6 +21,7 @@ export const tela = {
     const agenda = agendaDaTela()
     let linhas = [] // as chaves na tela
     let pedido = 0
+    let descartado = false // uma leitura chegou velha, por causa de uma gravação: falta reler
     let fechada = false
     const topo = el('div')
     const corpo = el('div', {}, esqueleto(4))
@@ -47,20 +48,30 @@ export const tela = {
       )
     }
 
+    /** Com quem ele disputa os mesmos contatos, se estiver ligado. */
+    const disputasDe = (nome, lista = agentes) => sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome)))
+
     function desenharLinha(nome, avisos) {
       const agente = () => agentes.find((a) => a.nome === nome)
-      const a = agente()
+      const trecho = linha({ titulo: nome, texto: resumo(agente()), href: enderecoDoAgente(nome) })
       const controle = chaveDoAgente({
         rotulo: `Agente ${nome}`,
         agente,
         estado: () => atual,
         outraLuz: avisaNoTopo,
+        ressalva: () => disputasDe(nome, agentes.map((x) => (x.nome === nome ? { ...x, ativo: true } : x))).join(' '),
         aoComecar() {
+          pedido++ // uma lista pedida antes desta mudança chegaria velha
           resposta.limpar()
-          for (const outra of linhas) outra.limpar()
+          for (const outra of linhas) if (outra !== controle) outra.limpar()
+        },
+        aoTerminar() {
+          pedido++
+          if (descartado) void carregar()
         },
         aoSalvar(novo) {
           agentes = agentes.map((x) => (x.nome === nome ? novo : x))
+          trecho.querySelector('.linha-texto').textContent = resumo(novo)
           desenharTopo()
           mostrarAvisos()
         },
@@ -70,7 +81,9 @@ export const tela = {
         },
       })
       linhas.push(controle)
-      return el('li', { className: 'agente' }, linha({ titulo: nome, texto: resumo(a), href: enderecoDoAgente(nome) }), controle.no, avisos, controle.lugar)
+      const li = el('li', { className: 'agente' }, trecho, controle.no, avisos, controle.lugar)
+      li.dataset.nome = nome
+      return li
     }
 
     let mostrarAvisos = () => {}
@@ -87,14 +100,23 @@ export const tela = {
         )
       const lugares = new Map(agentes.map((a) => [a.nome, el('div', { className: 'agente-avisos' })]))
       mostrarAvisos = () => {
-        const disputas = sobreposicoes(agentes, agenda.gemeos)
         for (const a of agentes) {
-          const frases = [...a.avisos.map(avisoCurto), ...disputas.filter((d) => d.nome === a.nome).map((d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome)))]
+          const frases = [...a.avisos.map(avisoCurto), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome)]
           lugares.get(a.nome)?.replaceChildren(...frases.map((f) => aviso(f)))
         }
       }
       mostrarAvisos()
       trocar(corpo, el('ul', { className: 'lista agentes' }, agentes.map((a) => desenharLinha(a.nome, lugares.get(a.nome)))), el('div', { className: 'acoes' }, criar('Criar agente')))
+    }
+
+    /** Se a lista muda com o foco numa linha, ele continua na mesma linha. */
+    function redesenhar() {
+      const foco = document.activeElement
+      const nome = foco?.closest?.('.agente')?.dataset.nome
+      const qual = foco?.matches('input') ? 'input' : 'a'
+      desenhar()
+      const mesma = nome && [...corpo.querySelectorAll('.agente')].find((l) => l.dataset.nome === nome)
+      if (mesma) mesma.querySelector(qual).focus({ preventScroll: true })
     }
 
     /** A mesma pessoa pode estar num agente pelo número e noutro pelo LID: só a agenda sabe. E o aviso fica melhor com o nome. */
@@ -110,11 +132,13 @@ export const tela = {
       const este = ++pedido
       try {
         const { agentes: novos } = await api('/api/agentes')
-        if (fechada || este !== pedido || (!sempre && linhas.some((l) => l.ocupado()))) return
+        if (fechada) return
+        if (este !== pedido || (!sempre && linhas.some((l) => l.ocupado()))) return void (descartado = true)
+        descartado = false
         if (!sempre && JSON.stringify(novos) === JSON.stringify(agentes)) return
         agentes = novos
         desenharTopo()
-        desenhar()
+        redesenhar()
         void nomear()
       } catch (e) {
         if (fechada || este !== pedido || agentes) return // com a lista na tela, quem avisa é a casca

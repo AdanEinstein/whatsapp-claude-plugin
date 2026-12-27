@@ -1,10 +1,12 @@
 // Quem um agente atende: busca na agenda, e a lista dos escolhidos. Usado por agente.js.
 import { api } from '../api.js'
-import { botao, campo, el, fraseDoErro } from '../componentes.js'
+import { botao, campo, el, fraseDoErro, icone } from '../componentes.js'
 import { plural } from '../lib.js'
 import { mostrarEndereco, numerosDigitados, paraJid } from './agentes-lib.js'
 
 const ESPERA_MS = 250
+const DE_CADA_VEZ = 4
+const POUCOS = 5 // com mais escolhidos que isto, a lista começa recolhida
 const LIMITE = 20 // quantos `GET /api/contatos` devolve
 
 const quem = (nome, numero) => el('span', { className: 'quem' }, nome, numero && el('span', { className: 'linha-texto' }, numero))
@@ -26,13 +28,14 @@ export function agendaDaTela() {
     },
     /** Procura na agenda os que ainda não conhece. Quem não estiver lá, ou falhar, continua só com o número. */
     async conhecer(contatos) {
-      await Promise.all(
-        contatos.map(paraJid).filter((jid) => !pessoas.has(jid)).map(async (jid) => {
-          const achados = await buscar(jid.split('@')[0]).catch(() => [])
-          const pessoa = achados.find((p) => p.jids.includes(jid))
-          if (pessoa) guardar(pessoa)
-        }),
-      )
+      const fila = [...new Set(contatos.map(paraJid))].filter((jid) => !pessoas.has(jid))
+      const andar = async () => {
+        for (let jid = fila.shift(); jid; jid = fila.shift()) {
+          const achados = await buscar(jid.split('@')[0]).catch(() => undefined)
+          if (achados) guardar(achados.find((p) => p.jids.includes(jid)) ?? { nome: null, apelido: null, jids: [jid] })
+        }
+      }
+      await Promise.all(Array.from({ length: DE_CADA_VEZ }, andar))
     },
   }
 }
@@ -45,6 +48,7 @@ export function seletorDeContatos({ contatos, agenda, aoMudar }) {
   const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search', oninput: agendar, onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), procurar()) })
   const busca = campo({ rotulo: 'Procurar na agenda', ajuda: 'Nome ou número. Quem não está na agenda entra pelo número, com o código do país (55 no Brasil).', controle: entrada })
   let relogio
+  let abertos = false // a lista recolhida foi aberta
   let pedido = 0
 
   const temAlgum = (jids) => contatos().some((c) => jids.includes(paraJid(c)) || agenda.gemeos(paraJid(c)).some((j) => jids.includes(j)))
@@ -113,20 +117,20 @@ export function seletorDeContatos({ contatos, agenda, aoMudar }) {
 
   function desenhar() {
     const lista = contatos()
+    if (!lista.length) return escolhidos.replaceChildren()
+    const ul = el('ul', { className: 'lista escolhidos' }, lista.map((contato, i) => {
+      const { nome, numero } = agenda.descrever(contato)
+      const sai = botao('Tirar', () => tirar(i), { discreto: true })
+      sai.setAttribute('aria-label', `Tirar ${nome}`)
+      return el('li', {}, quem(nome, numero), sai)
+    }))
+    const quantos = plural(lista.length, 'contato escolhido', 'contatos escolhidos')
     escolhidos.replaceChildren(
-      ...(lista.length
-        ? [
-            el('p', { className: 'nota' }, plural(lista.length, 'contato escolhido', 'contatos escolhidos')),
-            el('ul', { className: 'lista escolhidos' }, lista.map((contato, i) => {
-              const { nome, numero } = agenda.descrever(contato)
-              const sai = botao('Tirar', () => tirar(i), { discreto: true })
-              sai.setAttribute('aria-label', `Tirar ${nome}`)
-              return el('li', {}, quem(nome, numero), sai)
-            })),
-          ]
-        : []),
+      ...(lista.length > POUCOS
+        ? [el('details', { open: abertos, ontoggle: (e) => (abertos = e.target.open) }, el('summary', { className: 'recolhe' }, quantos, icone('seta')), ul)]
+        : [el('p', { className: 'nota' }, quantos), ul]),
     )
   }
   desenhar()
-  return { no: el('div', { className: 'seletor' }, escolhidos, busca.no, dito, achados), desenhar, focar: () => entrada.focus() }
+  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => !!entrada.value }
 }

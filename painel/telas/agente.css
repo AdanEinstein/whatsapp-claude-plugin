@@ -12,7 +12,7 @@
 .bloco-avisos { display: grid; gap: var(--e3); }
 .bloco-corpo > :is(.bloco-avisos, .bloco-erro, .nota):empty, .avancado-corpo > :empty { display: none; }
 
-.campo textarea { display: block; min-block-size: 12rem; max-block-size: min(32rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
+.campo textarea { display: block; min-block-size: 9rem; max-block-size: min(20rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
 .contador { max-inline-size: none; margin-block-start: var(--e1); text-align: end; font-variant-numeric: tabular-nums; }
 
 .opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
@@ -26,11 +26,15 @@
 .opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
 .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
 
+/* Com uma pergunta aberta embaixo, o formulário espera. */
+.tela:has(.barra-salvar .confirmacao) :is(.agente-form, .chave) { opacity: 0.55; }
 .faixa-de-horas { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e4); padding-inline-start: calc(1.5rem + var(--e3)); }
 .faixa-de-horas select { min-block-size: 3rem; margin-inline-start: var(--e1); padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
 
 .seletor { display: grid; gap: var(--e3); padding-inline-start: calc(1.5rem + var(--e3)); }
 .seletor .lista { margin-block-start: var(--e2); }
+.recolhe { display: flex; align-items: center; justify-content: space-between; min-block-size: var(--toque); cursor: pointer; list-style: none; }
+.recolhe::-webkit-details-marker { display: none; }
 .escolhidos li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-block-size: 3.5rem; padding-block: var(--e1); }
 .quem { min-inline-size: 0; line-height: 1.3; overflow-wrap: anywhere; }
 .quem .linha-texto { display: block; }
@@ -44,8 +48,8 @@ button.achado .achado-acao { color: var(--ink); text-decoration: underline; text
 .avancado { display: block; }
 .avancado summary { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); min-block-size: var(--toque); list-style: none; cursor: pointer; }
 .avancado summary::-webkit-details-marker { display: none; }
-.avancado summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
-.avancado[open] summary .icone { rotate: -90deg; }
+summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
+details[open] > summary .icone { rotate: -90deg; }
 .avancado-corpo { display: grid; gap: var(--e5); padding-block-start: var(--e4); }
 .so-leitura h3 { margin: 0 0 var(--e1); font: 400 var(--t-texto)/1.5 var(--text); }
 .so-leitura > :not(h3) { color: var(--ink-2); overflow-wrap: anywhere; }
@@ -72,9 +76,10 @@ html:has(.barra-salvar) { scroll-padding-block-end: 10rem; }
 @media (min-width: 56rem) {
   .barra-salvar { margin-block-end: calc(-1 * var(--e7)); }
   body:not(.uma-area) .barra-salvar { inset-block-end: 0; }
+  .campo textarea { max-block-size: min(32rem, 60dvh); }
 }
 @media (forced-colors: active) {
   .opcao input:checked { border-width: 4px; }
   .opcao input:checked::before { background: Highlight; forced-color-adjust: none; }
 }
-@media (prefers-reduced-motion: reduce) { .avancado summary .icone { transition: none; } }
+@media (prefers-reduced-motion: reduce) { summary .icone { transition: none; } }

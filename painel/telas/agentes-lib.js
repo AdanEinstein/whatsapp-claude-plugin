@@ -39,7 +39,7 @@ export function horarioPorExtenso(horario) {
 export function notaDoHorario(horario) {
   if (!horario) return ''
   const [das, ate] = lerHorario(horario)
-  if (!horasDe(horario).length) return 'Com o começo igual ao fim, ele não atende em hora nenhuma.'
+  if (!horasDe(horario).length) return 'Com o começo igual ao fim, ele não atende em hora nenhuma. Para o dia inteiro, marque "Sempre".'
   if (das > ate && ate > 0) return `Vira a noite: começa às ${das}h e vai até as ${ate}h do dia seguinte.`
   return ''
 }
@@ -92,11 +92,21 @@ export function mudancas(agente, formulario) {
   return Object.fromEntries(Object.entries(paraEnvio(formulario)).filter(([campo, valor]) => valor !== antes[campo]))
 }
 
+const PARTES = { contatos: ['todos', 'contatos'], horario: ['sempre', 'das', 'ate'] } // o resto tem o mesmo nome nos dois lados
+
+/** O formulário sobre a versão `novo` do agente: o que o dono mexeu fica, o que mudou por outro lugar entra. */
+export function juntar(agente, formulario, novo) {
+  const f = paraFormulario(novo)
+  for (const campo of Object.keys(mudancas(agente, formulario))) for (const parte of PARTES[campo] ?? [campo]) f[parte] = formulario[parte]
+  return f
+}
+
 /** O que falta antes de enviar: `{ campo: frase }`. Quem decide é o servidor; "Só estes" sem ninguém é daqui, porque para ele contatos vazio é "todos". */
 export function validar(f, novo) {
   const erros = {}
   if (novo && !f.nome.trim()) erros.nome = 'Falta o nome.'
   if (novo && f.nome.trim().length > MAX_NOME) erros.nome = `O nome passa de ${MAX_NOME} caracteres.`
+  if (novo && /^\.\.?$/.test(f.nome.trim())) erros.nome = 'Só pontos não dá: escolha outro nome.' // viraria outro endereço
   if (!f.instrucoes.trim()) erros.instrucoes = 'Faltam as instruções: é por elas que ele sabe o que responder.'
   else if (f.instrucoes.length > MAX_INSTRUCOES) erros.instrucoes = `Passou ${plural(f.instrucoes.length - MAX_INSTRUCOES, 'caractere', 'caracteres')} do máximo.`
   if (!f.todos && !f.contatos.length) erros.contatos = 'Escolha pelo menos um contato, ou marque "Todos".'
@@ -160,8 +170,15 @@ export function campoDoAviso(aviso) {
   return ''
 }
 
-/** O aviso com endereços e ferramentas na forma de ler. */
-export const lerAviso = (aviso) => aviso.replace(/[\w.:-]+@(?:s\.whatsapp\.net|g\.us|lid)\b|\b\d{10,15}\b/g, mostrarEndereco).replace(/\bmcp__(.+?)__([\w-]+)/g, '$2 ($1)')
+/** O aviso com endereços e ferramentas na forma de ler, e com as palavras desta tela no lugar dos nomes de campo e de variável. */
+export const lerAviso = (aviso) =>
+  aviso
+    .replace(' (WHATSAPP_AGENT_DESTINOS)', '')
+    .replace(' ou pelo comando `ajuste`', '')
+    .replace('"destinos" e "ferramentas"', 'os lugares de aviso e as ferramentas')
+    .replace('sem destino que funcione', 'sem lugar de aviso que funcione')
+    .replace(/[\w.:-]+@(?:s\.whatsapp\.net|g\.us|lid)\b|\b\d{10,15}\b/g, mostrarEndereco)
+    .replace(/\bmcp__(.+?)__([\w-]+)/g, '$2 ($1)')
 
 /** Só a primeira frase, para a lista: o resto (como resolver) fica na tela do agente. */
 export const avisoCurto = (aviso) => /^.*?\.(?=\s|$)/s.exec(lerAviso(aviso))?.[0] ?? lerAviso(aviso)

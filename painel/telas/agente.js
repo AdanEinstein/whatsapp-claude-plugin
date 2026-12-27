@@ -4,10 +4,12 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, seletorDeContatos } from './agente-contatos.js'
-import { campoDoAviso, erroDoServidor, fraseDaSobreposicao, itens, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
-import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, opcao, rotaDoAgente } from './agentes-pecas.js'
+import { campoDoAviso, erroDoServidor, fraseDaSobreposicao, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
+const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço' }
+const RASCUNHO = 'rascunho-do-agente'
 const ENTREGAS = { texto: 'texto', documento: 'documento', imagem: 'imagem', audio: 'áudio' }
 
 const hora = (h, escolhida) => el('option', { value: String(h), selected: h === escolhida }, `${h}h`)
@@ -56,6 +58,7 @@ export const tela = {
     let saindo = false // já confirmou que quer perder o que mudou
     let blocos = {}
     let ligador
+    let seletor
     const agenda = agendaDaTela()
 
     const titulo = el('h1', {}, pedido ?? 'Novo agente')
@@ -77,11 +80,11 @@ export const tela = {
       const mudou = sujo()
       salva.classList.toggle('principal', mudou && !pergunta.firstChild)
       situacao.textContent = mudou ? 'Alterações não salvas' : ''
-      if (mudou) resposta.limpar()
     }
     /** Todo controle passa por aqui. `campos`: o que limpar de erro. */
     function mudar(novo, ...campos) {
       Object.assign(f, novo)
+      resposta.limpar()
       for (const c of campos) blocos[c]?.erro('')
       mostrarSituacao()
       mostrarAvisos()
@@ -89,10 +92,12 @@ export const tela = {
 
     // ---- Perguntas, presas à barra de baixo: o dono as vê esteja onde estiver na tela ----
 
+    const parar = (sim) => (corpo.inert = topo.inert = sim)
     function perguntar(no, voltarPara = salva) {
       pergunta.replaceChildren(no)
       pergunta.voltarPara = voltarPara
       acoes.hidden = true
+      parar(true) // a pergunta é sobre o que está na tela agora: mexer com ela aberta a deixaria velha
       mostrarSituacao()
       focar(no)
     }
@@ -101,9 +106,18 @@ export const tela = {
       const tinhaFoco = pergunta.contains(document.activeElement)
       pergunta.replaceChildren()
       acoes.hidden = false
+      parar(false)
       mostrarSituacao()
       if (tinhaFoco) (pergunta.voltarPara?.isConnected ? pergunta.voltarPara : salva).focus()
     }
+
+    /** Com quem este agente disputa contatos, se estiver ligado. */
+    function disputas(como) {
+      const este = { ...como, ativo: true }
+      const lista = agentes.some((a) => a.nome === este.nome) ? agentes.map((a) => (a.nome === este.nome ? este : a)) : [...agentes, este]
+      return sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === este.nome)
+    }
+    const fraseDe = (d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome))
 
     // ---- Blocos do formulário ----
 
@@ -133,20 +147,27 @@ export const tela = {
         }),
       })
       contar()
+      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
       blocos.instrucoes = { erro: c.erro, focar: () => c.controle.focus() }
       const b = bloco({
         titulo: 'O que ele faz',
         filhos: [
           el('div', {}, c.no, conta),
+          el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
+            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }),
+            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e nunca responde ao contato. Avisa nos lugares marcados em "Para onde ele avisa".', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }),
+          ),
+          lugar,
           opcao({ rotulo: 'Pode enviar imagens do catálogo', texto: 'Ele escolhe a imagem pela descrição que você deu.', marcada: f.imagens, aoMudar: (imagens) => mudar({ imagens }) }),
         ],
       })
+      blocos.silencioso = { erro: b.erro, lugar }
       return b.no
     }
 
     function blocoContatos() {
-      const lugar = el('div', { className: 'bloco-avisos' })
-      const seletor = seletorDeContatos({ contatos: () => f.contatos, agenda, aoMudar: (contatos) => mudar({ contatos }, 'contatos') })
+      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
+      seletor = seletorDeContatos({ contatos: () => f.contatos, agenda, aoMudar: (contatos) => mudar({ contatos }, 'contatos') })
       const escolher = (todos) => {
         seletor.no.hidden = todos
         mudar({ todos }, 'contatos')
@@ -156,21 +177,18 @@ export const tela = {
         titulo: 'Quem ele atende',
         filhos: [
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }),
-          seletor.no,
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }),
           lugar,
+          seletor.no,
         ],
       })
       blocos.contatos = {
         erro: b.erro,
         focar: () => (f.todos ? b.no : seletor).focar?.() ?? b.no.scrollIntoView({ block: 'center' }),
         avisos: () => {
-          const este = { nome: agente?.nome ?? '', ...paraEnvio(f), ativo: true }
-          const outros = agentes.some((a) => a.nome === agente?.nome) ? agentes.map((a) => (a.nome === agente.nome ? este : a)) : [...agentes, este]
-          const disputas = f.todos || f.contatos.length ? sobreposicoes(outros, agenda.gemeos).filter((d) => d.nome === este.nome) : []
-          const frases = disputas.map((d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome)))
+          const frases = f.todos || f.contatos.length ? disputas({ nome: agente?.nome ?? '', ...paraEnvio(f) }).map(fraseDe) : []
           if (f.todos && !f.silencioso) frases.unshift('Ligado, este agente responde a qualquer pessoa que escrever. É o uso que o WhatsApp mais pune com banimento.')
-          lugar.replaceChildren(...frases.map((x) => aviso(x)))
+          avisar(lugar, frases)
         },
       }
       void agenda.conhecer(f.contatos).then(() => {
@@ -182,7 +200,7 @@ export const tela = {
     }
 
     function blocoHorario() {
-      const nota = el('p', { className: 'nota', role: 'status' })
+      const nota = el('div', { className: 'bloco-avisos', role: 'status' })
       const seletor = (rotulo, chave, de, ate) => el('label', {}, `${rotulo} `, el('select', { onchange: (e) => mudar({ [chave]: Number(e.target.value) }, 'horario') }, horas(de, ate, f[chave])))
       const faixa = el('div', { className: 'faixa-de-horas', hidden: f.sempre }, seletor('Das', 'das', 0, 23), seletor('às', 'ate', 1, 24))
       const escolher = (sempre) => {
@@ -191,7 +209,7 @@ export const tela = {
       }
       const b = bloco({
         titulo: 'Quando',
-        ajuda: `Vale o relógio do servidor, que agora marca ${atual.agora?.slice(11, 16) ?? '--:--'}. Fora do horário ele fica calado.`,
+        ajuda: `Vale o relógio do servidor, que agora marca ${relogio(atual.fuso)}. Fora do horário ele fica calado.`,
         filhos: [
           opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Sempre', marcada: f.sempre, aoMudar: () => escolher(true) }),
           opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Só em um horário', marcada: !f.sempre, aoMudar: () => escolher(false) }),
@@ -199,14 +217,18 @@ export const tela = {
           nota,
         ],
       })
-      blocos.horario = { erro: b.erro, focar: () => faixa.querySelector('select').focus(), avisos: () => (nota.textContent = notaDoHorario(paraEnvio(f).horario)) }
+      blocos.horario = { erro: b.erro, focar: () => faixa.querySelector('select').focus(), avisos() {
+        const { horario } = paraEnvio(f)
+        const frase = notaDoHorario(horario)
+        if (nota.textContent !== frase) nota.replaceChildren(...(frase ? [horasDe(horario).length ? el('p', { className: 'nota' }, frase) : aviso(frase)] : []))
+      } }
       return b.no
     }
 
     /** Os liberados e os que o agente já tem sem estarem liberados: estes continuam marcados, para o dono ver e tirar. */
     function opcoesDeDestino() {
       const liberados = new Map((destinos ?? []).map((d) => [d.jid, d]))
-      const gravados = itens(agente?.destinos)
+      const gravados = [...new Set([...itens(agente?.destinos), ...f.destinos])]
       const conta = paraJid(String(atual.conexao.conta ?? '').replace(/:\d+@/, '@'))
       const todos = [...gravados.map((valor) => ({ valor, jid: paraJid(valor) })), ...[...liberados.keys()].filter((jid) => !gravados.some((g) => paraJid(g) === jid)).map((jid) => ({ valor: jid, jid }))]
       const marcados = new Set(f.destinos.map(paraJid))
@@ -215,6 +237,7 @@ export const tela = {
         return {
           valor,
           marcado: marcados.has(jid),
+          eu: jid === conta,
           rotulo: nome || mostrarEndereco(jid).replace(/^./, (x) => x.toLocaleUpperCase('pt-BR')),
           texto: [nome && mostrarEndereco(jid), destinos && !liberados.has(jid) && 'não está liberado no servidor'].filter(Boolean).join(', '),
         }
@@ -223,14 +246,22 @@ export const tela = {
 
     function blocoDestinos() {
       const lista = opcoesDeDestino()
-      const lugar = el('div', { className: 'bloco-avisos' })
+      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
       const temAjustes = !!document.querySelector('#areas a[href="#/ajustes"]')
-      const onde = el('p', { className: 'nota' }, lista.length ? 'Para usar outro lugar, libere antes ' : 'Nenhum lugar liberado ainda. Libere ', temAjustes ? [el('a', { href: '#/ajustes' }, 'em Ajustes'), ' ou '] : '', 'pelo chat com você mesmo: "agente, libera o meu número".')
+      const onde = el('p', { className: 'nota' }, lista.length ? 'Para usar outro lugar, libere antes ' : 'Nenhum lugar liberado ainda. Libere ', temAjustes ? [el('a', { href: '#/ajustes' }, 'em Ajustes'), ' ou '] : '', `pelo chat com você mesmo: "agente, libera ${lista.some((d) => d.eu) ? 'o grupo tal' : 'o meu número'}".`)
       const b = bloco({
         titulo: 'Para onde ele avisa',
         ajuda: 'Além de falar com o contato, ele pode escrever nestes lugares: um pedido novo, um recado, uma dúvida que só você resolve.',
         filhos: [
-          !destinos && aviso('Não deu para ler os lugares liberados. Recarregue a página para ver todos.'),
+          !destinos && aviso('Não deu para ler os lugares liberados: podem faltar opções aqui.'),
+          !destinos && botao('Tentar de novo', async () => {
+            await lerDestinos()
+            if (fechada) return
+            const novo = blocoDestinos()
+            b.no.replaceWith(novo)
+            focar(novo)
+            mostrarAvisos()
+          }, { ocupado: 'Tentando…' }),
           lista.map((d) =>
             opcao({
               rotulo: d.rotulo,
@@ -244,11 +275,9 @@ export const tela = {
           ),
           onde,
           lugar,
-          opcao({ rotulo: 'Só observar', texto: 'Ele lê as conversas e avisa nos lugares marcados acima. Nunca responde ao contato.', marcada: f.silencioso, aoMudar: (silencioso) => mudar({ silencioso }, 'silencioso') }),
         ],
       })
-      blocos.destinos = { erro: b.erro, no: b.no, lugar }
-      blocos.silencioso = { erro: b.erro, no: b.no, lugar }
+      blocos.destinos = { erro: b.erro, lugar }
       return b.no
     }
 
@@ -263,17 +292,17 @@ export const tela = {
         ajuda: 'Quanto ele pensa antes de responder. Mais esforço é mais lento e mais caro.',
         controle: el('select', { onchange: (e) => mudar({ esforco: e.target.value }, 'esforco') }, ESFORCOS.map(([valor, rotulo]) => el('option', { value: valor, selected: valor === f.esforco }, rotulo))),
       })
-      const lugar = el('div', { className: 'bloco-avisos' })
+      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
       const no = el(
         'details',
         { className: 'bloco-agente avancado', open: aberto },
         el('summary', {}, el('h2', {}, 'Modelo e ferramentas'), icone('seta')),
-        el('div', { className: 'avancado-corpo' }, modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Ferramentas e entrega de arquivos ainda não se mudam nesta tela. Peça no chat com você mesmo ou ao Claude.')),
+        el('div', { className: 'avancado-corpo' }, modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Esta tela só mostra as ferramentas e a entrega de arquivos deste agente. Para mudar, peça no chat com você mesmo ou ao Claude.')),
       )
       const abrir = () => (no.open = true)
       blocos.modelo = { erro: (t) => (t && abrir(), modelo.erro(t)), focar: () => modelo.controle.focus() }
       blocos.esforco = { erro: (t) => (t && abrir(), esforco.erro(t)), focar: () => esforco.controle.focus() }
-      blocos.ferramentas = { erro() {}, no, lugar, abrir }
+      blocos.ferramentas = { erro() {}, lugar }
       return no
     }
 
@@ -285,18 +314,28 @@ export const tela = {
       return el('div', { className: 'bloco-agente' }, el('div', { className: 'bloco-corpo' }, pedir))
     }
 
+    /** Só mexe no que mudou: região viva redesenhada a cada tecla seria lida de novo a cada tecla. */
+    function avisar(lugar, frases) {
+      const agora = JSON.stringify(frases)
+      if (lugar.frases === agora) return
+      lugar.frases = agora
+      lugar.replaceChildren(...frases.map((x) => aviso(x)))
+    }
+
     /** Os avisos do servidor são sobre o que está gravado: com o campo mexido, já não valem. */
     function mostrarAvisos() {
       blocos.contatos?.avisos()
       blocos.horario?.avisos()
       const mexidos = agente ? mudancas(agente, f) : {}
       const vale = (c) => !(c in mexidos) && !(c === 'silencioso' && 'destinos' in mexidos)
-      const porLugar = new Map([blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
+      const porLugar = new Map([blocos.silencioso, blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
+      if (f.silencioso && !f.destinos.length) porLugar.get(blocos.silencioso?.lugar)?.push('Sem um lugar marcado em "Para onde ele avisa", ele não responde ao contato nem avisa ninguém.')
       for (const texto of agente?.avisos ?? []) {
         const c = campoDoAviso(texto)
-        if (!c || vale(c)) porLugar.get((blocos[c] ?? blocos.destinos)?.lugar)?.push(aviso(lerAviso(texto)))
+        if (c === 'silencioso' && !f.destinos.length) continue // já dito acima, com as palavras da tela
+        if (!c || vale(c)) porLugar.get((blocos[c] ?? blocos.destinos)?.lugar)?.push(lerAviso(texto))
       }
-      for (const [lugar, nos] of porLugar) lugar.replaceChildren(...nos)
+      for (const [lugar, frases] of porLugar) avisar(lugar, frases)
     }
 
     // ---- Desenho ----
@@ -305,24 +344,27 @@ export const tela = {
       titulo.textContent = agente?.nome ?? 'Novo agente'
       if (!agente) return trocar(topo, el('p', { className: 'nota' }, 'Ele nasce desligado: só começa depois que você ligar.'))
       ligador = chaveDoAgente({
-        rotulo: agente.silencioso ? 'Observar sozinho' : 'Responder sozinho',
+        rotulo: 'Responder sozinho', // `rotular` acerta
         texto: 'Vale na hora, sem precisar salvar.',
         agente: () => agente,
         estado: () => atual,
         outraLuz: sujo,
-        ressalva: () => (sujo() ? 'Você tem alterações não salvas: até salvar, vale o que estava gravado.' : ''),
-        aoSalvar(novo) {
-          receber(novo)
-          mostrarAvisos()
-          semAutonomo()
-        },
+        ressalva: () => [...disputas(agente).map(fraseDe), sujo() && 'Você tem alterações não salvas: até salvar, vale o que estava gravado.'].filter(Boolean).join(' '),
+        aoSalvar: receberComMudancas,
         aoSumir: sumiu,
       })
       trocar(topo, ligador.no, notaAutonomo, ligador.lugar)
-      semAutonomo()
+      rotular()
     }
-    const notaAutonomo = el('p', { className: 'nota observacao' }, 'O modo autônomo está desligado: ligado ou não, este agente só age depois que você ligar os dois. ', el('a', { href: '#/autonomo' }, 'Ver o modo autônomo'))
-    const semAutonomo = () => (notaAutonomo.hidden = atual.modoAutonomo)
+    const falta = el('span')
+    const notaAutonomo = el('p', { className: 'nota observacao' }, falta, ' ', el('a', { href: '#/autonomo' }, 'Ver o modo autônomo'))
+    /** O que o alto da tela diz do agente gravado e do modo autônomo. */
+    function rotular() {
+      if (!agente || !ligador) return
+      ligador.no.querySelector('.chave-rotulo').textContent = agente.silencioso ? 'Observar sozinho' : 'Responder sozinho'
+      notaAutonomo.hidden = atual.modoAutonomo
+      falta.textContent = agente.ativo ? 'Ele está ligado, mas só age quando você ligar o modo autônomo.' : 'O modo autônomo também está desligado: para este agente agir, ligue os dois.'
+    }
 
     function desenhar() {
       const aberto = corpo.querySelector('details')?.open || (agente?.avisos ?? []).some((a) => campoDoAviso(a) === 'ferramentas')
@@ -341,6 +383,18 @@ export const tela = {
       mostrarSituacao()
     }
 
+    /** O agente mudou no servidor (a chave, o chat): entra o que veio de lá, e fica o que o dono mexeu aqui. */
+    function receberComMudancas(novo) {
+      const campos = (a) => JSON.stringify({ ...a, ativo: null, avisos: null })
+      const mudou = campos(agente) !== campos(novo)
+      if (mudou) f = juntar(agente, f, novo)
+      receber(novo)
+      if (mudou) desenhar()
+      mostrarAvisos()
+      mostrarSituacao()
+      rotular()
+    }
+
     /** O agente que o servidor devolveu, também na lista usada para achar sobreposição. */
     function receber(novo) {
       agente = novo
@@ -353,7 +407,7 @@ export const tela = {
       const primeiro = Object.keys(blocos).find((c) => erros[c])
       for (const [c, texto] of Object.entries(erros)) blocos[c]?.erro(texto)
       if (primeiro) blocos[primeiro].focar?.()
-      resposta.erro(primeiro ? 'Não salvei. Confira o campo marcado.' : Object.values(erros)[0])
+      resposta.erro(primeiro ? `Não salvei. Confira: ${new Intl.ListFormat('pt-BR').format(Object.keys(erros).map((c) => CHAMAR[c] ?? c))}.` : Object.values(erros)[0])
     }
 
     async function salvar() {
@@ -362,27 +416,47 @@ export const tela = {
       const erros = validar(f, !agente)
       if (Object.keys(erros).length) return mostrarErros(erros)
       if (!agente) return enviar('/api/agentes', 'POST', { nome: f.nome.trim(), ...paraEnvio(f) })
+      if (!Object.keys(mudancas(agente, f)).length) return resposta.certo('Já está tudo salvo.')
+      salvando = true
+      parar(true)
+      try {
+        await ligador.terminar()
+        ligador.limpar()
+        if (!agente || fechada) return
+        // O chat pode ter mudado este agente, ou ligado, desde que a tela abriu: a pergunta é sobre como ele está agora.
+        const novo = await lerAgente(agente.nome)
+        if (fechada) return
+        if (!novo) return sumiu()
+        receberComMudancas(novo)
+      } catch (e) {
+        return resposta.erro(e)
+      } finally {
+        salvando = false
+        parar(false)
+      }
       const mudou = mudancas(agente, f)
       if (!Object.keys(mudou).length) return resposta.certo('Já está tudo salvo.')
       const gravar = () => enviar(rotaDoAgente(agente.nome), 'PATCH', mudou)
       const tipo = pedeConfirmacao(agente, { ...agente, ...mudou })
       if (!tipo) return gravar()
-      perguntar(confirmarExposicao({ tipo, nome: agente.nome, texto: 'Ele está ligado: passa a valer assim que você salvar.', confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: () => gravar().finally(calar), aoCancelar: calar }))
+      perguntar(confirmarExposicao({ tipo, nome: agente.nome, texto: 'Ele está ligado: passa a valer assim que você salvar.', confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
     }
 
     async function enviar(caminho, metodo, dados) {
       const era = agente
       salvando = true
-      corpo.inert = true // o que fosse escrito durante o envio se perderia ao redesenhar
+      parar(true) // o que fosse escrito durante o envio se perderia ao redesenhar
       try {
         receber(await api(caminho, { metodo, corpo: dados }))
         if (fechada) return
+        calar()
         f = paraFormulario(agente)
         if (!era) {
           history.replaceState(null, '', enderecoDoAgente(agente.nome))
           desenharTopo()
         }
         desenhar()
+        rotular()
         const n = agente.avisos.length
         resposta.certo(`${era ? 'Salvo' : 'Agente criado. Ele está desligado: ligue quando quiser, no alto desta tela'}.${n ? ` ${plural(n, 'aviso', 'avisos')} para você ver.` : ''}`)
         if (!era) {
@@ -391,7 +465,8 @@ export const tela = {
         }
       } catch (e) {
         if (fechada) return
-        corpo.inert = false // senão o foco não entra no campo com erro
+        calar()
+        parar(false) // senão o foco não entra no campo com erro
         if (e.status === 404 && era) return sumiu()
         if (e.status === 409) return mostrarErros({ nome: e.message })
         const { campo: qual, texto } = e.status === 400 ? erroDoServidor(e.message) : {}
@@ -399,7 +474,7 @@ export const tela = {
         else resposta.erro(e)
       } finally {
         salvando = false
-        corpo.inert = false
+        parar(false)
       }
     }
 
@@ -409,28 +484,34 @@ export const tela = {
         await api(rotaDoAgente(nome), { metodo: 'DELETE' })
       } catch (e) {
         if (e.status !== 404) {
+          if (fechada) return
           calar()
           return resposta.erro(e)
         }
       }
+      if (fechada) return
       saindo = true
       location.hash = `#/agentes?${new URLSearchParams({ apagado: nome })}`
     }
 
     /** Apagado por outro lugar com a tela aberta: o que está escrito aqui ainda pode virar um agente de novo. */
     function sumiu() {
+      if (!agente) return
+      const perde = itens(agente.ferramentas).length ? ', sem as ferramentas' : ''
       f = { ...f, nome: agente.nome }
       agentes = agentes.filter((a) => a.nome !== agente.nome)
       agente = undefined
+      ligador = undefined
       calar()
       desenharTopo()
       desenhar()
-      resposta.erro('Este agente foi apagado por outro lugar. "Criar agente" o cria de novo.')
+      resposta.erro(`Este agente foi apagado por outro lugar. "Criar agente" o cria de novo, desligado${perde}.`)
+      focar(raiz)
     }
 
     // ---- Sair com mudança não salva ----
 
-    function segurar(destino) {
+    function segurar(sair) {
       const naTela = document.activeElement
       perguntar(
         confirmacao({
@@ -440,7 +521,7 @@ export const tela = {
           principal: false,
           aoConfirmar() {
             saindo = true
-            location.hash = destino
+            sair()
           },
           aoCancelar: calar,
         }),
@@ -454,15 +535,14 @@ export const tela = {
       const destino = e.target.closest?.('a[href^="#/"]')?.getAttribute('href')
       if (!destino || saindo || !sujo() || e.ctrlKey || e.metaKey || e.shiftKey) return
       e.preventDefault()
-      segurar(destino)
+      segurar(() => (location.hash = destino))
     }
     /** Botão de voltar do aparelho: o endereço já mudou. Põe o desta tela de volta, antes de a casca trocar de tela. */
     function aoMudarEndereco(e) {
       if (saindo || !sujo()) return
       e.stopImmediatePropagation()
-      const destino = location.hash
       history.pushState(null, '', endereco())
-      segurar(destino)
+      segurar(() => history.back()) // a entrada de trás é a do destino
     }
     const aoFechar = (e) => sujo() && !saindo && e.preventDefault()
     document.addEventListener('click', aoClicar, true)
@@ -471,8 +551,13 @@ export const tela = {
 
     // ---- Chegada dos dados ----
 
+    async function lerDestinos() {
+      const lido = await api('/api/destinos').catch(() => undefined)
+      if (lido) destinos = [...new Map([...lido.liberadosNoChat, ...lido.daConfiguracao].map((d) => [d.jid, d])).values()]
+    }
+
     async function carregar() {
-      const [lista, ajustes, liberados] = await Promise.allSettled([api('/api/agentes'), api('/api/ajustes'), api('/api/destinos')])
+      const [lista, ajustes] = await Promise.allSettled([api('/api/agentes'), api('/api/ajustes'), lerDestinos()])
       if (fechada) return
       if (lista.reason) return trocar(corpo, falha(lista.reason, carregar))
       agentes = lista.value.agentes
@@ -480,19 +565,34 @@ export const tela = {
       if (pedido !== undefined && !agente)
         return trocar(corpo, vazio({ titulo: 'Este agente não existe mais', texto: 'Ele foi apagado, ou o endereço está errado.', acao: el('a', { className: 'botao principal', href: '#/agentes' }, 'Ver os agentes') }))
       modeloPadrao = ajustes.value?.find((a) => a.chave === 'agentModel')?.valor ?? ''
-      if (liberados.value) destinos = [...new Map([...liberados.value.liberadosNoChat, ...liberados.value.daConfiguracao].map((d) => [d.jid, d])).values()]
       f = paraFormulario(agente)
+      const guardado = pegarRascunho()
+      if (guardado) f = agente ? juntar(agente, guardado, agente) : guardado
       pronto = true
       desenharTopo()
       desenhar()
+      if (guardado) resposta.certo('Trouxe de volta o que você tinha escrito e não salvou.')
     }
     void carregar()
 
+    /** A sessão pode vencer com o texto na tela, e a entrada toma o lugar dela: o que não foi salvo espera nesta aba. */
+    function guardarRascunho() {
+      if (!saindo && sujo()) sessionStorage.setItem(RASCUNHO, JSON.stringify({ nome: agente?.nome, f }))
+    }
+    function pegarRascunho() {
+      const lido = JSON.parse(sessionStorage.getItem(RASCUNHO) ?? 'null')
+      if (!lido || lido.nome !== pedido) return undefined
+      sessionStorage.removeItem(RASCUNHO)
+      return lido.f
+    }
+
     /** O chat e as sessões do Claude mudam o mesmo agente. Na volta à tela, se nada foi mexido aqui, mostra como está agora. */
     async function conferir() {
-      if (!agente || document.hidden || salvando || sujo() || pergunta.firstChild || ligador?.ocupado()) return
+      // Com o foco no formulário não redesenha: salvar e ligar releem o agente de qualquer jeito.
+      const ocupado = () => fechada || !agente || document.hidden || salvando || sujo() || pergunta.firstChild || ligador?.ocupado() || corpo.contains(document.activeElement) || seletor?.procurando()
+      if (ocupado()) return
       const { agentes: novos } = await api('/api/agentes').catch(() => ({}))
-      if (!novos || fechada || !agente || salvando || sujo() || pergunta.firstChild || ligador?.ocupado()) return
+      if (!novos || ocupado()) return
       const novo = novos.find((a) => a.nome === agente.nome)
       const igual = JSON.stringify(novo) === JSON.stringify(agente)
       agentes = novos
@@ -510,9 +610,10 @@ export const tela = {
     return {
       atualizar(novo) {
         atual = novo
-        semAutonomo()
+        rotular()
       },
       fechar() {
+        guardarRascunho()
         fechada = true
         document.removeEventListener('visibilitychange', voltou)
         document.removeEventListener('click', aoClicar, true)
