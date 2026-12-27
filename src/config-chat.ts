@@ -1048,6 +1048,7 @@ const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta 
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
+- Horário de atendimento dito pelo dono vai no campo horario (ex.: "8-18"), e não só nas instruções: é o campo que faz o agente ficar calado fora do horário.
 - Antes de ligar um agente, diga quem ele vai responder e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
 - Apagar não tem volta: antes de apagar um agente, diga qual é e espere o "sim" do dono, sempre, mesmo quando o pedido foi claro.
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
