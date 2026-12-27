@@ -14,7 +14,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, answerSetting, assistantMcp, changeSetting, settingQuestion, withoutKeys, withServerQuestion, withSettingQuestion, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { hideAccessCode, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -5465,4 +5465,273 @@ test('painel: /api/ferramentas mostra, libera e limita; o cabeçalho secreto ent
 
   const semPonte = await openPanel(t)
   assert.equal((await semPonte.ask('/api/ferramentas', { cookie: (await semPonte.enter()).cookie })).status, 404)
+})
+
+// ---- Ajustes gerais pelo chat de configuração ----
+
+const PENDE = /Isso afrouxa uma trava\..*não diga que já mudou/
+/** Banco novo, com os valores em uso à mão. */
+function settingHarness(cfg: Record<string, string> = {}) {
+  const s = openStore(':memory:')
+  for (const [chave, valor] of Object.entries(cfg)) writeSetting(s, chave, valor)
+  return { s, porDia: () => readSetting(s, 'agentPerDay'), pendente: () => !!s.setting('pendingSetting') }
+}
+const verAjustes = async (s: ReturnType<typeof openStore>) => configTools(s).find((t) => t.name === 'ver_ajustes')!.run({})
+
+test('ajuste pelo chat: apertar uma trava vale na hora, sem pergunta', () => {
+  const { s, porDia, pendente } = settingHarness()
+  assert.equal(changeSetting(s, 'agentPerDay', '50'), 'Ajuste "Respostas por dia" agora é 50. Vale a partir de já.')
+  assert.equal(porDia(), 50)
+  assert.equal(pendente(), false)
+  assert.equal(settingQuestion(s), undefined)
+  assert.equal(changeSetting(s, 'agentPerDay', '50'), 'Já está assim.')
+  assert.match(changeSetting(s, 'agentPauseMinutes', '90'), /agora é 90/, 'o que não é trava também vale na hora, para mais ou para menos')
+  s.close()
+})
+
+test('ajuste pelo chat: afrouxar uma trava não é aplicado; a pergunta do servidor diz o antes, o depois e o risco, uma vez só', () => {
+  const { s, porDia, pendente } = settingHarness()
+  assert.match(changeSetting(s, 'agentPerDay', '300'), PENDE)
+  assert.equal(porDia(), 200)
+  assert.equal(pendente(), true)
+  assert.equal(answerSetting(s, 'sim'), undefined, 'antes de o servidor perguntar, "sim" não aplica nada')
+  assert.equal(
+    settingQuestion(s),
+    'Você pediu para mudar "Respostas por dia" de 200 para 300. Mais mensagens automáticas por período: sobe o custo e o risco de banimento. Responda "sim" para valer.',
+  )
+  assert.equal(settingQuestion(s), undefined)
+  assert.equal(porDia(), 200)
+  s.close()
+})
+
+test('ajuste pelo chat: o sim aplica uma vez; o não, outra conversa e a demora não aplicam nada', () => {
+  const { s, porDia, pendente } = settingHarness()
+  const perguntar = (now?: number) => (changeSetting(s, 'agentPerDay', '300', now), settingQuestion(s, now))
+  perguntar()
+  assert.equal(dito(answerSetting(s, 'não')), 'Certo, não mudei nada.')
+  assert.deepEqual([porDia(), pendente()], [200, false])
+
+  perguntar()
+  assert.equal(answerSetting(s, 'sim, mas só amanhã'), undefined, 'não é um sim: segue para o assistente')
+  assert.equal(answerSetting(s, 'sim'), undefined, 'e a pergunta acabou')
+  assert.equal(porDia(), 200)
+
+  perguntar(0)
+  assert.equal(answerSetting(s, 'sim', undefined, 6 * 60_000), undefined, 'pergunta velha caduca')
+  assert.equal(porDia(), 200)
+
+  perguntar()
+  assert.equal(answerSetting(s, 'sim', 'outra-pergunta'), undefined)
+  assert.equal(pendente(), true, 'resposta a outra pergunta não gasta esta')
+  const feito = answerSetting(s, 'Sim!')
+  assert.equal(dito(feito), 'Feito: "Respostas por dia" agora é 300.')
+  assert.match(feito!.remember, /Respostas por dia" agora é 300/, 'o modelo lembra o que aconteceu')
+  assert.equal(porDia(), 300)
+  assert.equal(answerSetting(s, 'sim'), undefined)
+  s.close()
+})
+
+test('ajuste pelo chat: se o valor mudou depois da pergunta, o sim não vale', () => {
+  const { s, porDia } = settingHarness()
+  changeSetting(s, 'agentPerDay', '300')
+  settingQuestion(s)
+  writeSetting(s, 'agentPerDay', '20') // o dono apertou pelo painel nesse meio-tempo
+  assert.match(dito(answerSetting(s, 'sim')), /^Não mudei nada/)
+  assert.equal(porDia(), 20)
+  s.close()
+})
+
+test('ajuste pelo chat: segredo é recusado, e nenhuma saída o repete', async () => {
+  const { s } = settingHarness({ anthropicApiKey: 'segredo-de-teste-123' })
+  for (const chave of SETTING_KEYS.filter((k) => 'segredo' in SETTINGS[k])) {
+    const antes = s.setting(`cfg:${chave}`)
+    for (const valor of ['outro-segredo-456', '']) {
+      const out = changeSetting(s, chave, valor)
+      assert.match(out, /nada foi gravado.*painel.*`ajuste`.*histórico do WhatsApp/)
+      assert.ok(!out.includes('outro-segredo-456'))
+      assert.equal(s.setting(`cfg:${chave}`), antes)
+    }
+  }
+  const saida = await verAjustes(s)
+  assert.ok(!saida.includes('segredo-de-teste-123'))
+  const lista = JSON.parse(saida)
+  const de = (chave: string) => lista.find((a: { chave: string }) => a.chave === chave)
+  assert.deepEqual([de('anthropicApiKey').valor, de('ttsApiKey').valor, de('anthropicApiKey').mudaPeloChat], ['definido', 'não definido', false])
+  assert.deepEqual([de('agentPerDay').valor, de('agentPerDay').trava, de('agentPerDay').mudaPeloChat], ['200', true, true])
+  s.close()
+})
+
+test('ajuste pelo chat: chave da API colada na conversa não chega ao modelo, nem agora nem no histórico', async () => {
+  const chave = 'sk-ant-api03-ABCdef_123456-xyz'
+  const h = configHarness()
+  const ask = withoutKeys(async (turns) => (h.asked.push(turns), 'feito'))
+  const chat = configHarness({ ask })
+  await chat.say(`agente a chave da API é ${chave}`)
+  assert.equal(h.asked.length, 0, 'o servidor responde sozinho')
+  assert.match(chat.sent[0]!.text, /não gravei a chave.*histórico do WhatsApp/)
+  await chat.say('agora lista os agentes')
+  assert.equal(h.asked.length, 1)
+  assert.match(h.asked[0]![0]!.content, /chave escondida pelo servidor/)
+  assert.ok(!JSON.stringify([h.asked, chat.sent]).includes('ABCdef'))
+  await chat.say('cria o agente risk-management-atendimento')
+  assert.equal(h.asked.length, 2, 'nome comum com "sk-" no meio não é chave')
+})
+
+test('ajuste pelo chat: o que só vale na subida, o que é caminho e o que não existe são recusados', async () => {
+  const { s } = settingHarness({ whisperModel: '/dono/modelo.bin', ttsVoice: '/dono/eu.ovsvoice' })
+  const antes = s.settingsLike('')
+  for (const chave of ['dataDir', 'port', 'host', 'httpToken', 'logLevel', 'claudeBin', 'whisperBin', 'ttsStart', 'agentMcpConfig', 'mediaDir'])
+    assert.equal(changeSetting(s, chave, 'x'), 'Esse só muda no ambiente, e o servidor precisa reiniciar.', chave)
+  for (const [chave, valor] of [['whisperModel', '/etc/passwd'], ['whisperModel', ''], ['ttsVoice', '/dono/outra.ovsvoice']] as const)
+    assert.match(changeSetting(s, chave, valor), /caminho de arquivo: muda no ambiente ou pelo comando `ajuste`/)
+  for (const chave of ['naoExiste', 'toString', '__proto__']) assert.match(changeSetting(s, chave, 'x'), /^Não existe o ajuste/)
+  assert.deepEqual(s.settingsLike(''), antes)
+  const saida = await verAjustes(s)
+  assert.ok(!saida.includes('/dono/'))
+  assert.deepEqual(JSON.parse(saida).find((a: { chave: string }) => a.chave === 'dataDir'), { chave: 'dataDir', soNaSubida: true }, 'só o nome')
+  s.close()
+})
+
+test('ajuste pelo chat: valor inválido devolve a frase do registro e nada muda', () => {
+  const { s, porDia, pendente } = settingHarness()
+  for (const ruim of ['0', 'muito', '-3', '2,5']) assert.match(changeSetting(s, 'agentPerDay', ruim), /precisa ser um número inteiro maior que zero/)
+  assert.match(changeSetting(s, 'painelUrl', 'http://aberto.exemplo'), /precisa ser https/)
+  assert.match(changeSetting(s, 'agentEngine', 'gpt'), /"api" ou "claude"/)
+  assert.deepEqual([porDia(), pendente(), s.settingsLike('cfg:').length], [200, false, 0])
+  s.close()
+})
+
+test('ajuste pelo chat: uma pergunta do servidor por vez, sobre destino ou sobre ajuste', async () => {
+  const { s, wire, sent } = targetHarness()
+  changeSetting(s, 'agentPerDay', '300')
+  await findTarget(s, wire, 'família')
+  assert.equal(s.setting('pendingSetting'), '')
+  assert.match(dito(withServerQuestion(s, 'ok', true)), /^ok\n\nAchei o grupo/)
+  changeSetting(s, 'agentPerDay', '300')
+  assert.equal(s.setting('pendingTarget'), '')
+  assert.equal(await answerTarget(s, wire, 'sim'), undefined)
+  assert.equal(sent.length, 0)
+  const pergunta = withServerQuestion(s, 'ok', true) as { say: string; remember: string; asks: string }
+  assert.match(pergunta.say, /^ok\n\nVocê pediu para mudar/)
+  assert.equal(pergunta.remember, 'ok\n\n(o servidor perguntou ao dono se confirma a mudança de ajuste)')
+  assert.equal(pergunta.asks, JSON.parse(s.setting('pendingSetting')!).id)
+  assert.equal(withServerQuestion(s, 'ok', false), 'ok')
+
+  // Dois afrouxamentos na mesma resposta: o que ficou para trás é dito, não some.
+  answerSetting(s, 'não')
+  changeSetting(s, 'agentPerDay', '300')
+  assert.match(changeSetting(s, 'maxPerMinute', '9'), /a mudança de "Respostas por dia" foi deixada de lado/)
+  assert.match(settingQuestion(s)!, /"Envios por minuto" de 5 para 9/)
+  // E um pedido novo para o mesmo ajuste substitui o que esperava.
+  changeSetting(s, 'maxPerMinute', '3')
+  assert.equal(answerSetting(s, 'sim'), undefined)
+  assert.equal(readSetting(s, 'maxPerMinute'), 3)
+  s.close()
+})
+
+test('ajuste pelo chat: em toda trava, só o que afrouxa pede confirmação; voltar ao padrão conta como mudança', () => {
+  const A = '5511900000001'
+  const B = '5511900000002'
+  const casos: [chave: string, antes: string, depois: string, pede: boolean][] = [
+    ['allowlist', `${A},${B}`, A, false],
+    ['allowlist', A, `+55 11 90000-0001`, false], // o mesmo número, escrito de outro jeito
+    ['allowlist', A, `${A},${B}`, true],
+    ['allowlist', A, B, true],
+    ['allowlist', A, '', true], // vazia: os agentes deixam de ser limitados por ela
+    ['allowlist', A, ' , ', true],
+    ['agentTargets', `${A},1@g.us`, '1@g.us', false],
+    ['agentTargets', A, '', false],
+    ['agentTargets', A, `${A},1@g.us`, true],
+    ['agentEnabled', 'on', 'desligado', false],
+    ['agentEnabled', 'off', 'ligado', true],
+    ['maxPerMinute', '3', '', true], // o padrão é 5
+    ['maxPerMinute', '9', '', false],
+    ['agentPerChatHour', '10', '11', true],
+    ['agentPerChatHour', '10', '9', false],
+    ['agentPerDay', '200', '201', true],
+    ['painelUrl', '', 'https://maquina.rede.ts.net', true],
+    ['painelUrl', 'https://maquina.rede.ts.net', '', true],
+  ]
+  assert.deepEqual(new Set(casos.map(([c]) => c)), new Set(SETTING_KEYS.filter((k) => 'trava' in SETTINGS[k])), 'toda trava do registro está aqui')
+  for (const [chave, antes, depois, pede] of casos) {
+    const { s, pendente } = settingHarness({ [chave]: antes })
+    const gravado = s.setting(`cfg:${chave}`)
+    const out = changeSetting(s, chave, depois)
+    assert.deepEqual([PENDE.test(out), pendente()], [pede, pede], `${chave}: ${antes} -> ${depois}: ${out}`)
+    if (pede) {
+      assert.equal(s.setting(`cfg:${chave}`), gravado)
+      assert.match(settingQuestion(s)!, /^Você pediu para mudar ".+" de .+ para .+\. .{20,} Responda "sim" para valer\.$/)
+      assert.match(dito(answerSetting(s, 'sim')), /^Feito:/)
+      assert.notEqual(s.setting(`cfg:${chave}`), gravado)
+    }
+    s.close()
+  }
+})
+
+test('ajuste pelo chat: ligar e desligar entende a palavra; um texto qualquer não desliga por engano', () => {
+  const { s } = settingHarness({ agentEnabled: 'on' })
+  for (const ligado of ['on', 'ligado', 'true', 'sim']) assert.equal(changeSetting(s, 'agentEnabled', ligado), 'Já está assim.')
+  assert.match(changeSetting(s, 'agentEnabled', 'talvez'), /use "on" ou "off"/)
+  assert.equal(readSetting(s, 'agentEnabled'), true)
+  assert.match(changeSetting(s, 'agentEnabled', 'off'), /agora é desligado.*este chat também para de responder/)
+  assert.equal(readSetting(s, 'agentEnabled'), false)
+  s.close()
+})
+
+test('ajuste pelo chat: o servidor de voz não muda com chave guardada ou arquivo de voz, nem aceita senha no endereço', async () => {
+  const { s } = settingHarness({ ttsUrl: 'http://dono:senha-da-voz@voz.casa:3900', ttsApiKey: 'chave-da-voz' })
+  assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), /chave guardada seria enviada.*painel ou pelo comando/)
+  assert.equal(changeSetting(s, 'ttsUrl', 'http://voz.casa:3900/'), 'Já está assim.')
+  assert.ok(!(await verAjustes(s)).includes('senha-da-voz'))
+  const comSenha = changeSetting(s, 'ttsUrl', 'http://eu:outra-senha@voz.casa:3900')
+  assert.match(comSenha, /usuário e senha não entra pelo chat/)
+  assert.ok(!comSenha.includes('outra-senha'))
+  assert.equal(readSetting(s, 'ttsUrl'), 'http://dono:senha-da-voz@voz.casa:3900')
+  resetSetting(s, 'ttsApiKey')
+  writeSetting(s, 'ttsVoice', '/dono/eu.ovsvoice')
+  assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), /arquivo de voz em uso seria enviado/)
+  writeSetting(s, 'ttsVoice', 'Minha Voz')
+  assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), /agora é http:\/\/outra\.casa/)
+  s.close()
+})
+
+test('ajuste pelo chat: da pergunta ao sim pela conversa, sem chamar o modelo de novo; antes do sim, nada muda', async () => {
+  const { s, porDia } = settingHarness()
+  const { wire } = targetHarness()
+  const mudar = configTools(s).find((t) => t.name === 'mudar_ajuste')!
+  const h: ReturnType<typeof configHarness> = configHarness({
+    ask: async (turns) => {
+      h.asked.push(turns.map((t) => ({ ...t })))
+      if (h.asked.length === 1) await mudar.run({ chave: 'agentPerDay', valor: '300' })
+      return withSettingQuestion(s, 'A pergunta vem a seguir.')
+    },
+    intercept: async (text, token) => (await answerTarget(s, wire, text, token)) ?? answerSetting(s, text, token),
+  })
+  await h.say('agente aumenta o limite por dia para 300')
+  assert.match(h.sent[0]!.text, /A pergunta vem a seguir\.\n\nVocê pediu para mudar "Respostas por dia" de 200 para 300\./)
+  assert.equal(porDia(), 200)
+  h.advance(2_000)
+  await h.say('sim')
+  assert.equal(porDia(), 300)
+  assert.equal(h.asked.length, 1, 'o sim não passa pelo modelo')
+  assert.equal(h.sent[1]!.text, `${BOT_PREFIX}Feito: "Respostas por dia" agora é 300.`)
+  await h.say('mudou?')
+  const historico = JSON.stringify(h.asked[1])
+  assert.match(historico, /agora é 300/)
+  assert.doesNotMatch(historico, /confirmação do destino/)
+})
+
+test('ajuste pelo chat: nenhuma tool MCP nem agente alcança a mudança de ajuste', () => {
+  for (const file of ['tools.ts', 'agent.ts'])
+    assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'src', file), 'utf8'), /mudar_ajuste|changeSetting|answerSetting|writeSetting|saveSettings/, file)
+})
+
+test('claude -p sem tools: o assistente sabe que ali não muda ajuste, e a resposta estruturada não tem campo para isso', () => {
+  const s = openStore(':memory:')
+  applyConfig({ resposta: 'ok', mudar_ajuste: { chave: 'agentPerDay', valor: '300' }, ajustes: { agentPerDay: 300 } }, s)
+  assert.equal(readSetting(s, 'agentPerDay'), 200)
+  assert.equal(s.setting('pendingSetting'), undefined)
+  assert.doesNotMatch(agentWarnings({ destinos: '5511977770000' }, { engine: 'claude', tools: [], targets: [] }).join(), /reiniciar/, 'destino liberado vale na hora')
+  assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'claude-cli.ts'), 'utf8'), /neste modo do servidor o chat não muda ajustes/)
+  s.close()
 })
