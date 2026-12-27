@@ -3,8 +3,8 @@
 import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
-import { agendaDaTela, seletorDeContatos } from './agente-contatos.js'
-import { calados, campoDoAviso, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
+import { calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
 import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
@@ -120,7 +120,7 @@ export const tela = {
       const este = { ...como, ativo: true }
       const lista = agentes.some((a) => a.nome === este.nome) ? agentes.map((a) => (a.nome === este.nome ? este : a)) : [...agentes, este]
       const dele = (d) => d.nome === este.nome
-      return [...sobreposicoes(lista, agenda.gemeos).filter(dele).map((d) => fraseDaSobreposicao(d, nomes(d.contatos))), ...calados(lista).filter(dele).map((d) => fraseDoCalado(d, nomes(d.contatos)))]
+      return [...sobreposicoes(lista, agenda.gemeos).filter(dele).map((d) => fraseDaSobreposicao(d, nomes(d.contatos))), ...calados(lista, agenda.gemeos).filter(dele).map((d) => fraseDoCalado(d, nomes(d.contatos)))]
     }
 
     /** Um bloco que abre e fecha. No celular a edição começa toda fechada: o agente inteiro cabe na tela, um valor por linha. */
@@ -159,6 +159,8 @@ export const tela = {
           },
         }),
       })
+      conta.id = `${c.controle.id}-conta`
+      c.controle.setAttribute('aria-describedby', `${c.controle.getAttribute('aria-describedby')} ${conta.id}`)
       contar()
       const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
       const escolher = el('button', { type: 'button', className: 'botao discreto', onclick: () => (blocos.destinos.abrir(), blocos.destinos.focar()) }, 'Escolher onde ele avisa')
@@ -184,7 +186,7 @@ export const tela = {
 
     function blocoContatos() {
       const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
-      seletor = seletorDeContatos({ contatos: () => f.contatos, agenda, aoMudar: (contatos) => mudar({ contatos }, 'contatos') })
+      seletor = seletorDeContatos({ contatos: () => f.contatos, agenda, aoMudar: (contatos) => mudar({ contatos }, 'contatos'), aoDigitar: () => blocos.contatos?.erro('') })
       const escolher = (todos) => {
         seletor.no.hidden = todos
         mudar({ todos }, 'contatos')
@@ -209,7 +211,7 @@ export const tela = {
           avisar(lugar, frases)
         },
       }
-      void agenda.conhecer(f.contatos).then(() => {
+      void agenda.conhecer(f.contatos.length > POUCOS ? f.contatos.filter((c) => c.endsWith('@lid')) : f.contatos).then(() => {
         if (fechada || !seletor.no.isConnected || seletor.no.contains(document.activeElement)) return
         seletor.desenhar()
         blocos.contatos.avisos()
@@ -376,6 +378,10 @@ export const tela = {
         estado: () => atual,
         outraLuz: sujo,
         ressalva: () => [...disputas(agente), sujo() && 'Você tem alterações não salvas: até salvar, vale o que estava gravado.'].filter(Boolean).join(' '),
+        disputado: () => sobreposicoes(agentes, agenda.gemeos).some((d) => d.nome === agente?.nome),
+        // Reler pode redesenhar o formulário: o que fosse digitado nesse meio-tempo cairia no vazio.
+        aoComecar: () => (corpo.inert = true),
+        aoTerminar: () => (corpo.inert = salvando || !!pergunta.firstChild),
         aoSalvar: receberComMudancas,
         aoSumir: sumiu,
       })
@@ -436,13 +442,24 @@ export const tela = {
       resposta.erro(primeiro ? `Não salvei. Confira: ${new Intl.ListFormat('pt-BR').format(Object.keys(erros).map((c) => CHAMAR[c] ?? c))}.` : Object.values(erros)[0])
     }
 
-    async function salvar() {
+    /** Número escrito na busca e não acrescentado: o dono acha que pôs. */
+    const pendente = () => (pronto && !f.todos && numerosDigitados(seletor.procurando()).length ? seletor.procurando() : '')
+
+    /** `gravacao`: a que está correndo, para quem quer sair esperar o fim dela. */
+    let gravacao
+    function salvar() {
+      return (gravacao = salvarAgora())
+    }
+
+    async function salvarAgora() {
       if (salvando || !pronto) return
       resposta.limpar()
       const erros = validar(f, !agente)
+      if (pendente()) erros.contatos = `Falta acrescentar ${pendente()} à lista. Se não é para entrar, apague da busca.`
       if (Object.keys(erros).length) return mostrarErros(erros)
       if (!agente) return enviar('/api/agentes', 'POST', { nome: f.nome.trim(), ...paraEnvio(f) })
       if (!Object.keys(mudancas(agente, f)).length) return resposta.certo('Já está tudo salvo.')
+      let conflito = []
       salvando = true
       parar(true)
       try {
@@ -453,6 +470,7 @@ export const tela = {
         const novo = await lerAgente(agente.nome)
         if (fechada) return
         if (!novo) return sumiu()
+        conflito = conflitos(agente, f, novo).map((c) => CHAMAR[c] ?? 'o que ele faz com cada conversa')
         receberComMudancas(novo)
       } catch (e) {
         return resposta.erro(e)
@@ -462,10 +480,12 @@ export const tela = {
       }
       const mudou = mudancas(agente, f)
       if (!Object.keys(mudou).length) return resposta.certo('Já está tudo salvo.')
-      const gravar = () => enviar(rotaDoAgente(agente.nome), 'PATCH', mudou)
+      const gravar = () => (gravacao = enviar(rotaDoAgente(agente.nome), 'PATCH', mudou))
       const tipo = pedeConfirmacao(agente, { ...agente, ...mudou })
-      if (!tipo) return gravar()
-      perguntar(confirmarExposicao({ tipo, nome: agente.nome, texto: 'Ele está ligado: passa a valer assim que você salvar.', confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      const mudouLa = conflito.length ? `Enquanto você editava, isto mudou por outro lugar: ${new Intl.ListFormat('pt-BR').format(conflito)}. Salvar troca pelo que está nesta tela.` : ''
+      if (!tipo && !mudouLa) return gravar()
+      if (!tipo) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      perguntar(confirmarExposicao({ tipo, nome: agente.nome, texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
     }
 
     async function enviar(caminho, metodo, dados) {
@@ -538,6 +558,14 @@ export const tela = {
     // ---- Sair com mudança não salva ----
 
     function segurar(sair) {
+      // A gravação já partiu: "o que você mudou se perde" seria mentira. Espera o fim dela e só pergunta se sobrou algo.
+      if (salvando)
+        return void gravacao.finally(() => {
+          if (fechada || pergunta.firstChild) return
+          if (sujo()) return segurar(sair)
+          saindo = true
+          sair()
+        })
       const naTela = document.activeElement
       perguntar(
         confirmacao({
@@ -559,13 +587,13 @@ export const tela = {
     /** Clique em ligação do painel: pergunta antes de o endereço mudar. */
     function aoClicar(e) {
       const destino = e.target.closest?.('a[href^="#/"]')?.getAttribute('href')
-      if (!destino || saindo || !sujo() || e.ctrlKey || e.metaKey || e.shiftKey) return
+      if (!destino || saindo || !(sujo() || pendente()) || e.ctrlKey || e.metaKey || e.shiftKey) return
       e.preventDefault()
       segurar(() => (location.hash = destino))
     }
     /** Botão de voltar do aparelho: o endereço já mudou. Põe o desta tela de volta, antes de a casca trocar de tela. */
     function aoMudarEndereco(e) {
-      if (saindo || !sujo()) return
+      if (saindo || !(sujo() || pendente())) return
       e.stopImmediatePropagation()
       history.pushState(null, '', endereco())
       segurar(() => history.back()) // a entrada de trás é a do destino
@@ -593,7 +621,7 @@ export const tela = {
       modeloPadrao = ajustes.value?.find((a) => a.chave === 'agentModel')?.valor ?? ''
       f = paraFormulario(agente)
       const guardado = pegarRascunho()
-      if (guardado) f = agente ? juntar(agente, guardado, agente) : guardado
+      if (guardado) f = agente ? juntar(guardado.base, guardado.f, agente) : guardado.f
       pronto = true
       desenharTopo()
       desenhar()
@@ -603,13 +631,13 @@ export const tela = {
 
     /** A sessão pode vencer com o texto na tela, e a entrada toma o lugar dela: o que não foi salvo espera nesta aba. */
     function guardarRascunho() {
-      if (!saindo && sujo()) sessionStorage.setItem(RASCUNHO, JSON.stringify({ nome: agente?.nome, f }))
+      if (!saindo && sujo()) sessionStorage.setItem(RASCUNHO, JSON.stringify({ nome: agente?.nome, base: agente, f }))
     }
     function pegarRascunho() {
       const lido = JSON.parse(sessionStorage.getItem(RASCUNHO) ?? 'null')
       if (!lido || lido.nome !== pedido) return undefined
       sessionStorage.removeItem(RASCUNHO)
-      return lido.f
+      return lido
     }
 
     /** O chat e as sessões do Claude mudam o mesmo agente. Na volta à tela, se nada foi mexido aqui, mostra como está agora. */

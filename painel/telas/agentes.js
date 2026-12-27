@@ -52,7 +52,7 @@ export const tela = {
     const nomes = (contatos) => contatos.map((c) => agenda.descrever(c).nome)
     const disputasDe = (nome, lista = agentes) => [
       ...sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDaSobreposicao(d, nomes(d.contatos), true)),
-      ...calados(lista).filter((d) => d.nome === nome).map((d) => fraseDoCalado(d, nomes(d.contatos))),
+      ...calados(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDoCalado(d, nomes(d.contatos))),
     ]
     /** Um ou dois contatos aparecem pelo nome. */
     const dizer = (a) => resumo(a, { nomes: itens(a.contatos).length <= 2 ? nomes(itens(a.contatos)) : [], hora: horaDoServidor(atual.fuso) })
@@ -66,6 +66,7 @@ export const tela = {
         estado: () => atual,
         outraLuz: avisaNoTopo,
         ressalva: () => disputasDe(nome, agentes.map((x) => (x.nome === nome ? { ...x, ativo: true } : x))).join(' '),
+        disputado: () => sobreposicoes(agentes, agenda.gemeos).some((d) => d.nome === nome),
         aoComecar() {
           pedido++ // uma lista pedida antes desta mudança chegaria velha
           resposta.limpar()
@@ -73,7 +74,7 @@ export const tela = {
         },
         aoTerminar() {
           pedido++
-          if (descartado) void carregar()
+          if (descartado) void carregar(true)
         },
         aoSalvar(novo) {
           agentes = agentes.map((x) => (x.nome === nome ? novo : x))
@@ -82,7 +83,8 @@ export const tela = {
         },
         aoSumir() {
           resposta.erro(`O agente "${nome}" não existe mais: foi apagado por outro lugar.`)
-          void carregar(true)
+          agentes = agentes.filter((a) => a.nome !== nome)
+          descartado = true // `aoTerminar` relê
         },
       })
       linhas.push(controle)

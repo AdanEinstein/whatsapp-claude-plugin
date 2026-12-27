@@ -69,14 +69,15 @@ export const horaDoServidor = (fuso) => parseInt(relogio(fuso))
 export const relogio = (fuso) => new Date().toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' })
 
 /** Quando a mudança começa a valer: agente ligado não age sem o modo autônomo, sem WhatsApp nem fora do horário. */
-export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, fuso }) {
+export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, fuso }, disputado) {
   if (!ativo) return 'Desligado. Ele parou agora.'
   const age = silencioso ? 'observa' : 'responde'
   if (!modoAutonomo) return `Ligado. Ele só ${age} quando você ligar o modo autônomo.`
   if (conexao.status !== 'conectado') return `Ligado. Ele só ${age} quando o WhatsApp conectar.`
   const horas = horasDe(horario)
-  if (horas.length && !horas.includes(horaDoServidor(fuso))) return `Ligado. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
-  return `Ligado. Ele já ${age}.`
+  if (!horas.length) return 'Ligado, mas sem hora nenhuma para atender.'
+  if (!horas.includes(horaDoServidor(fuso))) return `Ligado. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
+  return disputado ? 'Ligado.' : `Ligado. Ele já ${age}.` // o aviso ao lado diz quem age no lugar dele
 }
 
 /**
@@ -84,9 +85,10 @@ export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, 
  * `agente()` e `estado()`: os de agora. `aoSalvar(agente)`: o que o servidor devolveu. `aoSumir()`: ele não existe mais.
  * `aoReler(agente)`: antes de ligar, a tela relê o agente, porque o chat pode ter mudado quem ele atende; o padrão é
  * `aoSalvar`. `outraLuz()`: já há um botão ou linha âmbar na tela. `ressalva()`: frase a mais na pergunta.
+ * `disputado()`: há agente mais antigo com os mesmos contatos.
  * Devolve `{ no, lugar, ocupado(), terminar(), limpar() }`; `terminar` espera a gravação que estiver correndo.
  */
-export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '' }) {
+export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '', disputado = () => false }) {
   const resposta = recado()
   const pergunta = el('div')
   let correndo // a promessa da gravação, ou da releitura antes dela
@@ -112,7 +114,7 @@ export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () =>
   async function enviar(ativo) {
     const novo = await api(rotaDoAgente(agente().nome), { metodo: 'PATCH', corpo: { ativo } })
     aoSalvar(novo)
-    resposta.certo(efeito(novo, estado()))
+    resposta.certo(efeito(novo, estado(), disputado()))
   }
   const gravar = (ativo) => correr(() => enviar(ativo))
 
@@ -154,7 +156,10 @@ export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () =>
         await gravar(true)
         fechar()
       },
-      aoCancelar: fechar,
+      aoCancelar() {
+        fechar()
+        aoTerminar()
+      },
     })
     pergunta.replaceChildren(no)
     focar(no)

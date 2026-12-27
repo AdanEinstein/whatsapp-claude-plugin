@@ -6,7 +6,7 @@ import { mostrarEndereco, numerosDigitados, paraJid } from './agentes-lib.js'
 
 const ESPERA_MS = 250
 const DE_CADA_VEZ = 4
-const POUCOS = 5 // com mais escolhidos que isto, a lista começa recolhida
+export const POUCOS = 5 // com mais escolhidos que isto, a lista começa recolhida
 const LIMITE = 20 // quantos `GET /api/contatos` devolve
 
 const quem = (nome, numero) => el('span', { className: 'quem' }, nome, numero && el('span', { className: 'linha-texto' }, numero))
@@ -40,8 +40,8 @@ export function agendaDaTela() {
   }
 }
 
-/** `contatos()`: os escolhidos, como estão no agente. `aoMudar(lista)`: a lista nova. Devolve `{ no, desenhar(), focar() }`. */
-export function seletorDeContatos({ contatos, agenda, aoMudar }) {
+/** `contatos()`: os escolhidos, como estão no agente. `aoMudar(lista)`: a lista nova. Devolve `{ no, desenhar(), focar(), procurando() }`. */
+export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
   const escolhidos = el('div')
   const achados = el('ul', { className: 'lista achados', hidden: true })
   const dito = el('p', { className: 'nota', role: 'status' })
@@ -61,6 +61,7 @@ export function seletorDeContatos({ contatos, agenda, aoMudar }) {
   }
   function agendar() {
     limpar()
+    aoDigitar()
     dito.textContent = ''
     if (entrada.value.trim()) relogio = setTimeout(procurar, ESPERA_MS)
   }
@@ -115,7 +116,17 @@ export function seletorDeContatos({ contatos, agenda, aoMudar }) {
     ;(botoes[Math.min(i, botoes.length - 1)] ?? entrada).focus()
   }
 
+  /** Os nomes de uma lista comprida só são procurados quando alguém vai olhar. */
+  async function ontoggle(e) {
+    if (abertos === e.target.open) return
+    abertos = e.target.open
+    if (!abertos) return
+    await agenda.conhecer(contatos())
+    if (escolhidos.isConnected && !escolhidos.querySelector('li button:focus')) desenhar()
+  }
+
   function desenhar() {
+    const noTitulo = document.activeElement?.closest('.recolhe') && escolhidos.contains(document.activeElement)
     const lista = contatos()
     if (!lista.length) return escolhidos.replaceChildren()
     const ul = el('ul', { className: 'lista escolhidos' }, lista.map((contato, i) => {
@@ -127,10 +138,11 @@ export function seletorDeContatos({ contatos, agenda, aoMudar }) {
     const quantos = plural(lista.length, 'contato escolhido', 'contatos escolhidos')
     escolhidos.replaceChildren(
       ...(lista.length > POUCOS
-        ? [el('details', { open: abertos, ontoggle: (e) => (abertos = e.target.open) }, el('summary', { className: 'recolhe' }, quantos, icone('seta')), ul)]
+        ? [el('details', { open: abertos, ontoggle }, el('summary', { className: 'recolhe' }, quantos, icone('seta')), ul)]
         : [el('p', { className: 'nota' }, quantos), ul]),
     )
+    if (noTitulo) escolhidos.querySelector('.recolhe')?.focus()
   }
   desenhar()
-  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => !!entrada.value }
+  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => entrada.value.trim() }
 }

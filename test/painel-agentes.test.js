@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, calados, campoDoAviso, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -96,6 +96,7 @@ test('quem só observa cala o agente geral para aqueles contatos, como o servido
   assert.deepEqual(calados(lista), [{ nome: 'vigia', cala: 'loja', contatos: ['5511900000001'] }])
   assert.equal(pickAgent(lista, toJid('5511900000001'), 23).nome, 'vigia')
   assert.equal(fraseDoCalado(calados(lista)[0], ['Ana']), 'Enquanto ele observa, "loja" não responde a Ana.')
+  assert.deepEqual(calados([agente({ nome: 'antigo', contatos: '5511900000001' }), ...lista]), [], 'quem age ali é o mais antigo')
   for (const outra of [[lista[0], { ...vigia, silencioso: false }], [lista[0], { ...vigia, ativo: false }], [agente({ horario: '8-18' }), vigia], [agente({ silencioso: true }), vigia], [vigia]]) assert.deepEqual(calados(outra), [])
 })
 
@@ -104,6 +105,8 @@ test('mudança por outro lugar: entra o que veio de lá, fica o que o dono mexeu
   const f = { ...paraFormulario(antes), imagens: true, ate: 20 }
   const novo = agente({ contatos: '1', instrucoes: 'Do chat.', horario: '9-17' })
   assert.deepEqual(mudancas(novo, juntar(antes, f, novo)), { imagens: true, horario: '8-20' })
+  assert.deepEqual(conflitos(antes, f, novo), ['horario'], 'só o que os dois mudaram')
+  assert.deepEqual(conflitos(antes, f, agente({ contatos: '1,2', horario: '08-20' })), [], 'os dois mudaram para o mesmo')
 })
 
 test('avisos do servidor: cada um vai para o seu campo, na forma de ler', () => {

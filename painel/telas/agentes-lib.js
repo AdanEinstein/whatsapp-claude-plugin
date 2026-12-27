@@ -117,6 +117,12 @@ export function validar(f, novo) {
   return erros
 }
 
+/** Campos que o dono mexeu e que também mudaram no servidor entre `antes` e `novo`: salvar apagaria a mudança de lá. */
+export function conflitos(antes, formulario, novo) {
+  const [deAntes, deAgora] = [antes, novo].map((a) => paraEnvio(paraFormulario(a)))
+  return Object.entries(mudancas(antes, formulario)).filter(([campo, meu]) => deAgora[campo] !== deAntes[campo] && deAgora[campo] !== meu).map(([campo]) => campo)
+}
+
 /** `Campo "modelo": está num formato...` vira `{ campo: 'modelo', texto: 'Está num formato...' }`. Sem campo na frase, `campo` fica vazio. */
 export function erroDoServidor(frase) {
   const [, campo = '', texto = frase] = /^Campo "(\w+)[^"]*": (.*)$/s.exec(frase) ?? []
@@ -162,12 +168,14 @@ export function sobreposicoes(agentes, gemeos = () => []) {
  * Agente ligado que só observa uma lista tira essas pessoas dos agentes que atendem todos: cada conversa tem um agente
  * só (`pickAgent`, em src/agent.ts), e o que tem lista ganha. Devolve quem deixa de responder: `[{ nome, cala, contatos }]`.
  */
-export function calados(agentes) {
+export function calados(agentes, gemeos) {
   const ligados = agentes.filter((a) => a.ativo)
+  const perdidos = sobreposicoes(agentes, gemeos) // com estes contatos quem age é um agente mais antigo
   return ligados.filter((a) => a.silencioso && itens(a.contatos).length).flatMap((a) => {
     const horas = new Set(horasDe(a.horario))
     const geral = ligados.find((g) => !g.contatos && !g.silencioso && horasDe(g.horario).some((h) => horas.has(h)))
-    return geral ? [{ nome: a.nome, cala: geral.nome, contatos: itens(a.contatos) }] : []
+    const contatos = itens(a.contatos).filter((c) => !perdidos.some((p) => p.nome === a.nome && p.contatos.includes(c)))
+    return geral && contatos.length ? [{ nome: a.nome, cala: geral.nome, contatos }] : []
   })
 }
 
