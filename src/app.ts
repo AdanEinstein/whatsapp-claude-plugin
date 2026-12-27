@@ -1,7 +1,7 @@
 // O programa em si: conexão com o WhatsApp, agentes, chat de configuração e faxina.
 // Importar este arquivo já abre auth.db e messages.db: em HTTP, só depois de a porta ser nossa (server.ts).
 import { existsSync } from 'node:fs'
-import { config } from './config.ts'
+import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
@@ -10,12 +10,17 @@ import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, pauseKey, cl
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
+import { seedFromEnv } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
 import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 export { buildServer } from './tools.ts'
 
 export async function start(): Promise<void> {
+  // Só o nome da variável: o valor pode ser segredo.
+  for (const variavel of seedFromEnv(store, process.env)) logger.error(`${variavel} com valor inválido: ignorada, vale o valor anterior`)
+  bindSettings((chave) => store.setting('cfg:' + chave))
+
   if (config.agentEnabled) {
     const viaCli = config.agentEngine === 'claude'
     if (config.agentMcpConfig && !existsSync(config.agentMcpConfig))
