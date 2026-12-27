@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-27T02:30:32.417Z",
+        "reason": "Falso positivo da análise estática: o espaçamento vem de styles.css (variáveis e clamp). O detector na página renderizada (http://127.0.0.1:4173) devolveu 0 achados."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/en/index.html"
+        ],
+        "createdAt": "2026-12-27T02:30:32.443Z",
+        "reason": "Falso positivo da análise estática: o espaçamento vem de styles.css (variáveis e clamp). O detector na página renderizada (http://127.0.0.1:4173) devolveu 0 achados."
+      }
+    ]
+  }
+}

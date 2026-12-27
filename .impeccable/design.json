@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T02:38:18Z",
+  "title": "Design System: WhatsApp + Claude",
+  "extensions": {
+    "colorMeta": {
+      "teal": {
+        "role": "primary",
+        "displayName": "Azul-petróleo da moldura",
+        "canonical": "#0e5a63",
+        "tonalRamp": [
+          "#04262b",
+          "#0a434a",
+          "#0e5a63",
+          "#1d7680",
+          "#3f95a0",
+          "#73b6be",
+          "#aed6da",
+          "#e3f1f3"
+        ]
+      },
+      "teal-deep": {
+        "role": "primary",
+        "displayName": "Azul-petróleo fundo",
+        "canonical": "#0a434a",
+        "tonalRamp": [
+          "#03191c",
+          "#072f35",
+          "#0a434a",
+          "#11606a",
+          "#2c808a",
+          "#62a5ad",
+          "#a3cbd0",
+          "#dfeef0"
+        ]
+      },
+      "rail": {
+        "role": "primary",
+        "displayName": "Trilho",
+        "canonical": "#072f35",
+        "tonalRamp": [
+          "#031e22",
+          "#072f35",
+          "#0b454d",
+          "#145f69",
+          "#33808a",
+          "#68a6ae",
+          "#a7cdd1",
+          "#e0eff1"
+        ]
+      },
+      "flap": {
+        "role": "neutral",
+        "displayName": "Preto do painel",
+        "canonical": "#0c0c0e",
+        "tonalRamp": [
+          "#0c0c0e",
+          "#1c1d21",
+          "#2e3035",
+          "#4a4d54",
+          "#6f737b",
+          "#9a9ea6",
+          "#c8cbd0",
+          "#eeeff1"
+        ]
+      },
+      "flap-top": {
+        "role": "neutral",
+        "displayName": "Palheta, metade de cima",
+        "canonical": "#1c1d21",
+        "tonalRamp": [
+          "#111215",
+          "#1c1d21",
+          "#33363b",
+          "#50545a",
+          "#767a81",
+          "#a0a4aa",
+          "#cbced2",
+          "#eff0f2"
+        ]
+      },
+      "flap-bottom": {
+        "role": "neutral",
+        "displayName": "Palheta, metade de baixo",
+        "canonical": "#111215",
+        "tonalRamp": [
+          "#0c0c0e",
+          "#111215",
+          "#26282c",
+          "#44474d",
+          "#6b6f76",
+          "#989ca3",
+          "#c6c9ce",
+          "#edeef0"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Branco da letra",
+        "canonical": "#f3f4f2",
+        "tonalRamp": [
+          "#1f211e",
+          "#3a3d39",
+          "#5b5f5a",
+          "#82867f",
+          "#a8aca6",
+          "#cbcec9",
+          "#e4e6e2",
+          "#f3f4f2"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Texto secundário",
+        "canonical": "#c4e0e3",
+        "tonalRamp": [
+          "#0d2a2e",
+          "#1c4a50",
+          "#346e76",
+          "#5a949c",
+          "#8ab8be",
+          "#c4e0e3",
+          "#dcedef",
+          "#f0f8f9"
+        ]
+      },
+      "label": {
+        "role": "neutral",
+        "displayName": "Rótulo",
+        "canonical": "#a9b8ba",
+        "tonalRamp": [
+          "#1a2223",
+          "#2f3d3f",
+          "#4c5f62",
+          "#6d8386",
+          "#8c9fa2",
+          "#a9b8ba",
+          "#cdd6d7",
+          "#ecf0f0"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Lâmpada âmbar",
+        "canonical": "#ffb000",
+        "tonalRamp": [
+          "#2e1f00",
+          "#5c3f00",
+          "#8f6200",
+          "#c78a00",
+          "#ffb000",
+          "#ffc233",
+          "#ffd97a",
+          "#fff1cc"
+        ]
+      },
+      "risk": {
+        "role": "tertiary",
+        "displayName": "Vermelho de risco",
+        "canonical": "#f0625a",
+        "tonalRamp": [
+          "#330a08",
+          "#641814",
+          "#9c2b25",
+          "#cf463e",
+          "#f0625a",
+          "#f58a84",
+          "#f9b9b5",
+          "#fde6e4"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "A letra dentro da palheta; o tamanho vem da largura da célula."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Título de seção (h2)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "h3 e termos das tabelas de horários."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Texto corrido, medida máxima de 66ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Legendas de painel, cabeçalhos de coluna, navegação, rótulo do comando."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Comandos de instalação."
+      }
+    },
+    "shadows": [
+      {
+        "name": "painel",
+        "value": "0 0 0 1px rgb(255 255 255 / 0.1), 0 28px 50px -28px rgb(0 0 0 / 0.75)",
+        "purpose": ".board e .well: fio claro por fora da moldura e queda embaixo."
+      },
+      {
+        "name": "fio-de-caixa",
+        "value": "0 0 0 1px rgb(255 255 255 / 0.1)",
+        "purpose": ".box, a caixa de comando dentro de uma seção."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.2, 0.7, 0.2, 1)",
+        "purpose": "Curva única: botões e giro da palheta."
+      },
+      {
+        "name": "btn-background",
+        "value": "0.18s",
+        "purpose": "Troca de cor do botão."
+      },
+      {
+        "name": "btn-press",
+        "value": "0.12s",
+        "purpose": "Botão desce 1px ao pressionar."
+      },
+      {
+        "name": "flap-flip",
+        "value": "90ms, rotateX(-88deg) e brightness(0.5) até o plano",
+        "purpose": "Um giro de palheta."
+      },
+      {
+        "name": "flap-hop",
+        "value": "70ms entre letras, 2 a 4 letras ao acaso",
+        "purpose": "Letras de passagem antes da letra certa."
+      },
+      {
+        "name": "flap-stagger",
+        "value": "16ms a 26ms por célula",
+        "purpose": "A linha vira da esquerda para a direita."
+      },
+      {
+        "name": "board-cycle",
+        "value": "5200ms por conversa, 1200ms por situação",
+        "purpose": "Painel do topo: uma conversa passa de novo pelas situações."
+      },
+      {
+        "name": "copy-feedback",
+        "value": "1800ms",
+        "purpose": "Tempo do rótulo 'Copiado' no botão."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "sem giro, sem ciclo, sem transição, rolagem direta",
+        "purpose": "prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "board-wide",
+        "value": "46rem"
+      },
+      {
+        "name": "sched-two-col",
+        "value": "50rem"
+      },
+      {
+        "name": "nav-sections",
+        "value": "56rem"
+      },
+      {
+        "name": "split",
+        "value": "62rem"
+      },
+      {
+        "name": "gate-inline",
+        "value": "78rem"
+      },
+      {
+        "name": "box-inline (container)",
+        "value": "52rem"
+      },
+      {
+        "name": "board-row-4 (max-height)",
+        "value": "829px"
+      },
+      {
+        "name": "board-row-5 (min-height)",
+        "value": "880px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Linha de palhetas",
+      "kind": "custom",
+      "refersTo": "flap-cell",
+      "description": "Texto em células fixas com o corte do meio; tons âmbar e risco pelo data-tone.",
+      "html": "<div style=\"display:grid;gap:8px;padding:16px;background:#0c0c0e\"><span class=\"ds-cells\"><span class=\"ds-cell\">R</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">S</span><span class=\"ds-cell\">P</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">N</span><span class=\"ds-cell\">D</span><span class=\"ds-cell\">I</span><span class=\"ds-cell\">D</span><span class=\"ds-cell\">A</span></span><span class=\"ds-cells\" data-tone=\"amber\"><span class=\"ds-cell\">A</span><span class=\"ds-cell\">V</span><span class=\"ds-cell\">I</span><span class=\"ds-cell\">S</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">U</span><span class=\"ds-cell\"> </span><span class=\"ds-cell\">V</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">C</span><span class=\"ds-cell\">Ê</span></span><span class=\"ds-cells\" data-tone=\"risk\"><span class=\"ds-cell\">B</span><span class=\"ds-cell\">A</span><span class=\"ds-cell\">N</span><span class=\"ds-cell\">I</span><span class=\"ds-cell\">D</span><span class=\"ds-cell\">O</span></span></div>",
+      "css": ".ds-cells{display:inline-flex;gap:2px;--cw:1.5rem}.ds-cell{position:relative;display:grid;place-items:center;flex:none;inline-size:var(--cw);block-size:calc(var(--cw)*1.62);border-radius:calc(var(--cw)*.09);background:linear-gradient(#1c1d21 50%,#111215 50%);color:var(--ink,#f3f4f2);font:700 calc(var(--cw)*1.3)/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;text-transform:uppercase}.ds-cell::after{content:'';position:absolute;inset-inline:0;top:calc(50% - .5px);height:1px;background:rgb(0 0 0/.9)}.ds-cells[data-tone=amber] .ds-cell{color:var(--amber,#ffb000)}.ds-cells[data-tone=risk] .ds-cell{color:var(--risk,#f0625a)}"
+    },
+    {
+      "name": "Painel",
+      "kind": "card",
+      "refersTo": "board",
+      "description": "Caixa preta com moldura na cor do trilho; a única superfície com sombra de queda.",
+      "html": "<div class=\"ds-board\"><span class=\"ds-cap\">Exemplo com conversas fictícias</span><span class=\"ds-cells\"><span class=\"ds-cell\">0</span><span class=\"ds-cell\">7</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">2</span></span></div>",
+      "css": ".ds-board{display:grid;gap:.7rem;padding:1rem;background:var(--flap,#0c0c0e);border:8px solid var(--rail,#072f35);border-radius:8px;box-shadow:0 0 0 1px rgb(255 255 255/.1),0 28px 50px -28px rgb(0 0 0/.75)}.ds-cap{font:500 .95rem/1.3 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--label,#a9b8ba)}.ds-cells{display:inline-flex;gap:2px;--cw:1.5rem}.ds-cell{position:relative;display:grid;place-items:center;flex:none;inline-size:var(--cw);block-size:calc(var(--cw)*1.62);border-radius:calc(var(--cw)*.09);background:linear-gradient(#1c1d21 50%,#111215 50%);color:var(--ink,#f3f4f2);font:700 calc(var(--cw)*1.3)/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;text-transform:uppercase}.ds-cell::after{content:'';position:absolute;inset-inline:0;top:calc(50% - .5px);height:1px;background:rgb(0 0 0/.9)}.ds-cells[data-tone=amber] .ds-cell{color:var(--amber,#ffb000)}.ds-cells[data-tone=risk] .ds-cell{color:var(--risk,#f0625a)}"
+    },
+    {
+      "name": "Botão principal",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "A ação da página: copiar o comando de instalação.",
+      "html": "<button class=\"ds-btn\" type=\"button\">Copiar</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.9rem;padding:0 1.35rem;border:1px solid transparent;border-radius:3px;background:var(--amber,#ffb000);color:#0c0c0e;font:700 1.05rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color .18s cubic-bezier(.2,.7,.2,1),transform .12s cubic-bezier(.2,.7,.2,1)}.ds-btn:hover{background:#ffc233}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Botão secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Ação de apoio, ao lado do botão principal.",
+      "html": "<a class=\"ds-btn ds-btn-2\" href=\"#\">Ver no GitHub</a>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.9rem;padding:0 1.35rem;border:1px solid transparent;border-radius:3px;background:var(--amber,#ffb000);color:#0c0c0e;font:700 1.05rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color .18s cubic-bezier(.2,.7,.2,1),transform .12s cubic-bezier(.2,.7,.2,1)}.ds-btn:hover{background:#ffc233}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}.ds-btn-2{background:#17181b;color:var(--ink,#f3f4f2);border-color:#33363b}.ds-btn-2:hover{background:#202226;border-color:#50545a}"
+    },
+    {
+      "name": "Caixa de comando",
+      "kind": "custom",
+      "refersTo": "command-box",
+      "description": "Comando de terminal em monoespaçada, com o botão de copiar ao lado.",
+      "html": "<div class=\"ds-box\"><pre class=\"ds-cmd\" tabindex=\"0\"><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre><button class=\"ds-btn\" type=\"button\">Copiar</button></div>",
+      "css": ".ds-box{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.8rem;align-items:center;padding:.9rem 1rem;border-radius:4px;background:var(--flap,#0c0c0e);box-shadow:0 0 0 1px rgb(255 255 255/.1)}.ds-cmd{margin:0;min-width:0;font:.9rem/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink,#f3f4f2);white-space:pre-wrap;overflow-wrap:anywhere}.ds-cmd:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}.ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.9rem;padding:0 1.35rem;border:1px solid transparent;border-radius:3px;background:var(--amber,#ffb000);color:#0c0c0e;font:700 1.05rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color .18s cubic-bezier(.2,.7,.2,1),transform .12s cubic-bezier(.2,.7,.2,1)}.ds-btn:hover{background:#ffc233}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Link de navegação",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Link da faixa do topo, com linha âmbar ao passar o ponteiro.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\">O que faz</a><a href=\"#\">Instalar</a><a href=\"#\">GitHub</a></nav>",
+      "css": ".ds-nav{display:flex;gap:1.8rem;padding:.6rem 1rem;background:var(--rail,#072f35)}.ds-nav a{font:500 1rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.1em;text-transform:uppercase;text-decoration:none;color:var(--ink,#f3f4f2);padding-block:.6rem;border-bottom:2px solid transparent}.ds-nav a:hover{border-bottom-color:var(--amber,#ffb000)}.ds-nav a:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Tabela de horários",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Lista de recursos ou avisos: termo, descrição e fios, sem cartões.",
+      "html": "<dl class=\"ds-sched\"><div><dt>Atende sozinho</dt><dd>Crie um atendente com as suas instruções.</dd></div><div><dt>Entende áudio</dt><dd>Áudios são transcritos na sua própria máquina.</dd></div></dl>",
+      "css": ".ds-sched{margin:0;padding:0 1rem;background:var(--teal,#0e5a63);color:var(--ink,#f3f4f2)}.ds-sched>div{display:grid;grid-template-columns:minmax(13rem,22rem) minmax(0,1fr);gap:.3rem 2.5rem;align-items:baseline;padding-block:1.05rem 1.15rem;border-top:1px solid rgb(243 244 242/.18)}.ds-sched>div:last-child{border-bottom:1px solid rgb(243 244 242/.18)}.ds-sched dt{font:700 1.6rem/1.1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.04em;text-transform:uppercase}.ds-sched dd{margin:0;font:400 1.0625rem/1.55 Barlow,system-ui,sans-serif;color:var(--ink-2,#c4e0e3)}"
+    },
+    {
+      "name": "Fala da conversa",
+      "kind": "chip",
+      "refersTo": "speaker-tag",
+      "description": "Etiqueta de quem fala e o texto ao lado; a do dono é âmbar.",
+      "html": "<ol class=\"ds-talk\"><li class=\"ds-me\"><b>Você</b><span>agente, cria um atendente para a padaria.</span></li><li><b>Agente</b><span>Pronto. Criei o atendente \"padaria\".</span></li></ol>",
+      "css": ".ds-talk{margin:0;padding:.4rem 1rem;list-style:none;background:var(--flap,#0c0c0e);color:var(--ink,#f3f4f2);font:400 1.0625rem/1.55 Barlow,system-ui,sans-serif}.ds-talk li{display:grid;grid-template-columns:4.6rem minmax(0,1fr);gap:.9rem;align-items:baseline;padding-block:.85rem}.ds-talk li+li{border-top:1px solid #222428}.ds-talk b{justify-self:start;padding:.28rem .5rem .22rem;border-radius:2px;background:#1c1d21;font:700 .9rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.14em;text-transform:uppercase}.ds-me b{color:var(--amber,#ffb000)}.ds-me span{color:var(--ink-2,#c4e0e3)}"
+    },
+    {
+      "name": "Número de passo",
+      "kind": "custom",
+      "refersTo": "step-number",
+      "description": "Número do passo de instalação numa palheta com o corte do meio.",
+      "html": "<span class=\"ds-step\">1</span>",
+      "css": ".ds-step{display:grid;place-items:center;inline-size:2.1rem;block-size:3.1rem;border-radius:3px;background:linear-gradient(#1c1d21 calc(50% - .5px),#000 calc(50% - .5px) calc(50% + .5px),#111215 calc(50% + .5px));color:var(--ink,#f3f4f2);font:700 2rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "O Painel de Partidas",
+    "overview": "A página é um painel de palhetas de saguão ferroviário. Cada mensagem que chega é uma linha do painel, e a linha vira, letra por letra, até mostrar a situação. O material é concreto: palhetas pretas foscas, letra branca condensada em caixa alta, células de largura fixa com o corte horizontal no meio. O que não é palheta é moldura, e a moldura é pintada no azul-petróleo da marca.\n\nA luz do painel é uma só, a lâmpada âmbar, e ela marca o que pede ação ou atenção: o comando de instalação, o botão principal, o foco do teclado, a linha que avisou o dono. O vermelho é apagado e raro, e só aparece quando o assunto é risco. O resto é preto, branco e azul-petróleo em três profundidades.\n\nO sistema recusa a página de ferramenta para desenvolvedor com título centrado e grade de cartões. Listas são tabelas de horários com fios, e as únicas superfícies emolduradas são painéis.",
+    "keyCharacteristics": [
+      "Palhetas em células fixas, com o corte do meio passando por cima da letra.",
+      "Moldura em azul-petróleo em três profundidades: `teal`, `teal-deep`, `rail`.",
+      "Uma família em duas larguras: Barlow Condensed em caixa alta, Barlow no texto corrido.",
+      "Âmbar como única luz; vermelho só para risco.",
+      "Movimento só de palheta virando, e nenhum quando o visitante pede movimento reduzido."
+    ],
+    "rules": [
+      {
+        "name": "A Regra da Lâmpada",
+        "body": "O âmbar é a única cor acesa. Marca ação, foco e atenção, e nunca decora.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Risco",
+        "body": "O vermelho só aparece onde o texto fala de um risco real para o visitante.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra da Moldura Pintada",
+        "body": "Tudo o que não é painel é azul-petróleo. Não há verde do WhatsApp nem laranja do Claude em lugar nenhum.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra da Caixa Alta",
+        "body": "Barlow Condensed aparece sempre em caixa alta e com espaçamento positivo; Barlow aparece sempre em caixa normal. As duas nunca trocam de papel.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Faça a moldura sempre em azul-petróleo: `teal` para o fundo, `teal-deep` para a seção alternada, `rail` para topo, rodapé e borda de painel.",
+      "Faça a palheta com largura fixa `--cw`, altura de 1,62 vez a largura e a letra em 1,3 vez a largura, com o corte de 1px no meio.",
+      "Faça o painel caber na largura mudando o tamanho da célula, nunca a quantidade de letras por linha dentro de um mesmo ponto de quebra.",
+      "Faça o texto real existir no HTML e num `span.sr`; as células são desenho e levam `aria-hidden`.",
+      "Faça as listas como tabela de horários, com fios de 1px, e reserve a moldura grossa para painéis.",
+      "Faça o âmbar marcar uma ação ou um pedido de atenção por vez em cada painel.",
+      "Faça toda demonstração levar uma legenda dizendo que é exemplo.",
+      "Faça o movimento parar por completo com `prefers-reduced-motion`."
+    ],
+    "donts": [
+      "Não faça uso do verde do WhatsApp nem do laranja do Claude, em nenhuma peça.",
+      "Não faça uso do vermelho `risk` fora de um aviso de risco.",
+      "Não faça grade de cartões para listar recursos.",
+      "Não faça Barlow Condensed em caixa normal nem Barlow em caixa alta.",
+      "Não faça o símbolo receber sombra, gradiente, contorno ou giro; ele entra branco sobre o trilho.",
+      "Não faça movimento que não seja palheta virando: nada de entrada por rolagem, paralaxe ou brilho.",
+      "Não faça sombra em palheta, botão ou texto; a sombra de queda é só do painel."
+    ]
+  }
+}

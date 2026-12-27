@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp + Claude: Claude Code plugin and MCP server for WhatsApp, with an AI agent</title>
+<meta name="description" content="Open source Claude Code plugin and MCP server for WhatsApp. Claude reads and answers your messages with your approval, or runs as an autonomous agent with audio, images and group alerts.">
+<link rel="canonical" href="https://adaneinstein.github.io/whatsapp-claude-plugin/en/">
+<link rel="alternate" hreflang="pt-BR" href="https://adaneinstein.github.io/whatsapp-claude-plugin/">
+<link rel="alternate" hreflang="en" href="https://adaneinstein.github.io/whatsapp-claude-plugin/en/">
+<link rel="alternate" hreflang="x-default" href="https://adaneinstein.github.io/whatsapp-claude-plugin/">
+<meta name="theme-color" content="#072f35">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="WhatsApp + Claude: Claude reads and answers your WhatsApp">
+<meta property="og:description" content="Open source Claude Code plugin and MCP server. It answers with your approval or on its own, as an agent you set up by chatting.">
+<meta property="og:url" content="https://adaneinstein.github.io/whatsapp-claude-plugin/en/">
+<meta property="og:image" content="https://adaneinstein.github.io/whatsapp-claude-plugin/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="WhatsApp + Claude example board, with answered conversations">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/favicon.ico" sizes="any">
+<link rel="preload" href="../assets/fonts/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../styles.css">
+<script defer src="../board.js"></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"WhatsApp + Claude","description":"Claude Code plugin and MCP server for WhatsApp: Claude reads and answers messages, with an autonomous agent, audio and images.","url":"https://adaneinstein.github.io/whatsapp-claude-plugin/en/","codeRepository":"https://github.com/AdanEinstein/whatsapp-claude-plugin","programmingLanguage":"TypeScript","license":"https://opensource.org/licenses/MIT","inLanguage":"en"}
+</script>
+</head>
+<body>
+
+<header class="frame">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="../assets/symbol-white.svg" alt="" width="26" height="26">WhatsApp + Claude</a>
+    <nav aria-label="Sections">
+      <a class="sec" href="#o-que-faz">What it does</a>
+      <a class="sec" href="#configurar">Setup</a>
+      <a class="sec" href="#antes">Before you install</a>
+      <a class="sec" href="#instalar">Install</a>
+      <a href="../" lang="pt-BR" hreflang="pt-BR">Português</a>
+      <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <div class="board">
+      <div class="board-in">
+        <h1 class="headline" data-headline>Claude reads and answers your WhatsApp.</h1>
+        <p class="lede">An open source Claude Code plugin and MCP server. It answers with your approval on every message, or on its own, as an agent you set up by chatting.</p>
+        <table style="--s:22;--l:47">
+          <caption>Example with made-up conversations</caption>
+          <thead>
+            <tr><th class="drop" style="--n:5">Time</th><th style="--n:8">Contact</th><th class="drop" style="--n:18">Message</th><th style="--n:13">Status</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="drop" style="--n:5">07:02</td><td style="--n:8">Maria</td><td class="drop" style="--n:18">Any cheese bread?</td><td style="--n:13" data-states="Arrived|Reading|Answered">Answered</td></tr>
+            <tr><td class="drop" style="--n:5">07:05</td><td style="--n:8">João</td><td class="drop" style="--n:18">When do you close?</td><td style="--n:13" data-states="Arrived|Reading|Answered">Answered</td></tr>
+            <tr><td class="drop" style="--n:5">07:09</td><td style="--n:8">Dona Ana</td><td class="drop" style="--n:18">Any discount?</td><td style="--n:13" data-states="Arrived|Reading|Alerted you" data-tone="amber">Alerted you</td></tr>
+            <tr class="r4"><td class="drop" style="--n:5">07:11</td><td style="--n:8">Pedro</td><td class="drop" style="--n:18">0:14 voice note</td><td style="--n:13" data-states="Arrived|Transcribing|Answered">Answered</td></tr>
+            <tr class="r5"><td class="drop" style="--n:5">07:14</td><td style="--n:8">Carla</td><td class="drop" style="--n:18">Send the menu</td><td style="--n:13" data-states="Arrived|Reading|Sent image">Sent image</td></tr>
+          </tbody>
+        </table>
+        <div class="gate">
+          <span class="gate-label" id="gate-label">Install in Claude Code</span>
+          <pre class="cmd" id="cmd-hero" tabindex="0" aria-labelledby="gate-label"><code>claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin</code><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre>
+          <div class="gate-actions">
+            <button class="btn" type="button" data-copy="#cmd-hero" data-done="Copied" data-fail="Ctrl+C">Copy</button>
+            <a class="btn btn-2" href="https://github.com/AdanEinstein/whatsapp-claude-plugin">View on GitHub</a>
+          </div>
+          <a class="gate-risk" href="#antes">Before you install: your number can be banned.</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band deep" id="o-que-faz">
+    <div class="wrap">
+      <h2>What it does</h2>
+      <p>From a draft that waits for your approval to an agent that answers on its own.</p>
+      <dl class="sched">
+        <div><dt>Reads and answers for you</dt><dd>Ask "check what came in on my WhatsApp": it lists unread chats, drafts a reply and only sends after you approve.</dd></div>
+        <div><dt>Answers on its own</dt><dd>Create an agent with your instructions and it answers customers right away, day and night.</dd></div>
+        <div><dt>Understands voice notes</dt><dd>Incoming audio is transcribed on your own machine, without a third party, and answered like any other message.</dd></div>
+        <div><dt>Answers in your voice</dt><dd>Point it at your cloned voice in VoiceStudio and the agent replies with a voice note.</dd></div>
+        <div><dt>Sends images</dt><dd>Menu, price list, a photo of the storefront: you keep them in a catalog and it sends the right one when a customer asks.</dd></div>
+        <div><dt>Calls you in</dt><dd>It alerts you on your own number or in a group when something needs your attention. You name the group; no ids to look up.</dd></div>
+        <div><dt>Writes first</dt><dd>"Agent, tell João his order has arrived": that contact's agent writes it in its own tone and sends it.</dd></div>
+        <div><dt>Just watches</dt><dd>A silent agent reads one contact's messages and only alerts you, without replying to them.</dd></div>
+        <div><dt>Reacts like you</dt><dd>In chats where you tend to react with emoji, it reacts now and then, with the emoji you use there.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="band" id="configurar">
+    <div class="wrap split">
+      <div>
+        <h2>You set it up from WhatsApp itself</h2>
+        <p>Message yourself, in text or audio, starting with the wake word ("agente" by default). There is no dashboard to learn and no file to edit.</p>
+      </div>
+      <figure class="well">
+        <ol class="talk">
+          <li class="me"><b>You</b><span>agente, create an agent for the bakery. Open 7am to 7pm, it takes no orders and gives no discounts.</span></li>
+          <li><b>Agent</b><span>Done. I created the agent "bakery", active from 7am to 7pm, for all contacts.</span></li>
+          <li class="me"><b>You</b><span>if someone asks for a discount, alert me in the alerts group</span></li>
+          <li><b>Agent</b><span>I found the group "Bakery alerts", with 3 members. Is that the one?</span></li>
+          <li class="me"><b>You</b><span>yes</span></li>
+          <li><b>Agent</b><span>I sent a test message to the group and allowed it as a destination for the agent "bakery".</span></li>
+        </ol>
+        <figcaption class="cap">Translated example. The assistant replies in Portuguese.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band deep" id="atendentes">
+    <div class="wrap">
+      <h2>Each agent with its own audience</h2>
+      <p>For anyone who serves customers: one agent for the whole shop, another just for a few contacts, each with its own instructions, hours and model.</p>
+      <div class="board">
+        <div class="board-in">
+          <table style="--s:21;--l:42">
+            <caption>Example agents</caption>
+            <thead>
+              <tr><th style="--n:9">Agent</th><th class="drop" style="--n:7">Hours</th><th class="drop" style="--n:12">Audience</th><th style="--n:11">Status</th></tr>
+            </thead>
+            <tbody>
+              <tr><td style="--n:9">Bakery</td><td class="drop" style="--n:7">07-19h</td><td class="drop" style="--n:12">Everyone</td><td style="--n:11">On</td></tr>
+              <tr><td style="--n:9">Shop</td><td class="drop" style="--n:7">09-18h</td><td class="drop" style="--n:12">Customers</td><td style="--n:11">On</td></tr>
+              <tr><td style="--n:9">Mom</td><td class="drop" style="--n:7">24h</td><td class="drop" style="--n:12">1 contact</td><td style="--n:11" data-tone="amber">Watch only</td></tr>
+              <tr><td style="--n:9">Night</td><td class="drop" style="--n:7">19-07h</td><td class="drop" style="--n:12">Everyone</td><td style="--n:11" data-tone="dim">Off</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="note">Not technical? Setup happens by chat, but installing it takes someone who uses Claude Code or Docker.</p>
+    </div>
+  </section>
+
+  <section class="band" id="antes">
+    <div class="wrap">
+      <h2>Before you install</h2>
+      <div class="well alert">
+        <h3 class="warn" data-flaps data-tone="risk">Your number can be banned</h3>
+        <p>The plugin connects to WhatsApp through an unofficial route, the Baileys library, which goes against WhatsApp's terms. A ban can come without warning, and automatic replies to strangers are the use that draws it most. Do not use a number you cannot afford to lose.</p>
+      </div>
+      <dl class="sched">
+        <div><dt>The agent can be wrong</dt><dd>It is a language model: it can misunderstand or be talked into nonsense. Write in its instructions what it must not promise.</dd></div>
+        <div><dt>It costs money</dt><dd>The autonomous agent uses the Claude API, billed by usage, or your Claude plan's limit.</dd></div>
+        <div><dt>Your chats stay with you</dt><dd>Messages and the session stay on your machine or your server. The text of the chats is sent to Claude so it can write the replies.</dd></div>
+        <div><dt>A personal project</dt><dd>No warranty and no support, and not affiliated with WhatsApp, Meta or Anthropic. Open source, under the MIT license.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="band deep" id="instalar">
+    <div class="wrap">
+      <h2>Install</h2>
+      <p>Two ways to run it. You can start with the first and move to the second later.</p>
+      <div class="tracks">
+        <div>
+          <h3>On your computer</h3>
+          <p>It works while Claude is open. You need Claude Code or Claude Desktop, and Node.js 23.6 or newer.</p>
+          <ol class="steps">
+            <li><div><p>Install the plugin straight from GitHub. Dependencies come with it.</p>
+              <div class="box"><pre class="cmd" id="cmd-step" tabindex="0"><code>claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin</code><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre><button class="btn" type="button" data-copy="#cmd-step" data-done="Copied" data-fail="Ctrl+C">Copy</button></div></div></li>
+            <li><p>Answer what the install asks: which numbers it may send to, and whether autonomous mode is on.</p></li>
+            <li><p>Ask Claude to "connect my WhatsApp" and scan the QR code under WhatsApp, Linked devices. You do it once.</p></li>
+          </ol>
+        </div>
+        <div>
+          <h3>Running 24 hours</h3>
+          <p>An agent answering all day, on an always-on machine with Docker. The ready-made image:</p>
+          <div class="box"><pre class="cmd" id="cmd-docker" tabindex="0"><code>ghcr.io/adaneinstein/whatsapp-claude-plugin</code></pre><button class="btn btn-2" type="button" data-copy="#cmd-docker" data-done="Copied" data-fail="Ctrl+C">Copy</button></div>
+          <a class="more" href="https://github.com/AdanEinstein/whatsapp-claude-plugin#ligado-24-horas">Step by step in the README (Portuguese)</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band close">
+    <div class="wrap">
+      <h2>Put Claude on the line</h2>
+      <div class="board">
+        <div class="board-in">
+          <div class="gate">
+            <span class="gate-label" id="close-label">Install in Claude Code</span>
+            <pre class="cmd" id="cmd-close" tabindex="0" aria-labelledby="close-label"><code>claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin</code><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre>
+            <div class="gate-actions">
+              <button class="btn" type="button" data-copy="#cmd-close" data-done="Copied" data-fail="Ctrl+C">Copy</button>
+              <a class="btn btn-2" href="https://github.com/AdanEinstein/whatsapp-claude-plugin#readme">Read the docs</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>A personal open source project, under the MIT license. Not affiliated with WhatsApp, Meta or Anthropic.</p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin">GitHub</a>
+      <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin#readme">Docs</a>
+      <a href="https://github.com/AdanEinstein/whatsapp-claude-plugin/blob/main/LICENSE">License</a>
+      <a href="../" lang="pt-BR" hreflang="pt-BR">Português</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>
