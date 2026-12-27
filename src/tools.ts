@@ -41,12 +41,24 @@ export function buildServer(): McpServer {
     {
       description:
         'Estado da conexão com o WhatsApp: desconectado, conectando, aguardando_qr ou conectado. ' +
-        '"outraSessaoAtiva" verdadeiro = a conta está pareada, mas outra sessão do Claude está com a conexão.',
+        '"outraSessaoAtiva" verdadeiro = a conta está pareada, mas outra sessão do Claude está com a conexão. ' +
+        '"parado" verdadeiro = o servidor não vai tentar de novo sozinho; "ultimoErro" diz o que fazer.',
     },
     async () => {
-      const { status, account, lastError } = getState()
+      const { status, account, lastError, downSince, retryAt, halted } = getState()
+      const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString())
       // `outraSessaoAtiva`: outra sessão do Claude nesta máquina está com a conexão; whatsapp_take_over a traz para cá.
-      return text(JSON.stringify({ status, conta: account, ultimoErro: lastError, outraSessaoAtiva: status !== 'conectado' && otherSessionActive() }))
+      return text(
+        JSON.stringify({
+          status,
+          conta: account,
+          ultimoErro: halted ?? lastError, // parado: o motivo que pede ação do dono, mesmo que um QR tenha expirado depois
+          foraDesde: iso(downSince),
+          proximaTentativa: iso(retryAt),
+          parado: halted ? true : undefined,
+          outraSessaoAtiva: status !== 'conectado' && otherSessionActive(),
+        }),
+      )
     },
   )
 

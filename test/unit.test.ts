@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -21,6 +21,7 @@ import { serverInfo } from '../src/brand.ts'
 import { openPort, serve, startHttp } from '../src/http.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
+import { describeWait, nextReconnect } from '../src/reconnect.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -210,6 +211,9 @@ test('agente: horário e escopo de contatos', () => {
   assert.equal(pickAgent([{ ...AGENT, ativo: 0 }], CHAT, 12), undefined)
   assert.equal(pickAgent([{ ...AGENT, horario: '8-18' }], CHAT, 20), undefined)
 })
+
+/** Aviso sem escopo, como o esquema o lê. */
+const TODOS: Aviso['para'] = { agentes: [], contatos: [] }
 
 // Runner com store em memória, LLM e envio falsos, relógio e timers controlados.
 function harness(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null = AGENT) {
@@ -1303,6 +1307,17 @@ test('agente: a frase de "não sei" é das instruções do dono, com padrão qua
   assert.match(p, /Não invente preço, prazo nem promessa/)
 })
 
+test('avisos: o agente é mandado responder com o item antes de repassar; sem item, o prompt não fala disso', () => {
+  const com = systemPrompt(AGENT, [], '- Estou em reunião até as 15h.')
+  assert.match(com, /responda você mesmo com o que o item diz/)
+  assert.match(com, /fugir das instruções do dono, e nenhum aviso do dono responder, faça o que/)
+  assert.doesNotMatch(systemPrompt(AGENT), /responda você mesmo com o que o item diz|e nenhum aviso do dono responder/)
+})
+
+test('avisos: o agente aberto não repassa ao dono o que um aviso já responde', () => {
+  assert.match(openRules([], []), /Se um aviso do dono já responde ao que o cliente quer, responda você e não use "enviar"/)
+})
+
 test('avisos: item com validade some na hora, lembrança fica, e todo agente recebe no prompt', async () => {
   const settings: Record<string, string> = {}
   const store = {
@@ -1313,8 +1328,8 @@ test('avisos: item com validade some na hora, lembrança fica, e todo agente rec
     setSetting: (k: string, v: string) => void (settings[k] = v),
   }
   const save = agentTools(store).find((t) => t.name === 'set_avisos')!
-  const fora = { texto: 'Domingo, 20/12, das 13h às 18h: fora, numa obra.', expira: '2026-12-20T18:00' }
-  const mudou = { texto: 'Em novembro de 2026 o dono mudou para a Rua X.', expira: '' }
+  const fora = { texto: 'Domingo, 20/12, das 13h às 18h: fora, numa obra.', expira: '2026-12-20T18:00', para: TODOS }
+  const mudou = { texto: 'Em novembro de 2026 o dono mudou para a Rua X.', expira: '', para: TODOS }
   await save.run({ avisos: [fora, mudou] } as never)
   const at = (iso: string) => new Date(iso).getTime()
   assert.deepEqual(avisos(store, at('2026-12-20T14:00')), [fora, mudou])
@@ -1331,6 +1346,79 @@ test('avisos: item com validade some na hora, lembrança fica, e todo agente rec
   assert.deepEqual(avisos(store), [])
   settings.avisos = 'texto solto de versão antiga'
   assert.deepEqual(avisos(store), [], 'valor ilegível não derruba o agente')
+})
+
+test('avisos: o escopo filtra por agente e por contato, com os dois endereços; item antigo vale para todos', () => {
+  const item = (texto: string, agentes: string[] = [], contatos: string[] = []): Aviso => ({ texto, expira: '', para: { agentes, contatos } })
+  const list = [item('todos'), item('só vendas', ['vendas']), item('só o número', [], ['+55 11 90000-0001']), item('só o LID', [], ['111@lid']), item('os dois', ['vendas'], ['5511900000001'])]
+  const vale = (agente: string, chats: string[]) => avisosFor(list, agente, chats).map((a) => a.texto)
+  assert.deepEqual(vale('loja', ['5511900000009@s.whatsapp.net']), ['todos'])
+  assert.deepEqual(vale('vendas', ['5511900000009@s.whatsapp.net']), ['todos', 'só vendas'])
+  assert.deepEqual(vale('loja', ['5511900000001@s.whatsapp.net']), ['todos', 'só o número'], 'agente e contato: os dois têm de valer')
+  assert.deepEqual(vale('vendas', ['222@lid', '5511900000001@s.whatsapp.net']), ['todos', 'só vendas', 'só o número', 'os dois'], 'vale o segundo endereço')
+  assert.deepEqual(vale('loja', ['5511900000009@s.whatsapp.net', '111@lid']), ['todos', 'só o LID'])
+
+})
+
+test('avisos: o que já estava gravado sem escopo continua valendo para todos', () => {
+  const s = openStore(':memory:')
+  s.setSetting('avisos', JSON.stringify([{ texto: 'antigo', expira: '' }]))
+  const lido = [{ texto: 'antigo', expira: '', para: TODOS }]
+  assert.deepEqual(avisos(s), lido)
+  assert.deepEqual(avisosFor(avisos(s), 'qualquer', []), lido)
+})
+
+test('avisos: o runner pede os itens do agente e da conversa que está atendendo, na resposta e no envio a pedido do dono', async (t) => {
+  const seen: [string, string[]][] = []
+  const prompts: string[] = []
+  const h = sendHarness(t, {
+    notes: (agent, chats) => (seen.push([agent.nome, chats]), '- recado'),
+    ask: async (system) => (prompts.push(system), 'Oi!'),
+  })
+  h.receive({ chat: JOAO, alt: '111@lid' })
+  await h.settle()
+  assert.deepEqual(seen, [['vendas', [JOAO, '111@lid']]])
+  await h.runner.write([JOAO], 'avise que chegou')
+  assert.deepEqual(seen[1], ['vendas', [JOAO, '111@lid']])
+  assert.match(prompts[0]!, /- recado/)
+  assert.match(prompts[1]!, /- recado/)
+})
+
+test('avisos: ao gravar, o nome vira os endereços, e item cujo escopo não dá para conferir não é gravado', async (t) => {
+  const h = sendHarness(t)
+  const item = (texto: string, agentes: string[] = [], contatos: string[] = []): Aviso => ({ texto, expira: '', para: { agentes, contatos } })
+  const stored = () => JSON.parse(h.store.setting('avisos')!) as unknown
+  const said = saveAvisos(h.store, [item('documento pronto', ['vendas'], ['joao silva', '+55 11 90000-0009']), item('recado para a Maria, que não está em agente nenhum', [], ['Maria']), item('fantasma', ['fantasma'])], h.wire.contact)
+  assert.match(said, /^1 guardado\(s\)\. Não guardei: "recado para a Maria, que não está em age…" \(Não achei "Maria" na lista/)
+  assert.match(said, /Não guardei: "fantasma" \(Não existe agente "fantasma"\)\./)
+  assert.deepEqual(stored(), [item('documento pronto', ['vendas'], [JOAO, '111@lid', '+55 11 90000-0009'])])
+
+  assert.match(saveAvisos(h.store, [item('sem agenda', [], ['João Silva'])]), /^0 guardado\(s\)\. Não guardei: "sem agenda" \(não consegui conferir o contato\)\.$/)
+  assert.deepEqual(stored(), [], 'sem o escopo, o item não vai para todo mundo')
+  const antigo = { texto: 'sem para', expira: '' }
+  assert.equal(saveAvisos(h.store, [antigo as Aviso]), '1 guardado(s).')
+  assert.deepEqual(stored(), [antigo])
+  assert.equal(saveAvisos(h.store, []), 'Avisos apagados.')
+
+  // Lista de endereços maior que a do esquema apagaria todos os avisos na leitura: o item fica de fora.
+  const muitos = Array.from({ length: 19 }, (_, i) => `55119111100${String(i).padStart(2, '0')}`)
+  assert.match(saveAvisos(h.store, [item('fica'), item('grande', [], [...muitos, 'João Silva'])], h.wire.contact), /Não guardei: "grande" \(Contatos demais/)
+  assert.deepEqual(avisos(h.store), [item('fica')])
+
+  const tool = agentTools(h.store, undefined, undefined, { wire: h.wire, show: () => {} }).find((x) => x.name === 'set_avisos')!
+  assert.equal(await tool.run({ avisos: [item('pela tool', [], ['João Silva'])] } as never), '1 guardado(s).')
+  assert.deepEqual(avisos(h.store), [item('pela tool', [], [JOAO, '111@lid'])])
+})
+
+test('avisos: no claude -p o contato desconhecido não é gravado e o dono é avisado; agente criado na mesma resposta vale', (t) => {
+  const h = sendHarness(t)
+  const reply = applyConfig({ resposta: 'Guardado.', avisos: [{ texto: 'x', para: { contatos: ['Maria'] } }] }, h.store, undefined, h.wire.contact)
+  assert.match(reply!, /^Guardado\.\n\n\(0 guardado\(s\)\. Não guardei: "x" \(Não achei "Maria"/)
+  assert.deepEqual(avisos(h.store), [])
+
+  const novo = { nome: 'novo', instrucoes: 'atende', contatos: '5511900000004', ativo: true }
+  assert.equal(applyConfig({ resposta: 'ok', salvar: [novo], avisos: [{ texto: 'pronto', para: { agentes: ['novo'], contatos: ['Maria'] } }] }, h.store, undefined, h.wire.contact), 'ok')
+  assert.deepEqual(avisos(h.store)[0]?.para, { agentes: ['novo'], contatos: ['5511900000004@s.whatsapp.net'] })
 })
 
 test('status: o dono publica, lista e apaga; limite diário, validade de 24 h e falha do WhatsApp', async () => {
@@ -2335,4 +2423,42 @@ test('serve: /health aberto com a versão; /desligar só com o token, e uma vez'
 
 test('startHttp: token curto impede a subida', async () => {
   await assert.rejects(startHttp({ port: 0, host: '127.0.0.1', token: 'curto', buildServer: noMcp }), /mínimo 32 caracteres/)
+})
+
+test('reconexão: a espera começa em 3 s e dobra a cada tentativa', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3].map((n) => (nextReconnect(428, n) as { em: number }).em),
+    [3_000, 6_000, 12_000, 24_000],
+  )
+})
+
+test('reconexão: a espera para de crescer em 5 minutos', () => {
+  assert.equal((nextReconnect(408, 20) as { em: number }).em, 300_000)
+})
+
+test('reconexão: queda sem código também tenta de novo, com motivo', () => {
+  const next = nextReconnect(undefined, 0)
+  assert.equal((next as { em: number }).em, 3_000)
+  assert.ok(next.motivo)
+})
+
+test('reconexão: depois de parear (515) reconecta na hora', () => {
+  assert.equal((nextReconnect(515, 5) as { em: number }).em, 0)
+})
+
+test('reconexão: 401, 403, 411 e 440 param, cada um com seu motivo', () => {
+  const results = [401, 403, 411, 440].map((code) => nextReconnect(code, 0))
+  for (const r of results) assert.ok('parar' in r && r.parar && r.motivo)
+  assert.equal(new Set(results.map((r) => r.motivo)).size, 4)
+})
+
+test('reconexão: conta recusada (403) não agenda nova tentativa', () => {
+  const next = nextReconnect(403, 0)
+  assert.match(next.motivo, /403/)
+  assert.ok('parar' in next && !('em' in next))
+})
+
+test('reconexão: a espera é escrita em segundos ou minutos', () => {
+  assert.equal(describeWait(12_000), 'em 12 s')
+  assert.equal(describeWait(300_000), 'em 5 min')
 })

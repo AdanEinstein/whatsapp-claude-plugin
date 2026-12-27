@@ -587,9 +587,15 @@ uma mini memória com dois tipos de item:
 - **sem validade**, para o que deve ficar: `agente, lembra que mês passado mudei de endereço, agora
   é na Rua X`. Fica até você pedir `agente, esquece o endereço`.
 
-Todos os agentes recebem os itens que ainda valem e repassam o que couber quando alguém procurar
+Os agentes recebem os itens que ainda valem e respondem com o que couber quando alguém procurar
 por você. Quem julga se um item serve à conversa é o modelo. `agente, o que você tem guardado?`
 lista tudo; `agente, apaga os avisos` limpa.
+
+Um aviso também pode valer só para um contato ou só para um agente: `agente, se a Maria perguntar,
+diz que o documento está pronto`. Quem filtra é o servidor, que só entrega o item nas conversas
+certas. Pelo nome, ele acha quem está nos `contatos` de um agente ligado; para os demais, diga o
+número com DDI. Se não achar o contato, o item não é guardado, e o assistente avisa. Quando a
+mensagem tem a ver com um aviso, o agente responde com ele em vez de repassar a pergunta a você.
 
 Em áudio, o começo da transcrição é comparado ao nome com tolerância de uma letra ("Via" vale por
 "Bia"), porque o transcritor erra nomes próprios. Nomes curtos e incomuns funcionam melhor.
@@ -801,6 +807,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   fechar, uma das outras assume em até 30 segundos. O atendente automático roda na sessão que
   estiver com a conexão. Vale entre sessões da mesma máquina.
 - Só enxerga mensagens que chegam com o servidor ligado.
+- Quando a conexão cai, o servidor tenta de novo sozinho com espera crescente, de 3 segundos até
+  5 minutos. Se o WhatsApp recusar a conta ou encerrar a sessão, ele para e `whatsapp_status` diz o
+  motivo.
 - Alguns contatos chegam por um identificador `@lid` em vez do número. O agente reconhece o
   contato pelo número quando o WhatsApp informa os dois; `send_message` ainda exige na allowlist
   o identificador exato da conversa. `find_contacts` devolve os dois quando conhece.

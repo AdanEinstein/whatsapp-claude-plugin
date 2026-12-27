@@ -132,7 +132,8 @@ test('http: /health aberto, /mcp só com o token certo', async () => {
         requestInit: { headers: { Authorization: `Bearer ${token}` } },
       }),
     )
-    assert.equal((await client.listTools()).tools.length, TOOLS.length)
+    // Um servidor só: não há outra sessão de quem tomar a conexão.
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), TOOLS.filter((t) => t !== 'whatsapp_take_over'))
     assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
     await client.close()
   } finally {
