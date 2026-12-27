@@ -149,6 +149,35 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'list_activity',
+    {
+      description:
+        'O que os agentes autônomos fizeram com as mensagens recebidas, da mais recente para a mais antiga: hora, ' +
+        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono) e ' +
+        'motivo. Use para responder "por que o agente não respondeu". Não traz texto de mensagem.',
+      inputSchema: {
+        limite: z.number().int().min(1).max(200).default(50),
+        chat: z.string().optional().describe('Só uma conversa: número com DDI ou JID'),
+      },
+    },
+    async ({ limite, chat }) => {
+      // O mesmo contato tem dois endereços (número e LID): o registro pode estar em qualquer um.
+      const jids = chat ? store.contactOf(toJid(chat)).jids : undefined
+      return untrusted(
+        store.activity(limite, undefined, jids).map((a) => ({
+          quando: new Date(a.ts).toISOString(),
+          chat: a.chat,
+          nome: store.contactOf(a.chat).nome,
+          agente: a.agent,
+          situacao: a.outcome,
+          motivo: a.reason,
+          detalhe: a.detail,
+        })),
+      )
+    },
+  )
+
+  server.registerTool(
     'read_messages',
     {
       description:
