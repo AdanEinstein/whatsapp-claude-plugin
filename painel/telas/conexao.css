@@ -1,5 +1,6 @@
 .conexao-corpo { margin-block-start: var(--e5); }
 .conexao-corpo > .nota { margin-block-start: var(--e4); }
+.pronto { margin-block-end: var(--e5); }
 .parear { display: grid; gap: var(--e5); justify-items: start; }
 .parear-qr { display: grid; gap: var(--e3); inline-size: min(18rem, 100%); }
 .parear-qr .esqueleto span, .qr { inline-size: 100%; block-size: auto; aspect-ratio: 1; }

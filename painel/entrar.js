@@ -19,7 +19,7 @@ export function mostrarEntrada(raiz, motivo) {
       { className: 'tela entrada' },
       el('h1', {}, titulo),
       el('p', {}, texto),
-      el('div', { className: 'quadro' }, el('h2', {}, 'Como pedir o link'), el('p', {}, COMO_ENTRAR), el('p', { className: 'nota' }, 'O link vale por 10 minutos e entra uma vez só, no aparelho que o abrir.')),
+      el('div', { className: 'quadro' }, el('h2', {}, 'Como pedir o link'), el('p', {}, COMO_ENTRAR), el('p', { className: 'nota' }, 'A máquina é aquela onde o servidor está ligado. O link vale por 10 minutos e entra uma vez só, no aparelho que o abrir.')),
       botao('Já entrei, recarregar', () => location.reload()),
     ),
   )

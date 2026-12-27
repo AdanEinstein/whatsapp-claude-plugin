@@ -1,0 +1,117 @@
+// A lógica pura do painel, e as regras que valem para todo arquivo de painel/. O que é desenho se confere olhando.
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { celulas, esperaDeContato, formatarConta, lerRota, letreiros, motivoDaQueda, plural, proximaTentativa, quando, situacaoDaConexao } from '../painel/lib.js'
+
+test('conexão: cada situação tem título, letreiro que cabe em 18 palhetas e a ação certa', () => {
+  const casos = [
+    [{ status: 'conectado', pareado: true }, 'conectado', undefined, false],
+    [{ status: 'aguardando_qr', pareado: false }, 'qr', 'parear', true],
+    [{ status: 'conectando', pareado: false }, 'preparando', 'parear', true],
+    [{ status: 'conectando', pareado: true }, 'conectando', undefined, false],
+    [{ status: 'desconectado', pareado: false }, 'nunca', 'parear', true],
+    [{ status: 'desconectado', pareado: false, causa: 'revogada' }, 'revogada', 'parear', true],
+    [{ status: 'desconectado', pareado: true, causa: 'tomada' }, 'tomada', 'retomar', true],
+    [{ status: 'desconectado', pareado: true, causa: 'recusada' }, 'recusada', 'retomar', true],
+    [{ status: 'desconectado', pareado: true, causa: 'desatualizado' }, 'desatualizado', 'retomar', true],
+    [{ status: 'desconectado', pareado: true, causa: 'queda' }, 'queda', 'retomar', false],
+    [{ status: 'desconectado', pareado: true, causa: 'uma-causa-nova' }, 'queda', 'retomar', false],
+  ]
+  for (const [conexao, chave, acao, pede] of casos) {
+    const s = situacaoDaConexao(conexao)
+    assert.deepEqual([s.chave, s.acao, s.pede], [chave, acao, pede], JSON.stringify(conexao))
+    assert.ok(s.titulo && s.palheta.length <= 18, chave)
+    if (acao === 'retomar') assert.ok(s.rotulo, chave)
+    if (chave !== 'conectado') assert.ok(s.resumo, chave)
+  }
+})
+
+test('conexão: sem conta pareada pede QR qualquer que seja a causa, e a frase do servidor não decide nada', () => {
+  for (const causa of ['tomada', 'recusada', 'desatualizado', 'queda', undefined]) assert.equal(situacaoDaConexao({ status: 'desconectado', pareado: false, causa }).acao, 'parear')
+  assert.equal(situacaoDaConexao({ status: 'desconectado', pareado: true, causa: 'queda', ultimoErro: 'Outro programa conectou nesta conta' }).chave, 'queda')
+})
+
+test('conexão: um estado que o painel não conhece cai num texto neutro, nunca em branco', () => {
+  for (const conexao of [undefined, {}, { status: 'novidade' }]) {
+    const s = situacaoDaConexao(conexao)
+    assert.ok(s.titulo && s.texto && s.palheta && s.resumo)
+    assert.equal(s.acao, undefined)
+  }
+})
+
+test('letreiros: dizem o estado em texto; sem contato, não repetem o que se sabia', () => {
+  const estado = { conexao: { status: 'conectado', pareado: true }, modoAutonomo: true }
+  assert.deepEqual(letreiros(estado).conexao, { texto: 'Conectado', dito: 'Conexão: conectado', tom: undefined })
+  assert.equal(letreiros(estado).autonomo.dito, 'Modo autônomo: ligado')
+  const desligado = letreiros({ conexao: { status: 'aguardando_qr' }, modoAutonomo: false })
+  assert.deepEqual([desligado.conexao.dito, desligado.autonomo.tom, desligado.autonomo.texto.length], ['Conexão: aguardando QR', 'apagado', 18])
+  const fora = letreiros(estado, false)
+  assert.deepEqual([fora.conexao.texto, fora.autonomo.texto], ['Sem contato', ''])
+  assert.match(fora.autonomo.dito, /sem informação/)
+  assert.ok(letreiros(undefined).conexao.dito)
+})
+
+test('motivo da queda: mostra a frase do servidor, conhecida ou não; sem motivo, uma frase neutra', () => {
+  assert.equal(motivoDaQueda('conexão fechada (código 428)'), 'Conexão fechada (código 428).')
+  assert.equal(motivoDaQueda('A conexão foi fechada (código 428).'), 'A conexão foi fechada (código 428).')
+  assert.equal(motivoDaQueda(' algo novo '), 'Algo novo.')
+  for (const nada of [undefined, null, '', '  ']) assert.equal(motivoDaQueda(nada), 'O servidor não informou o motivo.')
+})
+
+test('rota: lê a tela e os parâmetros do endereço; o que não é rota leva ao Início', () => {
+  assert.equal(lerRota('#/conexao').rota, 'conexao')
+  const { rota, parametros } = lerRota('#/atividade?situacao=sem-resposta&n=2')
+  assert.deepEqual([rota, parametros.get('situacao'), parametros.get('n')], ['atividade', 'sem-resposta', '2'])
+  for (const ruim of ['', '#', '#/', undefined, '#/../x', '#/<b>', '#/Início']) assert.equal(lerRota(ruim).rota, 'inicio', String(ruim))
+  assert.equal(lerRota('#/nao-existe').rota, 'nao-existe', 'quem sabe quais telas existem é telas.js')
+})
+
+test('palhetas: texto curto completa com vazias, texto longo é cortado, espaço é palheta vazia', () => {
+  assert.deepEqual(celulas('é o', 5), ['É', '', 'O', '', ''])
+  assert.deepEqual(celulas('Desconectado', 4), ['D', 'E', 'S', 'C'])
+  assert.deepEqual(celulas('Autônomo desligado', 18).join(''), 'AUTÔNOMODESLIGADO')
+  assert.deepEqual(celulas(undefined, 2), ['', ''])
+})
+
+test('conta: número do Brasil formatado, com ou sem o aparelho; o que não é número volta sem o domínio', () => {
+  assert.equal(formatarConta('5511900000001:7@s.whatsapp.net'), '+55 11 90000-0001')
+  assert.equal(formatarConta('551130000001@s.whatsapp.net'), '+55 11 3000-0001')
+  assert.equal(formatarConta('351900000001@s.whatsapp.net'), '+351900000001')
+  assert.equal(formatarConta('algo@lid'), 'algo')
+  assert.equal(formatarConta(undefined), '')
+})
+
+test('horários: no fuso do servidor, com o dia dito por extenso', () => {
+  const agora = new Date('2026-12-27T20:00:00Z')
+  const fuso = 'America/Sao_Paulo'
+  assert.equal(quando('2026-12-27T17:20:00Z', fuso, agora), 'hoje às 14:20')
+  assert.equal(quando('2026-12-27T01:05:00Z', fuso, agora), 'ontem às 22:05', 'em UTC ainda seria hoje')
+  assert.match(quando('2026-12-03T17:20:00Z', fuso, agora), /^em 3 de dez\.? às 14:20$/)
+  assert.match(quando('2025-12-03T17:20:00Z', fuso, agora), /2025/)
+  for (const ruim of [undefined, '', 'x']) assert.equal(quando(ruim, fuso, agora), '')
+  assert.equal(proximaTentativa('2026-12-27T20:00:30Z', fuso, agora), 'em instantes')
+  assert.equal(proximaTentativa('2026-12-27T20:04:00Z', fuso, agora), 'hoje às 17:04')
+  assert.equal(proximaTentativa(undefined, fuso, agora), '')
+})
+
+test('plural e espera de contato', () => {
+  assert.deepEqual([plural(1, 'conversa', 'conversas'), plural(1284, 'conversa', 'conversas')], ['1 conversa', '1.284 conversas'])
+  assert.deepEqual([0, 1, 4, 5, 99].map(esperaDeContato), [1_000, 2_000, 16_000, 30_000, 30_000])
+})
+
+test('painel/: nada embutido, nada de fora, nenhum innerHTML, nenhuma cor de terceiro nem cor solta', () => {
+  const pasta = join(import.meta.dirname, '..', 'painel')
+  const arquivos = readdirSync(pasta, { recursive: true }).filter((f) => /\.(html|css|js|svg)$/.test(f))
+  assert.ok(arquivos.includes('index.html') && arquivos.length > 10)
+  for (const nome of arquivos) {
+    const texto = readFileSync(join(pasta, nome), 'utf8')
+    assert.doesNotMatch(texto.replaceAll('http://www.w3.org/2000/svg', ''), /https?:\/\/|\/\/[a-z0-9-]+\.[a-z]{2,}\//i, `${nome}: endereço de fora`)
+    assert.doesNotMatch(texto, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, nome)
+    assert.doesNotMatch(texto, /25d366|075e54|128c7e/i, `${nome}: verde do WhatsApp`)
+    if (/\.(html|svg)$/.test(nome)) assert.doesNotMatch(texto, /<script(?![^>]*\ssrc=)|<style|\sstyle=|\son\w+=/i, nome)
+    if (nome.endsWith('.js')) assert.doesNotMatch(texto, /setAttribute\(\s*['"]style/, `${nome}: a CSP bloqueia`)
+    if (nome.endsWith('.css')) assert.doesNotMatch(texto.replace(/:root \{[^}]*color-scheme[^}]*\}/, ''), /#[0-9a-f]{3,8}\b|\brgba?\(/i, `${nome}: cor fora de :root`)
+  }
+})

@@ -35,6 +35,7 @@ export async function api(caminho, { metodo, corpo, como = 'json', prazoMs = 30_
   }
   const { erro } = await resposta.json().catch(() => ({}))
   if (resposta.status === 401) aoPerderSessao()
+  if (resposta.status === 500) throw new ErroDaApi(500, 'O servidor teve um erro e não terminou o pedido. Tente de novo em instantes.')
   // Erro sem frase do servidor vem de quem está no caminho (túnel, proxy): o servidor não respondeu.
   throw new ErroDaApi(resposta.status, typeof erro === 'string' && erro ? erro : SEM_CONTATO)
 }

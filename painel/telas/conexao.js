@@ -29,6 +29,7 @@ export const tela = {
     let temQr = false
     let pediu = false // o dono quer ler um QR nesta visita
     let levas = 0
+    let recemConectado = false // conectou com esta tela aberta
     let demora
     let antes = ''
     let atual = estado
@@ -49,6 +50,7 @@ export const tela = {
     }
     async function retomar() {
       resposta.limpar()
+      recemConectado = false
       try {
         const { conectado } = await api('/api/conexao/retomar', { metodo: 'POST' })
         if (!conectado) resposta.erro('Ainda não conectou. Confira a internet da máquina do servidor e tente de novo.')
@@ -79,6 +81,7 @@ export const tela = {
       }
       if (s.chave === 'conectado')
         return [
+          recemConectado && el('p', { className: 'pronto' }, 'O servidor já recebe as mensagens desta conta. ', el('a', { href: '#/inicio' }, 'Ver o que dá para fazer')),
           dados([['Conta', formatarConta(conexao.conta)], ['Conectado desde', quando(conexao.conectadoDesde, fuso)]]),
           el('p', { className: 'nota' }, 'Para desconectar, abra Dispositivos conectados no celular e remova este aparelho.'),
         ]
@@ -93,7 +96,10 @@ export const tela = {
       atual = novo
       const s = situacaoDaConexao(novo.conexao)
       if (s.chave === 'qr' || s.chave === 'preparando') pediu = true
-      if (s.chave === 'conectado') pediu = false
+      if (s.chave === 'conectado') {
+        recemConectado ||= pediu
+        pediu = false
+      }
       if (s.chave === 'nunca' || s.chave === 'revogada') renovar()
       const agora = JSON.stringify([novo.conexao, temQr, pediu, levas >= LEVAS])
       if (agora === antes) return

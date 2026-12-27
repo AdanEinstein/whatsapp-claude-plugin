@@ -189,6 +189,8 @@ a.linha.pede:hover { background: var(--amber-hover); }
 .risco { color: var(--risk); }
 .confirmacao .acoes { margin-block-start: var(--e2); }
 .recado { display: flex; align-items: start; gap: var(--e3); margin-block-start: var(--e4); }
+.recado > * { animation: surgir 0.2s var(--ease); }
+@keyframes surgir { from { opacity: 0; } }
 .recado:empty { display: none; }
 .recado[data-tom="erro"] { padding: var(--e3) var(--e4); border-radius: 4px; background: var(--flap); }
 .recado[data-tom="erro"] .icone { color: var(--amber); }
@@ -216,5 +218,6 @@ a.linha.pede:hover { background: var(--amber-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .botao, .chave input, .chave input::before { transition: none; }
+  .recado > * { animation: none; }
   .esqueleto span { animation: none; opacity: 0.7; }
 }

@@ -38,7 +38,7 @@ export function situacaoDaConexao(conexao) {
       : { ...fora, chave: 'nunca', titulo: 'Conecte o seu WhatsApp', texto: 'Você faz isso uma vez. Depois o servidor conecta sozinho.', resumo: 'Falta ler o QR code com o celular.', acao: 'parear' }
   switch (causa) {
     case 'tomada':
-      return { ...fora, chave: 'tomada', titulo: 'Outro programa está com a conexão', texto: 'O WhatsApp aceita uma conexão por vez neste aparelho. Ao retomar, este servidor volta a receber as mensagens e o outro para.', resumo: 'Outro programa está com a conexão.', acao: 'retomar', rotulo: 'Retomar a conexão' }
+      return { ...fora, chave: 'tomada', titulo: 'Outro programa está com a conexão', texto: 'Só um programa por vez pode usar esta conexão. Ao retomar, este servidor volta a receber as mensagens e o outro para.', resumo: 'Outro programa está com a conexão.', acao: 'retomar', rotulo: 'Retomar a conexão' }
     case 'recusada':
       return { ...fora, chave: 'recusada', titulo: 'O WhatsApp recusou a conexão', texto: 'Abra o WhatsApp no celular e veja se há aviso de bloqueio. Só depois tente de novo.', resumo: 'O WhatsApp recusou a conexão. Veja o celular.', acao: 'retomar', rotulo: 'Já olhei, tentar de novo' }
     case 'desatualizado':
