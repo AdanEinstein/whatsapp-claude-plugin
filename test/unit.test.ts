@@ -14,7 +14,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn, setAutonomous } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { hideAccessCode, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -2478,6 +2478,12 @@ test('reconexão: conta recusada (403) não agenda nova tentativa', () => {
   assert.ok('parar' in next && !('em' in next))
 })
 
+test('reconexão: cada código diz a causa, e tudo que não pede ação é queda', () => {
+  const causas = { 401: 'revogada', 440: 'tomada', 403: 'recusada', 411: 'desatualizado' }
+  for (const [code, causa] of Object.entries(causas)) assert.equal(nextReconnect(Number(code), 0).causa, causa, code)
+  for (const code of [408, 428, 503, 515, undefined]) assert.equal(nextReconnect(code, 0).causa, 'queda', String(code))
+})
+
 test('reconexão: a espera é escrita em segundos ou minutos', () => {
   assert.equal(describeWait(12_000), 'em 12 s')
   assert.equal(describeWait(300_000), 'em 5 min')
@@ -3205,19 +3211,20 @@ const BEARER = 't'.repeat(64)
 type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
 
 /** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
-async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string); dir?: string; voz?: PainelVoz; bridge?: ReturnType<typeof makeBridge>; dados?: Omit<PainelDados, 'store'> } = {}) {
+async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string); dir?: string; voz?: PainelVoz; bridge?: ReturnType<typeof makeBridge>; dados?: Omit<PainelDados, 'store'>; autonomo?: Parameters<typeof makePainel>[0]['autonomo'] } = {}) {
   const store = openStore(':memory:')
   const server = await openPort(0, '127.0.0.1')
   const { port } = server.address() as AddressInfo
-  const world = { now: Date.now(), state: { status: 'desconectado' } as PainelState, paired: 0, fail: false }
+  const world = { now: Date.now(), state: { status: 'desconectado' } as Omit<PainelState, 'paired'> & { paired?: boolean }, paired: 0, fail: false }
   const painel = makePainel({
     dir: o.dir ?? join(import.meta.dirname, '..', 'painel'),
     port: () => port,
     publicUrl: () => (typeof o.publicUrl === 'function' ? o.publicUrl() : (o.publicUrl ?? '')),
     bearerOk: bearerCheck(BEARER),
     sessions: { add: store.addPanelSession, touch: store.touchPanelSession, list: store.panelSessions, drop: store.dropPanelSession },
-    state: () => world.state,
+    state: () => ({ paired: false, ...world.state }),
     summary: () => ({ modoAutonomo: true, pedemODono: 2 }),
+    autonomo: o.autonomo,
     pair: async () => {
       if (world.fail) throw new Error('detalhe interno')
       world.paired++
@@ -3292,7 +3299,7 @@ test('painel: nada de /api responde sem sessão válida', async (t) => {
   const own = { origin, 'x-painel': '1' }
   for (const [method, path] of [
     ['GET', '/api/estado'], ['GET', '/api/eventos'], ['GET', '/api/acessos'], ['GET', '/api/inexistente'], ['HEAD', '/api/estado'],
-    ['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['DELETE', `/api/acessos/${'a'.repeat(64)}`],
+    ['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['PUT', '/api/autonomo'], ['DELETE', `/api/acessos/${'a'.repeat(64)}`],
   ] as const) {
     assert.equal((await ask(path, own, method)).status, 401, `${method} ${path}`)
     assert.equal((await ask(path, { ...own, cookie: `painel=${'a'.repeat(64)}` }, method)).status, 401, `${method} ${path} com cookie inventado`)
@@ -3373,7 +3380,7 @@ test('painel: toda rota que muda algo exige Origin do painel e x-painel; sair de
     {}, { origin }, { 'x-painel': '1' }, { origin, 'x-painel': '0' },
     { origin: 'https://evil.example', 'x-painel': '1' }, { origin: 'null', 'x-painel': '1' }, { origin: 'http://127.0.0.1:1', 'x-painel': '1' },
   ]
-  for (const [method, path] of [['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['DELETE', `/api/acessos/${other}`]] as const)
+  for (const [method, path] of [['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['PUT', '/api/autonomo'], ['DELETE', `/api/acessos/${other}`]] as const)
     for (const headers of bad) assert.equal((await ask(path, { cookie, ...headers }, method)).status, 403, `${method} ${path} ${JSON.stringify(headers)}`)
   assert.equal(world.paired, 0)
 
@@ -3464,7 +3471,7 @@ test('painel: /api/estado traz a reconexão, a hora do servidor e, parado, o mot
   const { agora, fuso, ...rest } = await estado()
   assert.deepEqual(rest, {
     versao: '9.9.9',
-    conexao: { status: 'desconectado', conta: '551@s.whatsapp.net', ultimoErro: 'caiu', foraDesde: '1970-01-01T00:00:00.000Z', proximaTentativa: '1970-01-01T00:01:00.000Z', parado: false },
+    conexao: { status: 'desconectado', conta: '551@s.whatsapp.net', ultimoErro: 'caiu', foraDesde: '1970-01-01T00:00:00.000Z', proximaTentativa: '1970-01-01T00:01:00.000Z', parado: false, pareado: false },
     modoAutonomo: true,
     pedemODono: 2,
   })
@@ -3472,7 +3479,68 @@ test('painel: /api/estado traz a reconexão, a hora do servidor e, parado, o mot
   assert.equal(fuso, Intl.DateTimeFormat().resolvedOptions().timeZone)
   world.state = { status: 'desconectado', lastError: 'caiu', halted: 'pareie de novo' }
   const { conexao } = await estado()
-  assert.deepEqual(conexao, { status: 'desconectado', ultimoErro: 'pareie de novo', parado: true })
+  assert.deepEqual(conexao, { status: 'desconectado', ultimoErro: 'pareie de novo', parado: true, pareado: false })
+  world.state = { status: 'desconectado', paired: true, cause: 'tomada' }
+  assert.deepEqual((await estado()).conexao, { status: 'desconectado', parado: false, pareado: true, causa: 'tomada' })
+  world.state = { status: 'conectado', paired: true, connectedSince: 60_000 }
+  assert.deepEqual((await estado()).conexao, { status: 'conectado', parado: false, pareado: true, conectadoDesde: '1970-01-01T00:01:00.000Z' })
+})
+
+test('painel: mudar só a causa da queda já gera um evento de estado novo', async (t) => {
+  const { enter, origin, world } = await openPanel(t)
+  world.state = { status: 'desconectado', paired: true, cause: 'queda' }
+  const events = await openEvents(origin, (await enter()).cookie)
+  assert.equal((await events.next())!.data.conexao.causa, 'queda')
+  world.state = { status: 'desconectado', paired: true, cause: 'tomada' }
+  const next = await events.next()
+  assert.deepEqual([next!.type, next!.data.conexao.causa], ['estado', 'tomada'])
+  await events.close()
+})
+
+test('painel: PUT /api/autonomo exige sessão e origem, confere o corpo e devolve como o modo ficou', async (t) => {
+  const calls: boolean[] = []
+  const autonomo = (ligado: boolean) => {
+    calls.push(ligado)
+    return { modoAutonomo: ligado, permitido: true, ativos: 3 }
+  }
+  const { ask, enter, origin } = await openPanel(t, { autonomo })
+  const { cookie } = await enter()
+  const put = (corpo: unknown, headers: Record<string, string>) => ask('/api/autonomo', headers, 'PUT', JSON.stringify(corpo))
+  const own = { cookie, origin, 'x-painel': '1' }
+  assert.equal((await put({ ligado: true }, { origin, 'x-painel': '1' })).status, 401)
+  for (const headers of [{ cookie, 'x-painel': '1' }, { cookie, origin }, { ...own, origin: 'https://evil.example' }])
+    assert.equal((await put({ ligado: true }, headers)).status, 403)
+  for (const ruim of [{ ligado: true, permitir: true }, { ligado: 'sim' }, {}, null]) assert.equal((await put(ruim, own)).status, 400, JSON.stringify(ruim))
+  assert.equal((await ask('/api/autonomo', own)).status, 405, 'GET não muda nada')
+  assert.deepEqual(calls, [])
+
+  for (const ligado of [true, false]) {
+    const { status, body } = await put({ ligado }, own)
+    assert.deepEqual([status, JSON.parse(body)], [200, { modoAutonomo: ligado, permitido: true, ativos: 3 }])
+  }
+  assert.deepEqual(calls, [true, false])
+
+  const sem = await openPanel(t)
+  const semOwn = { cookie: (await sem.enter()).cookie, origin: sem.origin, 'x-painel': '1' }
+  assert.equal((await sem.ask('/api/autonomo', semOwn, 'PUT', '{"ligado":true}')).status, 404)
+})
+
+test('setAutonomous: pausar não mexe na permissão, e só quem pode permitir a liga', (t) => {
+  const s = ajustesDeTeste(t)
+  s.setAgent({ ...AGENT, nome: 'a', ativo: 1 })
+  s.setAgent({ ...AGENT, nome: 'b', ativo: 0 })
+  const gravado = () => [s.setting('cfg:agentEnabled'), s.setting('autonomousOff')]
+
+  assert.deepEqual(setAutonomous(s, true, false), { modoAutonomo: false, permitido: false, ativos: 1 })
+  assert.deepEqual(gravado(), [undefined, undefined], 'sem permissão e sem poder dá-la, nada muda')
+  assert.deepEqual(setAutonomous(s, false, true), { modoAutonomo: false, permitido: false, ativos: 1 })
+  assert.deepEqual(gravado(), [undefined, '1'])
+  assert.deepEqual(setAutonomous(s, true, false), { modoAutonomo: false, permitido: false, ativos: 1 })
+  assert.deepEqual(gravado(), [undefined, '1'], 'a pausa também fica como estava')
+  assert.deepEqual(setAutonomous(s, true, true), { modoAutonomo: true, permitido: true, ativos: 1 })
+  assert.deepEqual(setAutonomous(s, false, true), { modoAutonomo: false, permitido: true, ativos: 1 })
+  assert.deepEqual(gravado(), ['on', '1'], 'pausar não desliga a permissão')
+  assert.deepEqual(setAutonomous(s, true, false), { modoAutonomo: true, permitido: true, ativos: 1 })
 })
 
 test('painel: os eventos trazem o estado, o QR quando aparece e quando some, e o que for publicado', async (t) => {
