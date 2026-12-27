@@ -56,7 +56,7 @@ export const tela = {
   abrir(raiz, { estado, tarefas, ouvir }) {
     let geral = estado
     let voz // o que o servidor contou da voz por último
-    let ajustes // { url, padrao, temChave, segundos }; indefinido enquanto não chegou
+    let ajustes // { url, urlPadrao, padrao, temChave, segundos }; indefinido enquanto não chegou
     let pedido = 0 // número da última leitura ou gravação: resposta de uma anterior é velha
     let ocupada = 0 // envios e amostras em curso
     let fechada = false
@@ -68,7 +68,7 @@ export const tela = {
     const titulo = el('h2')
     const texto = el('p', { 'aria-live': 'polite' })
     const motivo = el('div')
-    const lugarDaAcao = el('div')
+    const lugarDaAcao = el('div', { className: 'acoes' })
     const respostaDaSituacao = recado()
     const situacao = el('div', { className: 'bloco voz-situacao' }, titulo, texto, motivo, lugarDaAcao, respostaDaSituacao.no)
 
@@ -132,7 +132,7 @@ export const tela = {
     const lerAjustes = async () => guardarAjustes(await api('/api/ajustes'))
     function guardarAjustes(lista) {
       const de = (chave) => lista.find((a) => a.chave === chave)
-      ajustes = { url: de('ttsUrl').valor, padrao: de('ttsUrl').origem === 'padrao', temChave: de('ttsApiKey').definido, segundos: de('ttsTimeoutSeconds').valor }
+      ajustes = { url: de('ttsUrl').valor, urlPadrao: de('ttsUrl').padrao, padrao: de('ttsUrl').origem === 'padrao', temChave: de('ttsApiKey').definido, segundos: de('ttsTimeoutSeconds').valor }
     }
 
     function receber(novo) {
@@ -154,7 +154,8 @@ export const tela = {
       if (voz.ligando || (ocupada && !voz.alcancavel)) vigia = setTimeout(() => (document.hidden ? vigiar(ms) : void olhar()), ms)
     }
 
-    const nomeEmUso = () => vozEmUso(voz.vozes, voz.vozAtual)?.nome ?? nomeGuardado(voz.vozAtual) ?? (voz.arquivo ? undefined : voz.vozAtual || undefined)
+    /** `undefined`: a tela só sabe o id, que não diz nada a ninguém. */
+    const nomeEmUso = () => vozEmUso(voz.vozes, voz.vozAtual)?.nome ?? nomeGuardado(voz.vozAtual)
 
     // ---- Situação e última falha ----
 
@@ -179,6 +180,12 @@ export const tela = {
       }
     }, { ocupado: 'Conferindo…' })
 
+    const irAoServidor = botao('Mudar endereço ou chave', () => {
+      if (!ajustes) return servidor.scrollIntoView({ block: 'start' })
+      if (!formulario) editarServidor()
+      lugarDoServidor.querySelector('input').focus()
+    })
+
     let ambar
     let formulario = false // com o formulário do servidor de voz aberto, a lâmpada é do botão dele
     function acender() {
@@ -197,8 +204,8 @@ export const tela = {
       titulo.textContent = s.titulo
       texto.textContent = semCrases(s.texto)
       trocar(motivo, falhou && detalhar(falhou))
-      const acao = s.chave === 'pausa' ? tentar : s.conferir && conferir
-      if (lugarDaAcao.firstChild !== (acao || null)) trocar(lugarDaAcao, acao)
+      const acoes = [s.chave === 'pausa' && tentar, s.conferir && conferir, s.endereco && irAoServidor].filter(Boolean)
+      if (acoes.length !== lugarDaAcao.children.length || acoes.some((no, i) => no !== lugarDaAcao.children[i])) trocar(lugarDaAcao, acoes)
     }
 
     const detalhar = (falhou) => {
@@ -226,14 +233,17 @@ export const tela = {
 
     function mostrarLista() {
       const atual = vozEmUso(voz.vozes, voz.vozAtual)?.id ?? voz.vozAtual
-      if (!voz.vozes && atual) fora = { id: atual, nome: nomeEmUso() ?? 'Voz do arquivo enviado' }
+      const emUso = nomeEmUso() ? { nome: nomeEmUso(), detalhe: '' } : voz.arquivo ? { nome: 'Voz do arquivo enviado', detalhe: '' } : { nome: 'Voz em uso', detalhe: atual }
+      if (!voz.vozes && atual) fora = { id: atual, ...emUso }
       const vozes = voz.vozes ?? (fora ? [fora] : [])
       primeira ??= atual || undefined
       const muitas = vozes.length > LINHAS
       const { linhas, total } = linhasDeVoz(vozes, { primeira, busca: muitas ? busca.controle.value : '', limite })
       // Arquivo que o servidor de voz não tem ainda não está na lista, mas é a voz em uso.
       const valor = atual || 'arquivo'
-      if (voz.arquivo && !vozes.some((v) => v.id === atual)) linhas.unshift({ id: valor, nome: nomeEmUso() ?? 'Voz do arquivo enviado', detalhe: '' })
+      if (voz.arquivo && !vozes.some((v) => v.id === atual)) linhas.unshift({ id: valor, ...emUso })
+      else if (!voz.vozes && fora) linhas[0] = fora
+      escolher.hidden = !linhas.length // só "Nenhuma" não é escolha
       linhas.push({ id: '', nome: 'Nenhuma, só texto', detalhe: '' })
       busca.no.hidden = !muitas
       contagem.textContent = !muitas ? '' : total ? `${Math.min(total, limite)} de ${vozes.length} vozes` : 'Nenhuma voz com esse nome.'
@@ -290,7 +300,7 @@ export const tela = {
       if (esta.id) guardarNome(esta)
       if (este === pedido) receber(novo)
       else void olhar()
-      if (esta.id) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com a voz ${esta.nome}.`)
+      if (esta.id) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com "${esta.nome}".`)
       else respostaDaEscolha.certo(`Salvo. As respostas saem só em texto.${perdeArquivo ? ' Para voltar à voz do arquivo, envie-o de novo.' : ''}`)
     }
 
@@ -327,7 +337,7 @@ export const tela = {
       lugarDoEnvio.replaceChildren()
       pedirArquivo.removeAttribute('aria-disabled')
       const valeu = voz.arquivo && voz.arquivo !== antes && voz.vozAtual
-      if (!erro) respostaDoEnvio.certo(nomeEmUso() ? `Pronto. A voz ${nomeEmUso()} já está em uso.` : 'Pronto. A voz do arquivo já está em uso.')
+      if (!erro) respostaDoEnvio.certo(nomeEmUso() ? `Pronto. "${nomeEmUso()}" já é a voz das respostas em áudio.` : 'Pronto. A voz do arquivo já é a das respostas em áudio.')
       else if (erro.status === 0 && valeu) respostaDoEnvio.certo('A resposta do servidor se perdeu, mas a voz nova já está em uso.')
       else respostaDoEnvio.erro(`${frase(erro)}${voz.ligada && erro.status ? ' A voz de antes continua em uso.' : ''}`)
     }
@@ -370,7 +380,7 @@ export const tela = {
       else if (erro) {
         lugarDaAmostra.replaceChildren()
         respostaDaAmostra.erro(frase(erro))
-      } else tocar(gravacao, `Amostra com ${nome ? `a voz ${nome}` : 'a voz do arquivo'}`)
+      } else tocar(gravacao, `Amostra com ${nome ? `"${nome}"` : 'a voz em uso'}`)
       void olhar()
     }
     function tocar(gravacao, legenda) {
@@ -410,11 +420,11 @@ export const tela = {
       respostaDoServidor.limpar()
       formulario = true
       acender()
-      const { url, padrao, temChave } = ajustes
+      const { url, urlPadrao, padrao, temChave } = ajustes
       const endereco = campo({
         rotulo: 'Endereço',
         ajuda: 'Vazio, vale o VoiceStudio da máquina do servidor.',
-        controle: el('input', { type: 'text', inputMode: 'url', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, value: padrao ? '' : url, placeholder: padrao ? url : '' }),
+        controle: el('input', { type: 'text', inputMode: 'url', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, value: padrao ? '' : url, placeholder: urlPadrao }),
       })
       const chave = campo({
         rotulo: temChave ? 'Chave nova' : 'Chave',
@@ -442,7 +452,12 @@ export const tela = {
       }, { principal: true, ocupado: 'Salvando…' })
       salvar.type = 'submit' // Enter em qualquer campo salva
       const acoes = el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))
+      /** Durante a pergunta os campos não mudam: o que se confirma é o que foi mandado. */
+      const travar = (sim) => {
+        endereco.controle.readOnly = chave.controle.readOnly = apagar.disabled = sim
+      }
       const voltarAosCampos = () => {
+        travar(false)
         lugar.replaceChildren()
         acoes.hidden = false
         endereco.controle.focus()
@@ -465,6 +480,7 @@ export const tela = {
       function perguntar(risco, aoConfirmar) {
         const pergunta = confirmacao({ titulo: 'Trocar o servidor de voz?', texto: risco, confirmar: 'Trocar servidor', ocupado: 'Trocando…', aoConfirmar, aoCancelar: voltarAosCampos })
         acoes.hidden = true
+        travar(true)
         lugar.replaceChildren(pergunta)
         focar(pergunta)
         pergunta.scrollIntoView({ block: 'nearest' })

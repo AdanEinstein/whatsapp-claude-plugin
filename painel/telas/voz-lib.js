@@ -22,7 +22,7 @@ export function fimDaPausa(ms, fuso, agora = new Date()) {
 
 /**
  * A situação da voz: o que dizer e qual é a única ação em âmbar ("tentar", "amostra", "enviar" ou nenhuma).
- * `nome`: o da voz em uso, quando a tela sabe. `conferir`: oferece olhar de novo.
+ * `nome`: o da voz em uso, quando a tela sabe. `conferir`: oferece olhar de novo; `endereco`: oferece ir ao endereço e à chave do servidor de voz.
  */
 export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
   const { ligada, servidor, alcancavel, ligando, vozes, vozAtual, arquivo, pausadaAte, oQueFazer } = dados
@@ -33,8 +33,8 @@ export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
     if (!alcancavel)
       return local
         ? { ...s, texto: 'O VoiceStudio, o programa que grava a voz, está fechado na máquina do servidor. Envie um arquivo de voz, que ele liga sozinho. Se a voz já está nele, abra o programa e confira de novo.', ambar: 'enviar', conferir: true }
-        : { ...s, texto: `O servidor de voz em ${servidor} não respondeu, e sem ele não há lista de vozes. Veja se ele está ligado e se o endereço está certo.`, conferir: true }
-    if (!vozes) return { ...s, texto: oQueFazer ?? 'O servidor de voz não mostrou as vozes dele.', conferir: true }
+        : { ...s, texto: `O servidor de voz em ${servidor} não respondeu, e sem ele não há lista de vozes. Veja se ele está ligado e se o endereço está certo.`, conferir: true, endereco: true }
+    if (!vozes) return { ...s, texto: oQueFazer ?? 'O servidor de voz não mostrou as vozes dele.', conferir: true, endereco: true }
     if (!vozes.length) return { ...s, texto: 'O servidor de voz ainda não tem nenhuma voz. Envie um arquivo de voz para começar.', ambar: 'enviar' }
     return { ...s, texto: 'Escolha uma voz para responder em áudio. Depois, ouça uma amostra.' }
   }
@@ -43,13 +43,13 @@ export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
   if (!alcancavel)
     return local
       ? { chave: 'fechado', titulo: 'Servidor de voz fechado', texto: 'O VoiceStudio liga sozinho quando um agente vai falar, em até 3 minutos. Para ligar agora, grave uma amostra.', ambar: 'amostra', conferir: true }
-      : { chave: 'fora', titulo: 'Servidor de voz sem resposta', texto: `${servidor} não respondeu. Enquanto isso, as respostas saem em texto. Veja se ele está ligado e se o endereço está certo.`, conferir: true }
-  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', conferir: true }
+      : { chave: 'fora', titulo: 'Servidor de voz sem resposta', texto: `${servidor} não respondeu. Enquanto isso, as respostas saem em texto. Veja se ele está ligado e se o endereço está certo.`, conferir: true, endereco: true }
+  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', conferir: true, endereco: true }
   const emUso = vozEmUso(vozes, vozAtual)
   if (emUso) return { chave: 'pronta', titulo: 'Voz pronta', texto: `Em uso: ${emUso.nome}.`, ambar: 'amostra' }
   // Arquivo se importa de novo sozinho no uso seguinte. Um nome que sumiu, não: o servidor de voz falaria com outra voz.
   if (arquivo) return { chave: 'pronta', titulo: 'Voz pronta', texto: `Em uso: ${nome ?? 'a voz do arquivo enviado'}. Ela entra no servidor de voz na próxima gravação.`, ambar: 'amostra' }
-  return { chave: 'sumida', titulo: 'A voz escolhida não está mais lá', texto: `O servidor de voz não tem ${nome ?? 'a voz escolhida'}, e o contato pode ouvir outra voz no lugar. Escolha uma da lista.` }
+  return { chave: 'sumida', titulo: 'A voz escolhida não está mais lá', texto: `O servidor de voz não tem ${nome ?? `a voz "${vozAtual}"`}, e o contato pode ouvir outra voz no lugar. Escolha uma da lista.` }
 }
 
 /** As frases do servidor marcam nome de programa com crase, que aqui apareceria como texto. */

@@ -1,6 +1,8 @@
 .voz-situacao { justify-items: start; }
+.voz-situacao .acoes { margin-block-start: var(--e2); }
 .voz-situacao :is(div, p):empty { display: none; }
 .voz-motivo { display: grid; gap: var(--e1); }
+.nota + .voz-motivo { margin-block-start: var(--e2); }
 .voz-motivo summary { inline-size: fit-content; padding-block: calc((var(--toque) - 1.5em) / 2); color: var(--ink-2); font-size: var(--t-nota); cursor: pointer; }
 .voz-motivo summary:hover { color: var(--ink); }
 
@@ -8,6 +10,7 @@
 .voz-fim { display: grid; gap: var(--e7); margin-block-start: var(--e7); }
 .voz-parte { min-inline-size: 0; }
 .voz-parte > h2 { margin-block-end: var(--e3); }
+.voz-parte > p + .nota { margin-block-start: var(--e2); }
 .voz-parte > .acoes { margin-block-start: var(--e4); }
 
 /* A lista de vozes: tabela de horários, uma escolha só */
