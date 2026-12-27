@@ -15,6 +15,7 @@ import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
+import { describeWait, nextReconnect } from '../src/reconnect.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -2241,4 +2242,42 @@ test('voz: depois de uma falha fica 10 minutos em pausa e guarda o motivo; passa
   t = 10 * 60_000 + 1
   assert.equal(await send('oi'), 'voz: oi')
   assert.equal(calls, 2)
+})
+
+test('reconexão: a espera começa em 3 s e dobra a cada tentativa', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3].map((n) => (nextReconnect(428, n) as { em: number }).em),
+    [3_000, 6_000, 12_000, 24_000],
+  )
+})
+
+test('reconexão: a espera para de crescer em 5 minutos', () => {
+  assert.equal((nextReconnect(408, 20) as { em: number }).em, 300_000)
+})
+
+test('reconexão: queda sem código também tenta de novo, com motivo', () => {
+  const next = nextReconnect(undefined, 0)
+  assert.equal((next as { em: number }).em, 3_000)
+  assert.ok(next.motivo)
+})
+
+test('reconexão: depois de parear (515) reconecta na hora', () => {
+  assert.equal((nextReconnect(515, 5) as { em: number }).em, 0)
+})
+
+test('reconexão: 401, 403, 411 e 440 param, cada um com seu motivo', () => {
+  const results = [401, 403, 411, 440].map((code) => nextReconnect(code, 0))
+  for (const r of results) assert.ok('parar' in r && r.parar && r.motivo)
+  assert.equal(new Set(results.map((r) => r.motivo)).size, 4)
+})
+
+test('reconexão: conta recusada (403) não agenda nova tentativa', () => {
+  const next = nextReconnect(403, 0)
+  assert.match(next.motivo, /403/)
+  assert.ok('parar' in next && !('em' in next))
+})
+
+test('reconexão: a espera é escrita em segundos ou minutos', () => {
+  assert.equal(describeWait(12_000), 'em 12 s')
+  assert.equal(describeWait(300_000), 'em 5 min')
 })

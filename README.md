@@ -801,6 +801,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   fechar, uma das outras assume em até 30 segundos. O atendente automático roda na sessão que
   estiver com a conexão. Vale entre sessões da mesma máquina.
 - Só enxerga mensagens que chegam com o servidor ligado.
+- Quando a conexão cai, o servidor tenta de novo sozinho com espera crescente, de 3 segundos até
+  5 minutos. Se o WhatsApp recusar a conta ou encerrar a sessão, ele para e `whatsapp_status` diz o
+  motivo.
 - Alguns contatos chegam por um identificador `@lid` em vez do número. O agente reconhece o
   contato pelo número quando o WhatsApp informa os dois; `send_message` ainda exige na allowlist
   o identificador exato da conversa. `find_contacts` devolve os dois quando conhece.
