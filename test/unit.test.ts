@@ -5,15 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
-import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosText, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
-import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
+import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
+import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
@@ -2241,4 +2242,221 @@ test('voz: depois de uma falha fica 10 minutos em pausa e guarda o motivo; passa
   t = 10 * 60_000 + 1
   assert.equal(await send('oi'), 'voz: oi')
   assert.equal(calls, 2)
+})
+
+// Registro de atividade: por que o agente respondeu ou não. O texto recebido é raro de propósito, para o teste de
+// privacidade não passar por acaso.
+const RARO = 'zebra-roxa'
+
+function logged(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null = AGENT) {
+  const log: ActivityEntry[] = []
+  const h = harness(t, { journal: (e) => void log.push(e), ...over }, agent)
+  return {
+    ...h,
+    log,
+    /** As linhas como `situação/motivo`, depois de conferir que nenhuma traz texto recebido ou respondido. */
+    outcomes(): string[] {
+      const all = JSON.stringify(log)
+      assert.ok(!all.includes(RARO) && !all.includes('re: '), all)
+      return log.map((e) => `${e.outcome}/${e.reason}`)
+    },
+  }
+}
+
+test('atividade: mensagem respondida gera uma linha só', async (t) => {
+  const h = logged(t)
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  assert.deepEqual(h.outcomes(), ['respondida/'])
+  assert.deepEqual([h.log[0]!.chat, h.log[0]!.agent, h.log[0]!.detail], [CHAT, 'loja', ''])
+})
+
+for (const [nome, agent, over, motivo] of [
+  ['sem agente', null, {}, 'sem_agente'],
+  // O relógio do teste é fixo, mas a hora local depende do fuso: a janela é calculada a partir dela.
+  ['fora do horário', { ...AGENT, horario: `${(new Date(1_800_000_000_000).getHours() + 1) % 24}-${(new Date(1_800_000_000_000).getHours() + 2) % 24}` }, {}, 'fora_do_horario'],
+  ['agente desligado', { ...AGENT, ativo: 0 }, {}, 'agente_desligado'],
+  ['contato fora dos permitidos', AGENT, { allowlist: ['5511900000001'] }, 'fora_dos_permitidos'],
+  ['modo autônomo desligado', AGENT, { enabled: () => false }, 'modo_desligado'],
+] as const)
+  test(`atividade: ${nome} fica como fora do escopo`, async (t) => {
+    const h = logged(t, over as Partial<Deps>, agent)
+    h.receive({ text: RARO })
+    await h.settle()
+    assert.equal(h.sent.length, 0)
+    assert.deepEqual(h.outcomes(), [`fora_do_escopo/${motivo}`])
+  })
+
+test('atividade: o dono respondeu, a mensagem seguinte fica em pausa até uma hora certa', async (t) => {
+  const h = logged(t)
+  h.receive({ fromMe: true, text: RARO })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['em_pausa/pausa'])
+  assert.match(h.log[0]!.detail, /^até \d\d:\d\d$/)
+})
+
+test('atividade: limite por conversa aparece como motivo', async (t) => {
+  const h = logged(t)
+  for (let i = 0; i < 3; i++) {
+    h.receive({ text: RARO })
+    await h.settle()
+  }
+  assert.equal(h.sent.length, 2)
+  assert.deepEqual(h.outcomes(), ['respondida/', 'respondida/', 'sem_resposta/limite_conversa'])
+})
+
+test('atividade: erro do motor é explicado em português', async (t) => {
+  const h = logged(t, { ask: async () => Promise.reject(Object.assign(new Error('x'), { status: 401 })) })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['sem_resposta/erro_motor'])
+  assert.ok(h.log[0]!.detail.startsWith('Chave da Claude API inválida'), h.log[0]!.detail)
+})
+
+test('atividade: falha no envio não é contada como erro do motor', async (t) => {
+  const h = logged(t, { send: async () => Promise.reject(new Error('WhatsApp não conectado')) })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['sem_resposta/erro_envio'])
+})
+
+test('atividade: agente que decide ficar calado', async (t) => {
+  const h = logged(t, { ask: async () => '[sem resposta]' })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['calado/instrucoes'])
+})
+
+test('atividade: motor que não devolve nada', async (t) => {
+  const h = logged(t, { ask: async () => undefined })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['sem_resposta/motor_vazio'])
+})
+
+test('atividade: agente silencioso fica registrado como observador', async (t) => {
+  const h = logged(t, {}, { ...AGENT, silencioso: 1 })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['calado/observador'])
+})
+
+test('atividade: mensagem antiga e mídia sem legenda só são anotadas quando há agente', async (t) => {
+  const h = logged(t)
+  h.receive({ text: RARO, ageMs: 11 * 60_000 })
+  h.receive({ message: { stickerMessage: {} } })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['sem_resposta/mensagem_antiga', 'sem_resposta/midia_sem_texto'])
+})
+
+test('atividade: sem agente, mensagem antiga e figurinha não geram linha', async (t) => {
+  const h = logged(t, {}, null)
+  h.receive({ text: RARO, ageMs: 11 * 60_000 })
+  h.receive({ message: { stickerMessage: {} } })
+  await h.settle()
+  assert.deepEqual(h.log, [])
+})
+
+test('atividade: só avisos diz quantos destinos receberam; sem nenhum envio não diz que avisou', async (t) => {
+  let fora = false
+  const h = logged(
+    t,
+    {
+      ask: async () => ({ texto: '', enviar: [{ destino: '120363@g.us', texto: RARO }, { destino: '120363@g.us', texto: RARO }] }),
+      targets: ['120363@g.us'],
+      send: async () => (fora ? Promise.reject(new Error('fora do ar')) : 'aviso'),
+      perChatHour: 5,
+      perDay: 20,
+    },
+    { ...AGENT, destinos: '120363@g.us' },
+  )
+  h.receive({ text: RARO })
+  await h.settle()
+  fora = true
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['avisou_o_dono/', 'sem_resposta/erro_envio'])
+  assert.equal(h.log[0]!.detail, '1 destino')
+})
+
+test('atividade: voz que virou texto guarda o motivo sem o corpo da resposta do servidor de voz', async (t) => {
+  const h = logged(t, {
+    voice: { wasAudio: () => true, send: async () => Promise.reject(new Error(`Servidor de voz respondeu 500: {"input":"re: ${RARO}"}`)), maxChars: 500 },
+  })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  assert.deepEqual(h.outcomes(), ['respondida/sem_voz'])
+  assert.equal(h.log[0]!.detail, 'Servidor de voz respondeu 500')
+})
+
+test('atividade: envio a pedido do dono é registrado sem o pedido', async (t) => {
+  const h = logged(t, {}, { ...AGENT, contatos: '5511900000000' })
+  await h.runner.write(['5511900000000'], RARO)
+  assert.equal(h.sent.length, 1)
+  assert.deepEqual(h.log.map((e) => `${e.outcome}/${e.reason}`), ['respondida/pedido_do_dono'])
+  assert.ok(!JSON.stringify(h.log).includes(RARO))
+})
+
+test('atividade: registro que falha não impede a resposta', async (t) => {
+  const h = harness(t, {
+    journal: () => {
+      throw new Error('banco travado')
+    },
+  })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+})
+
+test('atividade: whyNoAgent distingue horário, agente desligado e falta de agente, pelos dois endereços', () => {
+  const lid = '999@lid'
+  const vip = { ...AGENT, contatos: '5511900000000' }
+  const numero = '5511900000000@s.whatsapp.net'
+  assert.equal(whyNoAgent([], CHAT, 12), 'sem_agente')
+  assert.equal(whyNoAgent([{ ...AGENT, horario: '8-18' }], CHAT, 20), 'fora_do_horario')
+  assert.equal(whyNoAgent([{ ...AGENT, ativo: 0 }], CHAT, 12), 'agente_desligado')
+  assert.equal(whyNoAgent([{ ...vip, ativo: 0 }], lid, 12), 'sem_agente')
+  assert.equal(whyNoAgent([{ ...vip, ativo: 0 }], lid, 12, numero), 'agente_desligado')
+  assert.equal(whyNoAgent([{ ...vip, horario: '8-18' }], lid, 20, numero), 'fora_do_horario')
+})
+
+test('atividade: explainEngineError tem uma frase para cada sinal', () => {
+  const com = (extra: object, message = 'x') => explainEngineError(Object.assign(new Error(message), extra))
+  assert.match(com({ code: 'ENOENT' }), /^Claude Code não encontrado/)
+  assert.match(com({}, 'spawn claude ENOENT'), /^Claude Code não encontrado/)
+  assert.match(com({ status: 403 }), /^Chave da Claude API inválida/)
+  assert.match(com({}, 'claude -p: Invalid API key · Please run /login'), /^Chave da Claude API inválida/)
+  assert.match(com({ status: 404 }), /^O modelo configurado não existe/)
+  assert.match(com({}, 'claude -p: model claude-x not found'), /^O modelo configurado não existe/)
+  assert.match(com({}, 'claude -p falhou (tempo esgotado): '), /^O modelo demorou demais/)
+  assert.match(com({ name: 'AbortError' }), /^O modelo demorou demais/)
+  assert.match(com({ status: 529 }), /^Limite de uso do Claude/)
+  assert.match(com({}, 'claude -p: usage limit reached'), /^Limite de uso do Claude/)
+  assert.equal(com({}, `quebrou\n${'a'.repeat(200)}`), `Erro do motor: quebrou ${'a'.repeat(112)}`)
+})
+
+test('atividade: o store junta repetições por 10 minutos, pagina, filtra e faxina', () => {
+  const s = openStore(':memory:')
+  const t0 = 1_800_000_000_000
+  const linha = (ts: number, over: Partial<ActivityEntry> = {}): ActivityEntry => ({
+    ts, chat: CHAT, agent: '', outcome: 'fora_do_escopo', reason: 'sem_agente', detail: '', ...over,
+  })
+  s.recordActivity(linha(t0))
+  s.recordActivity(linha(t0 + 60_000, { detail: 'novo' }))
+  assert.deepEqual(s.activity().map((a) => [a.ts, a.detail]), [[t0 + 60_000, 'novo']])
+  s.recordActivity(linha(t0 + 11 * 60_000 + 1)) // passou a janela: linha nova
+  s.recordActivity(linha(t0 + 12 * 60_000, { outcome: 'respondida', reason: '' }))
+  s.recordActivity(linha(t0 + 13 * 60_000, { outcome: 'respondida', reason: '' })) // resposta nunca é juntada
+  s.recordActivity(linha(t0 + 14 * 60_000, { chat: 'b@s.whatsapp.net' }))
+  const todas = s.activity()
+  assert.deepEqual(todas.map((a) => a.ts - t0), [14 * 60_000, 13 * 60_000, 12 * 60_000, 11 * 60_000 + 1, 60_000])
+  assert.deepEqual(s.activity(2).map((a) => a.id), todas.slice(0, 2).map((a) => a.id))
+  assert.deepEqual(s.activity(50, todas[1]!.id).map((a) => a.id), todas.slice(2).map((a) => a.id))
+  assert.deepEqual(s.activity(50, undefined, ['b@s.whatsapp.net']).map((a) => a.chat), ['b@s.whatsapp.net'])
+  s.prune((t0 + 12 * 60_000) / 1000)
+  assert.equal(s.activity().length, 3)
+  s.close()
 })
