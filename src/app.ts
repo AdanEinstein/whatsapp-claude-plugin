@@ -17,10 +17,14 @@ import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
-import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
+import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, shownTtsUrl, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
 import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
+import { catalog } from './tools.ts'
 export { buildServer } from './tools.ts'
+
+// Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
+const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
 
 // O id que o servidor de fala deu à voz do arquivo fica no banco: ela é importada uma vez, não a cada subida.
 const voiceMemory = { get: () => store.setting('ttsVoiceImport'), set: (value: string) => store.setSetting('ttsVoiceImport', value) }
@@ -34,20 +38,12 @@ const sendSpoken = guardVoice(
   (failure) => store.setSetting('ttsLastFailure', JSON.stringify(failure)),
 )
 
-/** O endereço do servidor de voz para mostrar, sem usuário nem senha que alguém tenha posto nele. */
-function shownTtsUrl(): string {
-  const url = URL.parse(config.ttsUrl)
-  if (!url || (!url.username && !url.password)) return config.ttsUrl
-  url.username = url.password = ''
-  return url.href
-}
-
 /** Guarda o arquivo enviado pelo painel e o importa agora. Não deu: volta o ajuste anterior e apaga o arquivo. */
 async function uploadVoice(nome: string, bytes: Buffer): Promise<string> {
   // O VoiceStudio se fecha sozinho quando fica parado: enviar o arquivo é pedido do dono, então liga antes de importar.
   await ensureSpeechServer()
   // O nome no disco é gerado aqui: nada do navegador entra no caminho, e um envio não sobrescreve a voz em uso.
-  const extension = /\.(ovsvoice|omnivoice)$/i.exec(nome)![0].toLowerCase()
+  const extension = nome.slice(nome.lastIndexOf('.')).toLowerCase() // a rota já conferiu a extensão
   const path = await storeVoiceFile(join(config.dataDir, 'voz'), randomUUID() + extension, bytes)
   const before = store.setting('cfg:ttsVoice')
   writeSetting(store, 'ttsVoice', path)
@@ -101,6 +97,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
+    dados: { store, targets: targetWire, catalog },
     voz: {
       config: () => ({
         ligada: voiceOn(),
@@ -194,8 +191,6 @@ export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'access
       warm: () => void ensureSpeechServer().catch(() => undefined),
     },
   })
-  // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
-  const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
   const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
   const askCli = cliConfig(store, statusWire, targetWire, sendWire)

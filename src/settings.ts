@@ -19,8 +19,13 @@ export type Setting<T> = {
   segredo?: boolean
   /** Trava: nenhuma tool MCP muda. Só painel, ambiente, comando e o chat do dono com confirmação. */
   trava?: boolean
+  /** Este valor é um caminho de arquivo? Caminho não muda nem aparece pelo painel: só ambiente e comando. */
+  caminho?: (valor: string) => boolean
   rotulo: string
 }
+
+/** Voz que é um arquivo exportado do VoiceStudio (`.ovsvoice`, ou o antigo `.omnivoice`), e não um nome. */
+export const ehArquivoDeVoz = (valor: string): boolean => /\.(ovsvoice|omnivoice)$/i.test(valor)
 
 type Marcas = { segredo?: boolean; trava?: boolean }
 
@@ -122,7 +127,7 @@ export const SETTINGS = {
   /** Primeira palavra que acorda o chat de configuração (o chat do dono consigo mesmo). */
   agentWakeWord: texto('WHATSAPP_AGENT_WAKE_WORD', 'agente', 'Palavra que chama o assistente'),
   /** Caminho do modelo ggml do whisper.cpp. Vazio = áudios não são transcritos. */
-  whisperModel: texto('WHATSAPP_WHISPER_MODEL', '', 'Modelo de transcrição'),
+  whisperModel: { ...texto('WHATSAPP_WHISPER_MODEL', '', 'Modelo de transcrição'), caminho: () => true },
   whisperLang: texto('WHATSAPP_WHISPER_LANG', 'pt', 'Idioma da transcrição'),
   /** Áudio mais longo que isto não é transcrito. */
   audioMaxSeconds: inteiro('WHATSAPP_AUDIO_MAX_SECONDS', 120, 'Maior áudio transcrito, em segundos'),
@@ -136,7 +141,7 @@ export const SETTINGS = {
    * A voz das respostas em áudio: nome ou id de uma voz salva nesse servidor, ou o caminho de um arquivo
    * `.ovsvoice` exportado do VoiceStudio, que é importado lá no primeiro uso. Vazio = só texto.
    */
-  ttsVoice: { env: 'WHATSAPP_TTS_VOICE', padrao: '', ler: (raw: string) => raw.trim(), rotulo: 'Voz das respostas' },
+  ttsVoice: { env: 'WHATSAPP_TTS_VOICE', padrao: '', ler: (raw: string) => raw.trim(), caminho: ehArquivoDeVoz, rotulo: 'Voz das respostas' },
   ttsApiKey: segredo('WHATSAPP_TTS_API_KEY', 'Chave do servidor de voz'),
   ttsModel: texto('WHATSAPP_TTS_MODEL', '', 'Modelo de voz'),
   ttsLang: texto('WHATSAPP_TTS_LANG', 'pt', 'Idioma da voz'),
@@ -209,6 +214,27 @@ export const readSetting = <K extends SettingKey>(store: Leitor, chave: K): Sett
 export function writeSetting(store: Gravador, chave: string, raw: string): void {
   entrada(chave).ler(raw)
   store.setSetting(`cfg:${chave}`, raw)
+}
+
+/**
+ * A chave do servidor de voz e o arquivo de voz em uso são enviados a `ttsUrl`: trocar só o endereço os entregaria a
+ * outro servidor. Devolve o motivo da recusa, ou `undefined` se pode. Em `mudancas`, o texto novo de cada ajuste do
+ * mesmo pedido: `null` = volta ao padrão; ausente = não muda. Quem muda `ttsUrl` a pedido de alguém passa por aqui.
+ */
+export function voiceServerRefusal(store: Leitor, mudancas: { ttsUrl?: string | null; ttsApiKey?: string | null; ttsVoice?: string | null }): string | undefined {
+  if (mudancas.ttsUrl === undefined) return undefined
+  const origem = (endereco: string) => {
+    const u = URL.parse(endereco)
+    return u ? `${u.protocol}//${u.host}` : undefined // `origin` seria "null" fora de http e https
+  }
+  const nova = origem(settingValue('ttsUrl', mudancas.ttsUrl ?? undefined))
+  if (nova !== undefined && nova === origem(readSetting(store, 'ttsUrl'))) return undefined
+  const voz = mudancas.ttsVoice === undefined ? readSetting(store, 'ttsVoice') : settingValue('ttsVoice', mudancas.ttsVoice ?? undefined)
+  if (ehArquivoDeVoz(voz))
+    return 'Este é outro servidor de voz, e o arquivo de voz em uso seria enviado a ele. Desligue a voz ou escolha uma voz da lista, troque o endereço e envie o arquivo de novo.'
+  if (mudancas.ttsApiKey === undefined && readSetting(store, 'ttsApiKey'))
+    return 'Este é outro servidor de voz, e a chave guardada seria enviada a ele. Informe a chave de novo, ou apague-a, junto com o endereço.'
+  return undefined
 }
 
 /** Volta um ajuste ao padrão. */

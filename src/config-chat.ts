@@ -769,6 +769,27 @@ export async function removeStatus(store: StatusStore, wire: StatusWire, id: str
 
 /** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
 export const pauseKey = (chat: string): string => `pause:${chat}`
+/** O pedido de pausa, validado igual na tool MCP e no painel. */
+export const pauseShape = {
+  chat: z.string().min(1).describe('Número com DDI ou JID da conversa.'),
+  pausado: z.boolean(),
+  minutos: z.number().int().min(1).max(43_200).optional().describe('Só ao pausar. Padrão: a pausa do servidor.'),
+}
+
+/** Tira o agente de uma conversa por um tempo, ou o devolve antes da hora. Devolve a frase para quem pediu. */
+export function setChatPause(store: Pick<AgentStore, 'setSetting'>, chat: string, pausado: boolean, minutos: number = config.agentPauseMinutes, now = Date.now()): string {
+  const jid = toJid(chat)
+  store.setSetting(pauseKey(jid), pausado ? String(now + minutos * 60_000) : '0')
+  return pausado ? `Agente fora da conversa ${jid} por ${minutos} min.` : `Agente de volta à conversa ${jid}.`
+}
+
+/** As pausas que ainda valem, da que acaba antes para a que acaba depois. `ate` em milissegundos. */
+export const listPauses = (store: { settingsLike(prefix: string): { key: string; value: string }[] }, now = Date.now()): { chat: string; ate: number }[] =>
+  store
+    .settingsLike(pauseKey(''))
+    .map(({ key, value }) => ({ chat: key.slice(pauseKey('').length), ate: Number(value) }))
+    .filter(({ ate }) => ate > now)
+    .sort((a, b) => a.ate - b.ate)
 
 /**
  * Resposta do assistente quando o que o dono lê não é o que o modelo deve lembrar: `say` vai para o dono,

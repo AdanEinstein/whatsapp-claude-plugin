@@ -10,13 +10,23 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
+import { ehArquivoDeVoz } from './settings.ts'
 
 /** Há voz configurada? Sem ela, tudo segue em texto. */
 export const voiceOn = (): boolean => !!config.ttsVoice
 /** A voz configurada é um arquivo de voz do VoiceStudio (`.ovsvoice`, ou o antigo `.omnivoice`), e não um nome? */
-export const isVoiceFile = (voice: string = config.ttsVoice): boolean => /\.(ovsvoice|omnivoice)$/i.test(voice)
+export const isVoiceFile = (voice: string = config.ttsVoice): boolean => ehArquivoDeVoz(voice)
 /** O caminho do arquivo de voz, com `~/` resolvido: é assim que se costuma escrever na configuração do plugin. */
 export const voiceFilePath = (voice: string = config.ttsVoice): string => (/^~[\\/]/.test(voice) ? join(homedir(), voice.slice(2)) : voice)
+
+/** O endereço do servidor de voz para mostrar, sem usuário nem senha que alguém tenha posto nele. */
+export function shownTtsUrl(address: string = config.ttsUrl): string {
+  const url = URL.parse(address)
+  if (!url || !/^https?:$/.test(url.protocol)) return address.replace(/[^/]*@/, '') // não funciona como endereço, mas pode levar a senha
+  if (!url.username && !url.password) return address
+  url.username = url.password = ''
+  return url.href
+}
 
 const auth = (): Record<string, string> => (config.ttsApiKey ? { authorization: `Bearer ${config.ttsApiKey}` } : {})
 // Listar vozes e importar o arquivo são rápidos; quem demora é a fala.
@@ -206,8 +216,8 @@ export const MAX_VOICE_BYTES = 50 * 1024 * 1024
  */
 export async function storeVoiceFile(dir: string, nome: string, bytes: Buffer): Promise<string> {
   const clean = basename(nome.replaceAll('\\', '/')).normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '')
-  const extension = /\.(ovsvoice|omnivoice)$/i.exec(clean)?.[0]
-  if (!extension) throw new Error('Envie um arquivo .ovsvoice (ou .omnivoice) exportado do VoiceStudio.')
+  const extension = clean.slice(clean.lastIndexOf('.'))
+  if (!isVoiceFile(clean)) throw new Error('Envie um arquivo .ovsvoice (ou .omnivoice) exportado do VoiceStudio.')
   if (!bytes.length) throw new Error('O arquivo de voz está vazio.')
   if (bytes.length > MAX_VOICE_BYTES) throw new Error('Arquivo de voz maior que 50 MB.')
   const path = join(dir, (clean.slice(0, -extension.length).slice(0, 60) || 'voz') + extension)
