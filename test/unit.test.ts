@@ -5,8 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
+import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
@@ -208,6 +209,8 @@ test('agente: horário e escopo de contatos', () => {
 
 /** Aviso sem escopo, como o esquema o lê. */
 const TODOS: Aviso['para'] = { agentes: [], contatos: [] }
+/** O `id` é dado pelo servidor; onde o teste é sobre o resto do item, ele sai da comparação. */
+const semId = (list: Aviso[]) => list.map(({ id: _, ...a }) => a)
 
 // Runner com store em memória, LLM e envio falsos, relógio e timers controlados.
 function harness(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null = AGENT) {
@@ -1326,8 +1329,8 @@ test('avisos: item com validade some na hora, lembrança fica, e todo agente rec
   const mudou = { texto: 'Em novembro de 2026 o dono mudou para a Rua X.', expira: '', para: TODOS }
   await save.run({ avisos: [fora, mudou] } as never)
   const at = (iso: string) => new Date(iso).getTime()
-  assert.deepEqual(avisos(store, at('2026-12-20T14:00')), [fora, mudou])
-  assert.deepEqual(avisos(store, at('2026-12-20T18:00')), [mudou], 'vencido sai sozinho; sem validade fica')
+  assert.deepEqual(semId(avisos(store, at('2026-12-20T14:00'))), [fora, mudou])
+  assert.deepEqual(semId(avisos(store, at('2026-12-20T18:00'))), [mudou], 'vencido sai sozinho; sem validade fica')
   assert.match(avisosText([fora, mudou]), /^- Domingo[^\n]*\(vale até [^\n]*18:00\)\n- Em novembro de 2026 o dono mudou para a Rua X\.$/)
   const p = systemPrompt({ nome: 'x', instrucoes: 'atende' } as never, [], avisosText([mudou]), 'domingo, 20 de dezembro de 2026 às 19:00')
   assert.match(p, /Agora é domingo, 20 de dezembro de 2026 às 19:00\.\n[^\n]*\n- Em novembro/)
@@ -1358,8 +1361,8 @@ test('avisos: o que já estava gravado sem escopo continua valendo para todos', 
   const s = openStore(':memory:')
   s.setSetting('avisos', JSON.stringify([{ texto: 'antigo', expira: '' }]))
   const lido = [{ texto: 'antigo', expira: '', para: TODOS }]
-  assert.deepEqual(avisos(s), lido)
-  assert.deepEqual(avisosFor(avisos(s), 'qualquer', []), lido)
+  assert.deepEqual(semId(avisos(s)), lido)
+  assert.deepEqual(semId(avisosFor(avisos(s), 'qualquer', [])), lido)
 })
 
 test('avisos: o runner pede os itens do agente e da conversa que está atendendo, na resposta e no envio a pedido do dono', async (t) => {
@@ -1397,11 +1400,11 @@ test('avisos: ao gravar, o nome vira os endereços, e item cujo escopo não dá 
   // Lista de endereços maior que a do esquema apagaria todos os avisos na leitura: o item fica de fora.
   const muitos = Array.from({ length: 19 }, (_, i) => `55119111100${String(i).padStart(2, '0')}`)
   assert.match(saveAvisos(h.store, [item('fica'), item('grande', [], [...muitos, 'João Silva'])], h.wire.contact), /Não guardei: "grande" \(Contatos demais/)
-  assert.deepEqual(avisos(h.store), [item('fica')])
+  assert.deepEqual(semId(avisos(h.store)), [item('fica')])
 
   const tool = agentTools(h.store, undefined, undefined, { wire: h.wire, show: () => {} }).find((x) => x.name === 'set_avisos')!
   assert.equal(await tool.run({ avisos: [item('pela tool', [], ['João Silva'])] } as never), '1 guardado(s).')
-  assert.deepEqual(avisos(h.store), [item('pela tool', [], [JOAO, '111@lid'])])
+  assert.deepEqual(semId(avisos(h.store)), [item('pela tool', [], [JOAO, '111@lid'])])
 })
 
 test('avisos: no claude -p o contato desconhecido não é gravado e o dono é avisado; agente criado na mesma resposta vale', (t) => {
@@ -2367,4 +2370,134 @@ test('reconexão: conta recusada (403) não agenda nova tentativa', () => {
 test('reconexão: a espera é escrita em segundos ou minutos', () => {
   assert.equal(describeWait(12_000), 'em 12 s')
   assert.equal(describeWait(300_000), 'em 5 min')
+})
+
+const RESTRITO: Agent = {
+  nome: 'mae', instrucoes: 'Responda a minha mãe.', ativo: 1, contatos: '5511900000000', horario: '', imagens: 1,
+  ferramentas: '', destinos: '', modelo: 'claude-haiku-5-5', esforco: '', silencioso: 0,
+}
+const comAgente = (a: Agent = RESTRITO) => {
+  const s = openStore(':memory:')
+  s.setAgent(a)
+  return s
+}
+
+test('alteração parcial: mudar o horário não mexe em nenhum outro campo, e contatos continua restrito', () => {
+  const s = comAgente()
+  const antes = s.agents()[0]!
+  assert.match(updateAgent(s, { nome: 'mae', horario: '9-21' })!, /salvo, ativo/)
+  assert.deepEqual(s.agents(), [{ ...antes, horario: '9-21' }])
+})
+
+test('alteração parcial: agente que não existe não é criado', () => {
+  const s = comAgente()
+  const antes = s.agents()
+  assert.equal(updateAgent(s, { nome: 'pai', horario: '9-21' }), undefined)
+  assert.deepEqual(s.agents(), antes)
+})
+
+test('alteração parcial: contatos vazio dito de propósito esvazia', () => {
+  const s = comAgente()
+  updateAgent(s, { nome: 'mae', contatos: '' })
+  assert.equal(s.agents()[0]!.contatos, '')
+})
+
+test('alteração parcial: valor inválido é recusado e nada é gravado', () => {
+  const s = comAgente()
+  const antes = s.agents()
+  assert.throws(() => updateAgent(s, { nome: 'mae', horario: '99-1' }), z.ZodError)
+  assert.deepEqual(s.agents(), antes)
+})
+
+test('alteração parcial: silencioso liga quando dito e, omitido, fica como está', () => {
+  const s = comAgente()
+  updateAgent(s, { nome: 'mae', silencioso: true })
+  assert.equal(s.agents()[0]!.silencioso, 1)
+  updateAgent(s, { nome: 'mae', horario: '9-21' })
+  assert.equal(s.agents()[0]!.silencioso, 1)
+})
+
+test('alteração parcial: o esquema de set_agent é o mesmo de antes da separação dos padrões', () => {
+  const schema = z.object(agentShape)
+  assert.equal(JSON.stringify(z.toJSONSchema(schema)), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"}},"required":["nome","instrucoes","ativo","contatos","horario","imagens","ferramentas","destinos","modelo","esforco"],"additionalProperties":false}')
+  assert.equal(JSON.stringify(z.toJSONSchema(schema, { io: 'input' })), '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"nome":{"type":"string","minLength":1,"maxLength":60},"instrucoes":{"type":"string","minLength":1,"maxLength":8000,"description":"O que o agente faz, sabe e não pode prometer"},"ativo":{"default":false,"type":"boolean"},"contatos":{"default":"","description":"Números com DDI ou JIDs separados por vírgula; vazio = todos","type":"string"},"horario":{"default":"","description":"Faixa de horas no fuso do servidor, ex. \\"8-18\\" ou \\"22-6\\"; vazio = sempre","type":"string","pattern":"^$|^([01]?\\\\d|2[0-4])-([01]?\\\\d|2[0-4])$"},"imagens":{"default":false,"description":"true = o agente pode enviar imagens do catálogo","type":"boolean"},"ferramentas":{"default":"","description":"Tools MCP que o agente pode usar sozinho, ex. \\"mcp__agenda__criar_evento\\"; vazio = nenhuma","type":"string","pattern":"^$|^mcp__[\\\\w-]+__[\\\\w-]+(\\\\s*,\\\\s*mcp__[\\\\w-]+__[\\\\w-]+)*$"},"destinos":{"default":"","description":"Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum","type":"string"},"modelo":{"default":"","description":"ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor","type":"string","pattern":"^[\\\\w.\\\\-[\\\\]]{0,60}$"},"esforco":{"default":"","description":"Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro","type":"string","enum":["","low","medium","high","xhigh","max"]},"silencioso":{"description":"true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)","type":"boolean"}},"required":["nome","instrucoes"]}')
+  assert.deepEqual(z.toJSONSchema(z.object(agentPatchShape), { io: 'input' }).required, ['nome'])
+  assert.deepEqual(z.object(agentPatchShape).parse({ nome: 'mae' }), { nome: 'mae' }, 'campo omitido não ganha padrão')
+})
+
+test('alteração parcial: alterar_agente muda um campo e devolve a frase de quem salvou', async () => {
+  const s = comAgente()
+  const tool = agentTools(s).find((t) => t.name === 'alterar_agente')!
+  assert.match(String(await tool.run({ nome: 'mae', ativo: false } as never)), /Agente "mae" salvo, inativo\./)
+  assert.equal(s.agents()[0]!.contatos, '5511900000000')
+  assert.equal(await tool.run({ nome: 'pai' } as never), 'Não existe agente "pai".')
+})
+
+test('alteração parcial: no claude -p, "alterar" muda só o pedido e avisa do agente que não existe', () => {
+  const s = comAgente()
+  const antes = s.agents()[0]!
+  assert.equal(applyConfig({ resposta: 'Feito.', alterar: [{ nome: 'mae', horario: '9-21' }] }, s), 'Feito.')
+  assert.deepEqual(s.agents(), [{ ...antes, horario: '9-21' }])
+  assert.equal(applyConfig({ resposta: 'Feito.', alterar: [{ nome: 'pai', horario: '9-21' }] }, s), 'Feito.\n\n(Não existe agente: pai.)')
+  assert.equal(s.agents().length, 1)
+})
+
+test('avisos por item: o id de item antigo se repete, acrescentar e tirar não mexem nos outros, e há teto de 30', () => {
+  const s = openStore(':memory:')
+  s.setSetting('avisos', JSON.stringify([{ texto: 'antigo', expira: '' }]))
+  const id = avisos(s)[0]!.id
+  assert.match(id, /^[0-9a-f]{8}$/)
+  assert.equal(avisos(s)[0]!.id, id)
+  assert.match(addAviso(s, { texto: 'novo', expira: '', para: TODOS }), /^Aviso guardado \(id [0-9a-f]{8}\)\.$/)
+  assert.deepEqual(avisos(s).map((a) => a.texto), ['antigo', 'novo'])
+  const antes = avisos(s)
+  assert.equal(removeAviso(s, 'nao-ha'), 'Não existe aviso com o id "nao-ha".')
+  assert.deepEqual(avisos(s), antes)
+  assert.equal(removeAviso(s, id), `Aviso ${id} tirado.`)
+  assert.deepEqual(avisos(s), antes.slice(1))
+  for (let i = avisos(s).length; i < 30; i++) addAviso(s, { texto: `item ${i}`, expira: '', para: TODOS })
+  assert.equal(addAviso(s, { texto: 'a mais', expira: '', para: TODOS }), 'Já há 30 itens guardados; tire um antes.')
+  assert.equal(avisos(s).length, 30)
+})
+
+test('avisos por item: itens de mesmo texto não dividem o id, e tirar um deixa o outro com o seu para', () => {
+  const s = openStore(':memory:')
+  const item = (contatos: string[]) => ({ texto: 'chegou', expira: '', para: { agentes: [], contatos } })
+  s.setSetting('avisos', JSON.stringify([item(['5511900000001']), item(['5511900000002']), item(['5511900000002'])]))
+  const lidos = avisos(s)
+  assert.equal(new Set(lidos.map((a) => a.id)).size, 3)
+  removeAviso(s, lidos[1]!.id)
+  assert.deepEqual(avisos(s), [lidos[0], lidos[2]])
+})
+
+test('avisos por item: mexer num item não apaga o de um agente que já não existe, nem o para dele', () => {
+  const s = comAgente()
+  addAviso(s, { texto: 'só da mãe', expira: '', para: { agentes: ['mae'], contatos: [] } })
+  const [guardado] = avisos(s)
+  s.deleteAgent('mae')
+  addAviso(s, { texto: 'outro', expira: '', para: TODOS })
+  assert.deepEqual(avisos(s)[0], guardado)
+  removeAviso(s, avisos(s)[1]!.id)
+  assert.deepEqual(avisos(s), [guardado])
+})
+
+test('avisos por item: contato dito pelo nome vira endereço, e escopo que não dá para conferir é recusado', async (t) => {
+  const h = sendHarness(t)
+  const tool = (name: string) => agentTools(h.store, undefined, undefined, { wire: h.wire, show: () => {} }).find((x) => x.name === name)!
+  assert.match(String(await tool('guardar_aviso').run({ texto: 'pronto', expira: '', para: { agentes: [], contatos: ['João Silva'] } } as never)), /^Aviso guardado/)
+  assert.deepEqual(avisos(h.store)[0]!.para.contatos, [JOAO, '111@lid'])
+  assert.match(String(await tool('guardar_aviso').run({ texto: 'x', expira: '', para: { agentes: [], contatos: ['Maria'] } } as never)), /^Não guardei: "x" \(Não achei "Maria"/)
+  assert.equal(avisos(h.store).length, 1)
+  assert.match(String(await tool('tirar_aviso').run({ id: avisos(h.store)[0]!.id } as never)), /tirado/)
+  assert.deepEqual(avisos(h.store), [])
+})
+
+test('avisos por item: no claude -p, tirar e acrescentar na mesma resposta deixa os demais', () => {
+  const s = openStore(':memory:')
+  addAviso(s, { texto: 'fica', expira: '', para: TODOS })
+  addAviso(s, { texto: 'sai', expira: '', para: TODOS })
+  const sai = avisos(s)[1]!.id
+  assert.equal(applyConfig({ resposta: 'ok', avisos_tirar: [sai], avisos_guardar: [{ texto: 'entra' }] }, s), 'ok')
+  assert.deepEqual(avisos(s).map((a) => a.texto), ['fica', 'entra'])
+  assert.equal(applyConfig({ resposta: 'ok', avisos_tirar: ['nao-ha'] }, s), 'ok\n\n(Não existe aviso com o id "nao-ha".)')
 })
