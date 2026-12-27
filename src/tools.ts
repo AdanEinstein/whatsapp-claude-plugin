@@ -97,6 +97,7 @@ export function buildServer(): McpServer {
             destinosLiberadosNoChat: approvedTargets(store),
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
+          temposDeRespostaUltimos7Dias: store.activityTimes(Date.now() / 1000 - 7 * 86_400),
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
           voz: {
             ligada: voiceOn(),

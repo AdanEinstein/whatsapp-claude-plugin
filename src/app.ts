@@ -100,6 +100,8 @@ export async function start(): Promise<void> {
         (failure) => store.setSetting('ttsLastFailure', JSON.stringify(failure)),
       ),
       maxChars: 500,
+      // Falha ao ligar é engolida aqui de propósito: aparece no envio, pelo `guardVoice`.
+      warm: () => void ensureSpeechServer().catch(() => undefined),
     },
   })
   // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
