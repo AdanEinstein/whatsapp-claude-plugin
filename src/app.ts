@@ -11,10 +11,10 @@ import { claudeReply, makeAgentRunner } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
-import { innerContent, messageText, timestampSeconds } from './store.ts'
+import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { hideAccessCode, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
-import { makePainel } from './painel.ts'
+import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
@@ -130,7 +130,8 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     bridge,
   })
 
-export async function start(): Promise<void> {
+/** `painel`: de onde sai o link pedido no chat do dono consigo mesmo. Ausente em --stdio, que não tem painel. */
+export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'accessLink'>): Promise<void> {
   // Só o nome da variável: o valor pode ser segredo.
   for (const variavel of seedFromEnv(store, process.env)) logger.error(`${variavel} com valor inválido: ignorada, vale o valor anterior`)
   bindSettings((chave) => store.setting('cfg:' + chave))
@@ -209,7 +210,6 @@ export async function start(): Promise<void> {
   })
   setOwnerTypingHook(runner.onOwnerTyping)
   setUpsertHook((messages, live, receivedAt) => {
-    if (!config.agentEnabled) return // proibido no servidor: nem agente nem chat de configuração
     for (const m of messages) {
       const chat = m.key?.remoteJid
       // Mensagem minha no chat comigo mesmo: é o dono configurando, nunca um cliente.
@@ -220,8 +220,14 @@ export async function start(): Promise<void> {
         if (innerContent(m)?.reactionMessage) continue
         const raw = messageText(m)
         const text = raw && wasAudio(m.key.id ?? '') ? fixSpokenWake(raw, wakeWords(store)) : raw
-        if (text) configChat.onMessage(chat, text, timestampSeconds(m.messageTimestamp) * 1000, receivedAt)
-      } else runner.onMessage(m, live)
+        if (!text) continue
+        const ts = timestampSeconds(m.messageTimestamp) * 1000
+        // O link do painel não depende do modo autônomo: quem responde é o servidor, sem modelo.
+        const link = answerPanelAsk(text, ts, { wakeWords: wakeWords(store), accessLink: painel?.accessLink })
+        // No erro, o texto sai com o código oculto: ele não vai para log nenhum.
+        if (link) void sendText(chat, BOT_PREFIX + link, 'config').catch((e) => logger.error(`link do painel não enviado: ${hideAccessCode(String(e))}`))
+        else if (config.agentEnabled) configChat.onMessage(chat, text, ts, receivedAt)
+      } else if (config.agentEnabled) runner.onMessage(m, live) // proibido no servidor: nem agente nem chat de configuração
     }
   })
 

@@ -42,6 +42,12 @@ export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
   return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
 }
 
+/**
+ * O código do link de entrada do painel sai do texto antes de ser guardado: quem lê o banco ou o sent.log (as tools
+ * de leitura, por exemplo) não entra no painel com ele. Vale para mensagem de qualquer remetente.
+ */
+export const hideAccessCode = (text: string): string => text.replace(/(\/entrar\?c=)[A-Za-z0-9_-]+/g, '$1[oculto]')
+
 /** Perfil de agente autônomo. `contatos` vazio = todos; `horario` vazio = sempre, senão "8-18". */
 export type Agent = {
   nome: string
@@ -276,7 +282,7 @@ export function openStore(path: string) {
       const fromMe = !!m.key.fromMe
       const sender = m.key.participant ?? chat
       const ts = timestampSeconds(m.messageTimestamp)
-      insert.run(chat, id, +fromMe, sender, m.pushName ?? null, ts, text, +(live && !fromMe))
+      insert.run(chat, id, +fromMe, sender, m.pushName ?? null, ts, hideAccessCode(text), +(live && !fromMe))
       if (innerContent(m)?.reactionMessage) markReaction.run(chat, id, ts)
       // Quem escreveu e não está na agenda ainda pode ser achado pelo nome que se deu.
       if (!fromMe && m.pushName && INDIVIDUAL.test(chat)) putContact.run(chat, null, nick(m.pushName), m.key.remoteJidAlt ?? null)
