@@ -95,6 +95,8 @@ const SAME_ACTIVITY_MS = 10 * 60_000
 
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
+  // `ajuste` e `ligar` escrevem neste arquivo enquanto o servidor o lê a cada uso: sem espera, a leitura lançaria "database is locked".
+  db.exec('PRAGMA busy_timeout = 3000')
   db.exec(`CREATE TABLE IF NOT EXISTS messages(
     chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender TEXT, name TEXT,
     ts INTEGER NOT NULL, text TEXT NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(chat, id))`)
