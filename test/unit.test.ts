@@ -1,7 +1,10 @@
-// Testes de unidade: sem rede, sem disco. `npm test`.
+// Testes de unidade: sem rede externa (só loopback, 127.0.0.1) e sem disco, fora pastas temporárias. `npm test`.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
@@ -13,7 +16,10 @@ import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
-import { config } from '../src/config.ts'
+import { config, resolveDataDir } from '../src/config.ts'
+import { serverInfo } from '../src/brand.ts'
+import { openPort, serve, startHttp } from '../src/http.ts'
+import { readOrCreateToken } from '../src/token.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
@@ -2241,4 +2247,92 @@ test('voz: depois de uma falha fica 10 minutos em pausa e guarda o motivo; passa
   t = 10 * 60_000 + 1
   assert.equal(await send('oi'), 'voz: oi')
   assert.equal(calls, 2)
+})
+
+test('resolveDataDir: variável, pasta do plugin, checkout e pasta do dono, nesta ordem', () => {
+  const plugin = '/casa/.claude/plugins/data/whatsapp-whatsapp-claude-plugin'
+  const own = '/casa/.whatsapp-claude-plugin'
+  const dir = (env: Record<string, string>, files: string[], pluginData?: string) => {
+    const set = new Set(files)
+    return resolveDataDir({ env, pluginData, root: '/repo', home: '/casa', has: (path) => set.has(path) })
+  }
+  const paired = [`${plugin}/auth.db`, `${own}/auth.db`]
+  // 1. A variável ganha de tudo; vazia não conta.
+  assert.equal(dir({ WHATSAPP_DATA_DIR: '/dados', CLAUDE_PLUGIN_DATA: plugin }, [...paired, '/repo/.git']), '/dados')
+  // 2. Pasta do plugin, por ambiente ou argumento, mesmo num checkout.
+  assert.equal(dir({ WHATSAPP_DATA_DIR: '', CLAUDE_PLUGIN_DATA: '/plugin' }, ['/repo/.git']), '/plugin')
+  assert.equal(dir({ CLAUDE_PLUGIN_DATA: '/outra' }, [], '/plugin'), '/plugin')
+  // Quem já usa não lê o QR de novo: vale a pasta onde está a sessão pareada, e a do plugin primeiro.
+  assert.equal(dir({ CLAUDE_PLUGIN_DATA: plugin }, paired), plugin)
+  assert.equal(dir({ CLAUDE_PLUGIN_DATA: plugin }, [`${own}/auth.db`]), own)
+  // 3. Checkout de desenvolvimento.
+  assert.equal(dir({}, [...paired, '/repo/.git']), '/repo/data')
+  // 4. Fora do plugin e do checkout.
+  assert.equal(dir({}, paired), plugin)
+  assert.equal(dir({}, [`${own}/auth.db`]), own)
+  assert.equal(dir({}, []), own)
+})
+
+test('token do MCP: nasce na pasta de dados, só o dono lê, e não muda na segunda leitura', () => {
+  const base = mkdtempSync(join(tmpdir(), 'wa-token-'))
+  try {
+    const dir = join(base, 'nova', 'pasta')
+    const token = readOrCreateToken(dir)
+    assert.match(token, /^[0-9a-f]{64}$/)
+    assert.equal(statSync(join(dir, 'mcp-token')).mode & 0o777, 0o600)
+    assert.equal(statSync(dir).mode & 0o777, 0o700)
+    assert.equal(readOrCreateToken(dir), token)
+    // Como comando, com a pasta do plugin por argumento: só o cabeçalho no stdout.
+    const env = { PATH: process.env.PATH, HOME: base }
+    const out = execFileSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'token.ts'), dir], { env, encoding: 'utf8' })
+    assert.equal(out, `{"Authorization":"Bearer ${token}"}\n`)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+const closeServer = (server: Server) => {
+  server.closeAllConnections()
+  server.close()
+}
+const baseUrl = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+const noMcp = () => assert.fail('não devia montar o MCP')
+
+test('openPort: a porta é a trava, e a segunda abertura falha com EADDRINUSE; até serve, tudo é 503', async () => {
+  const server = await openPort(0, '127.0.0.1')
+  try {
+    await assert.rejects(openPort((server.address() as AddressInfo).port, '127.0.0.1'), { code: 'EADDRINUSE' })
+    assert.equal((await fetch(`${baseUrl(server)}/health`)).status, 503)
+  } finally {
+    closeServer(server)
+  }
+})
+
+test('serve: /health aberto com a versão; /desligar só com o token, e uma vez', async () => {
+  const token = 't'.repeat(64)
+  const server = await openPort(0, '127.0.0.1')
+  let shutdowns = 0
+  try {
+    const done = new Promise<void>((resolve) => {
+      serve(server, { token, buildServer: noMcp, onShutdown: () => (shutdowns++, resolve()) })
+    })
+    const health = await fetch(`${baseUrl(server)}/health`)
+    assert.deepEqual([health.status, await health.text(), health.headers.get('x-whatsapp-versao')], [200, 'ok', serverInfo.version])
+
+    const shutdown = (method: string, authorization?: string) =>
+      fetch(`${baseUrl(server)}/desligar`, { method, headers: authorization ? { authorization } : {} }).then((r) => r.status)
+    assert.equal(await shutdown('POST'), 401)
+    assert.equal(await shutdown('POST', 'Bearer errado'), 401)
+    assert.equal(await shutdown('GET', `Bearer ${token}`), 405)
+    assert.equal(shutdowns, 0, 'sem o token, ou fora de POST, não desliga')
+    assert.equal(await shutdown('POST', `Bearer ${token}`), 200)
+    await done
+    assert.equal(shutdowns, 1)
+  } finally {
+    closeServer(server)
+  }
+})
+
+test('startHttp: token curto impede a subida', async () => {
+  await assert.rejects(startHttp({ port: 0, host: '127.0.0.1', token: 'curto', buildServer: noMcp }), /mínimo 32 caracteres/)
 })
