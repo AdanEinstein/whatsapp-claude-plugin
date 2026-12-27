@@ -1,0 +1,242 @@
+// Comando do servidor: `ligar` (o que o hook do plugin chama), `parar` e `estado`.
+// Não importa whatsapp.ts, tools.ts nem app.ts: quem abre os bancos é o servidor, em outro processo.
+// config.ts valida o ambiente ao ser importado e lança; por isso entra com import(), dentro do try de cada
+// comando: o hook tem de sair com 0 mesmo com uma variável errada.
+import { spawn } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { serverInfo } from './brand.ts'
+
+type Env = Record<string, string | undefined>
+
+const SELF = fileURLToPath(import.meta.url)
+const PROBE_MS = 2_000
+const POLL_MS = 300
+/** Tempo para um servidor que já abriu a porta terminar de subir, e para um que foi desligado soltá-la. */
+const SETTLE_MS = 5_000
+const START_MS = 15_000
+
+/**
+ * Campo de `userConfig` do plugin (como o Claude Code o entrega ao hook) → variável que o servidor lê.
+ * Campo novo no plugin.json pede uma linha aqui; o teste cobra.
+ */
+export const PLUGIN_OPTIONS: Record<string, string> = {
+  CLAUDE_PLUGIN_OPTION_ALLOWLIST: 'WHATSAPP_ALLOWLIST',
+  CLAUDE_PLUGIN_OPTION_AGENTE: 'WHATSAPP_AGENT',
+  CLAUDE_PLUGIN_OPTION_ANTHROPIC_API_KEY: 'ANTHROPIC_API_KEY',
+  CLAUDE_PLUGIN_OPTION_DESTINOS_AGENTES: 'WHATSAPP_AGENT_DESTINOS',
+  CLAUDE_PLUGIN_OPTION_MCP_AGENTES: 'WHATSAPP_AGENT_MCP_CONFIG',
+  CLAUDE_PLUGIN_OPTION_PAUSA_MINUTOS: 'WHATSAPP_AGENT_PAUSE_MINUTES',
+  CLAUDE_PLUGIN_OPTION_VOZ: 'WHATSAPP_TTS_VOICE',
+  CLAUDE_PLUGIN_OPTION_VOZ_SERVIDOR: 'WHATSAPP_TTS_URL',
+  CLAUDE_PLUGIN_OPTION_VOZ_CHAVE: 'WHATSAPP_TTS_API_KEY',
+}
+
+/** Ambiente do servidor: o deste processo, a pasta e a porta, e as opções do plugin que existirem (vazia conta). */
+export function serverEnv(env: Env, dataDir: string, port: number): Env {
+  const out: Env = { ...env, WHATSAPP_DATA_DIR: dataDir, WHATSAPP_PORT: String(port) }
+  for (const [option, name] of Object.entries(PLUGIN_OPTIONS)) if (env[option] !== undefined) out[name] = env[option]
+  return out
+}
+
+/** O que `/health` disse. `subindo`: a porta está aberta e o servidor ainda carrega (503, ver `openPort`). */
+export type Health = 'sem resposta' | 'subindo' | 'mesma versão' | 'outra versão' | 'sem cabeçalho'
+export type Action = 'subir' | 'esperar' | 'nada' | 'trocar' | 'não é nosso'
+
+export function decide(health: Health): Action {
+  switch (health) {
+    case 'sem resposta':
+      return 'subir'
+    case 'subindo':
+      return 'esperar'
+    case 'mesma versão':
+      return 'nada'
+    case 'outra versão':
+      return 'trocar'
+    case 'sem cabeçalho':
+      return 'não é nosso'
+  }
+}
+
+export function readHealth(response: { status: number; version: string | null } | undefined): Health {
+  if (!response) return 'sem resposta'
+  if (response.version) return response.version === serverInfo.version ? 'mesma versão' : 'outra versão'
+  return response.status === 503 ? 'subindo' : 'sem cabeçalho'
+}
+
+type Probe = { health: Health; version: string | null }
+
+async function probe(port: number): Promise<Probe> {
+  const response = await fetch(`http://127.0.0.1:${port}/health`, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_MS) }).then(
+    async (r) => {
+      await r.body?.cancel()
+      return { status: r.status, version: r.headers.get('x-whatsapp-versao') }
+    },
+    () => undefined,
+  )
+  return { health: readHealth(response), version: response?.version ?? null }
+}
+
+/** Sonda até `done` aceitar ou o prazo acabar; devolve a última resposta. */
+async function probeUntil(port: number, ms: number, done: (health: Health) => boolean): Promise<Probe> {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const last = await probe(port)
+    if (done(last.health) || Date.now() >= deadline) return last
+    await sleep(POLL_MS)
+  }
+}
+
+async function target(): Promise<{ port: number; dataDir: string }> {
+  const { resolveDataDir } = await import('./config.ts')
+  const port = Number(process.env.WHATSAPP_PORT || 8377)
+  const dataDir = resolveDataDir({ env: process.env, root: join(dirname(SELF), '..'), home: homedir(), has: existsSync })
+  return { port, dataDir }
+}
+
+/** Pede ao servidor que saia. O token tem a mesma precedência que no servidor. */
+async function shutdown(port: number, dataDir: string): Promise<'parou' | 'recusou' | 'não parou'> {
+  const { config } = await import('./config.ts')
+  const { readOrCreateToken } = await import('./token.ts')
+  const status = await fetch(`http://127.0.0.1:${port}/desligar`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { Authorization: `Bearer ${config.httpToken || readOrCreateToken(dataDir)}` },
+    signal: AbortSignal.timeout(SETTLE_MS),
+  }).then(
+    (r) => r.status,
+    () => 0,
+  )
+  if (status === 401) return 'recusou'
+  const { health } = await probeUntil(port, SETTLE_MS, (h) => h === 'sem resposta')
+  return health === 'sem resposta' ? 'parou' : 'não parou'
+}
+
+/** Sobe o servidor destacado e espera por ele. Devolve o motivo quando não sobe. */
+async function startServer(port: number, dataDir: string): Promise<string | undefined> {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const log = openSync(join(dataDir, 'servidor.log'), 'a', 0o600)
+  let failure: string | undefined
+  let portTaken = false
+  const child = spawn(process.execPath, [join(dirname(SELF), `server${extname(SELF)}`)], {
+    detached: true,
+    stdio: ['ignore', log, log],
+    env: serverEnv(process.env, dataDir, port),
+  })
+  closeSync(log)
+  child.once('error', (e) => (failure = e.message))
+  child.once('exit', (code, signal) => {
+    // Código 0: outro processo ficou com a porta. Se for um servidor nosso, é ele quem vai responder.
+    if (code === 0) portTaken = true
+    else failure = `o processo saiu com ${code === null ? `o sinal ${signal}` : `código ${code}`}`
+  })
+  child.unref()
+  const { health } = await probeUntil(port, START_MS, (h) => h === 'mesma versão' || failure !== undefined)
+  if (health === 'mesma versão') return undefined
+  return failure ?? (portTaken ? `a porta ${port} está em uso por outro programa` : `sem resposta em ${START_MS / 1000} s`)
+}
+
+/** Devolve o motivo da falha, ou nada quando o servidor desta versão está no ar. */
+async function ensureServer(port: number, dataDir: string): Promise<string | undefined> {
+  const { health } = await probeUntil(port, SETTLE_MS, (h) => decide(h) !== 'esperar')
+  switch (decide(health)) {
+    case 'nada':
+      return undefined
+    case 'esperar':
+    case 'não é nosso':
+      return `a porta ${port} está em uso por outro programa`
+    case 'trocar': {
+      const outcome = await shutdown(port, dataDir)
+      if (outcome === 'recusou') return `a porta ${port} está com um servidor que usa outro token`
+      if (outcome === 'não parou') return 'o servidor da versão anterior não parou'
+      return startServer(port, dataDir)
+    }
+    case 'subir':
+      return startServer(port, dataDir)
+  }
+}
+
+/** Uma linha só no stdout: no hook ela vira contexto da sessão. Nunca leva token nem valor de opção. */
+async function ligar(): Promise<void> {
+  let log = 'servidor.log, na pasta de dados'
+  let failure: string | undefined
+  let port: number | undefined
+  try {
+    const found = await target()
+    port = found.port
+    log = join(found.dataDir, 'servidor.log')
+    failure = await ensureServer(found.port, found.dataDir)
+  } catch (e) {
+    failure = (e as Error).message
+  }
+  console.log(
+    failure === undefined
+      ? `WhatsApp: servidor ligado (versão ${serverInfo.version}, porta ${port}).`
+      : `WhatsApp: o servidor não ligou (${failure}). Veja ${log}; para tentar de novo, rode: node "${SELF}" ligar`,
+  )
+}
+
+async function parar(): Promise<void> {
+  const { port, dataDir } = await target()
+  const { health } = await probe(port)
+  if (health === 'sem resposta') return console.log(`Não há servidor do WhatsApp na porta ${port}.`)
+  if (health === 'sem cabeçalho') {
+    console.log(`A porta ${port} está em uso por outro programa; nada foi parado.`)
+  } else {
+    const outcome = await shutdown(port, dataDir)
+    if (outcome === 'parou') return console.log(`Servidor do WhatsApp parado (porta ${port}).`)
+    console.log(
+      outcome === 'recusou'
+        ? `O servidor da porta ${port} recusou o token de ${dataDir}: ele usa outra pasta de dados ou outro token.`
+        : `O servidor da porta ${port} não parou.`,
+    )
+  }
+  process.exitCode = 1
+}
+
+async function estado(): Promise<void> {
+  const { port, dataDir } = await target()
+  const { health, version } = await probe(port)
+  const servidor: Record<Health, string> = {
+    'sem resposta': 'parado',
+    subindo: 'subindo',
+    'mesma versão': `ligado, versão ${version}`,
+    'outra versão': `ligado, versão ${version} (este comando é da ${serverInfo.version})`,
+    'sem cabeçalho': 'a porta está em uso por outro programa',
+  }
+  console.log(`Porta: ${port}\nServidor: ${servidor[health]}\nPasta de dados: ${dataDir}`)
+}
+
+function ajuda(): void {
+  console.log(`Uso: node "${SELF}" <subcomando>
+
+  ligar    liga o servidor do WhatsApp em segundo plano, se ele estiver parado
+  parar    desliga o servidor
+  estado   mostra a porta, a versão no ar e a pasta de dados
+  ajuda    mostra este texto`)
+}
+
+const program = process.argv[1]
+if (program && /^cli\.[jt]s$/.test(basename(program)) && realpathSync(program) === SELF) {
+  const name = process.argv[2] ?? 'ajuda'
+  const command = new Map<string, () => void | Promise<void>>([
+    ['ligar', ligar],
+    ['parar', parar],
+    ['estado', estado],
+    ['ajuda', ajuda],
+  ]).get(name)
+  try {
+    if (command) await command()
+    else {
+      console.error(`Subcomando desconhecido: ${name}`)
+      ajuda()
+      process.exitCode = 1
+    }
+  } catch (e) {
+    console.error((e as Error).message)
+    process.exitCode = 1
+  }
+}
