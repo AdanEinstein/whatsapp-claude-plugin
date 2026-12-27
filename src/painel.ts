@@ -1,0 +1,376 @@
+// O painel web: entrada por link de uso único, sessão por cookie, estado ao vivo e arquivos estáticos.
+// Não importa whatsapp.ts (que abre banco e sessão): tudo chega por `PainelDeps`.
+// Nem o código de entrada nem o valor do cookie vão para log ou mensagem de erro; guardados, só o hash deles.
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile, realpath } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { extname, join, sep } from 'node:path'
+import QRCode from 'qrcode'
+import { makeRateLimit } from './guard.ts'
+import { logger } from './logger.ts'
+import type { PanelSession } from './store.ts'
+
+const CODE_MS = 10 * 60_000
+const MAX_CODES = 20
+const SESSION_MS = 30 * 24 * 60 * 60_000
+const TICK_MS = 1_000
+const PING_TICKS = 25
+const JSON_BYTES = 64 * 1024
+
+/** O link de entrada nunca sai por uma tool: elas só dizem isto. */
+export const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel".'
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+  '.ico': 'image/x-icon',
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+const secret = () => randomBytes(32).toString('hex')
+/** `host:porta` como o navegador o escreve: a porta padrão do esquema fica de fora. */
+const localBase = (name: string, port: number) => new URL(`http://${name}:${port}`)
+
+export type PainelState = {
+  status: string
+  qr?: string
+  lastError?: string
+  account?: string
+  /** Em milissegundos, como em `getState()`. */
+  downSince?: number
+  retryAt?: number
+  halted?: string
+}
+
+export type PainelDeps = {
+  /** Pasta dos arquivos estáticos (painel/). */
+  dir: string
+  /** Porta em que o servidor escuta de fato: entra na lista de hosts permitidos. */
+  port: () => number
+  /** Ajuste painelUrl; vazio = só local. */
+  publicUrl: () => string
+  /** Confere o Bearer do MCP (para POST /acesso). */
+  bearerOk: (authorization: string) => boolean
+  sessions: {
+    add: (idHash: string, label: string, now: number) => void
+    touch: (idHash: string, now: number, maxAgeMs: number) => boolean
+    list: () => PanelSession[]
+    drop: (idHash: string) => boolean
+  }
+  state: () => PainelState
+  /** Resumo para a faixa de situação: modo autônomo e quantas conversas pedem o dono. */
+  summary: () => { modoAutonomo: boolean; pedemODono: number }
+  pair: () => Promise<void>
+  resume: () => Promise<boolean>
+  version: string
+  now?: () => number
+}
+
+/** Erro com frase para quem usa o painel; o texto vai na resposta, então nunca leva segredo. */
+export class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Lê o corpo JSON da requisição, até `maxBytes`. */
+export function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const parts: Buffer[] = []
+    let size = 0
+    const onData = (part: Buffer) => {
+      size += part.length
+      if (size > maxBytes) {
+        // Só para de ler: destruir a requisição derrubaria a conexão antes de o 413 sair.
+        req.off('data', onData).pause()
+        return reject(new HttpError(413, 'Conteúdo grande demais.'))
+      }
+      parts.push(part)
+    }
+    req.on('data', onData)
+    req.once('error', reject)
+    req.once('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))
+      } catch {
+        reject(new HttpError(400, 'O corpo da requisição não é um JSON válido.'))
+      }
+    })
+  })
+}
+
+/** Pede ao servidor no ar um link de entrada. Só o comando `painel` chama. */
+export async function requestAccessLink(baseUrl: string, token: string): Promise<string> {
+  const response = await fetch(`${baseUrl}/acesso`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (response.status === 401) throw new Error('O servidor recusou o token: ele usa outra pasta de dados ou outro token.')
+  if (!response.ok) throw new Error(`O servidor não entregou o link (HTTP ${response.status}).`)
+  return ((await response.json()) as { link: string }).link
+}
+
+type Context = { req: IncomingMessage; res: ServerResponse; idHash: string; params: string[] }
+type Route = { method: string; path: RegExp; run: (c: Context) => void | Promise<void> }
+
+const sendJson = (res: ServerResponse, status: number, data: unknown): void =>
+  void res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(data))
+const event = (type: string, data: unknown): string => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`
+
+export function makePainel(d: PainelDeps) {
+  const now = d.now ?? Date.now
+  const codes = new Map<string, number>() // hash do código → quando nasceu, na ordem de criação
+  const entries = makeRateLimit(30, 60_000, now)
+  const streams = new Set<ServerResponse>()
+
+  const publicBase = (): URL | undefined => {
+    const url = URL.parse(d.publicUrl())
+    // Só http e https: a origem de qualquer outro esquema é o texto "null", que um iframe isolado também manda.
+    return url && /^https?:$/.test(url.protocol) ? url : undefined
+  }
+  const bases = (): URL[] => {
+    const open = publicBase()
+    return [...['127.0.0.1', 'localhost', '[::1]'].map((name) => localBase(name, d.port())), ...(open ? [open] : [])]
+  }
+  const originOk = (origin: string | undefined) => bases().some((base) => base.origin === origin)
+
+  /** Cunha um código de entrada: 10 minutos, uma vez só. */
+  function mint(): string {
+    for (const [hash, born] of codes) if (now() - born > CODE_MS) codes.delete(hash)
+    // Map guarda a ordem de criação: com o teto cheio, sai o mais antigo.
+    if (codes.size >= MAX_CODES) codes.delete(codes.keys().next().value!)
+    const code = secret()
+    codes.set(sha256(code), now())
+    return code
+  }
+
+  function redeem(code: string): boolean {
+    const hash = sha256(code)
+    const born = codes.get(hash)
+    codes.delete(hash)
+    return born !== undefined && now() - born <= CODE_MS
+  }
+
+  /** O que muda de verdade: é o que decide mandar um evento novo. O texto do QR não entra. */
+  const situation = () => {
+    const { status, account, lastError, downSince, retryAt, halted } = d.state()
+    const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString())
+    const { modoAutonomo, pedemODono } = d.summary()
+    return {
+      versao: d.version,
+      conexao: {
+        status,
+        conta: account,
+        ultimoErro: halted ?? lastError, // parado: o motivo que pede ação do dono
+        foraDesde: iso(downSince),
+        proximaTentativa: iso(retryAt),
+        parado: halted !== undefined,
+      },
+      modoAutonomo,
+      pedemODono,
+    }
+  }
+  /** Com a hora de parede do servidor: horários de agente e avisos valem por ela, não pela do navegador. */
+  const withClock = (s: ReturnType<typeof situation>) => {
+    const at = now()
+    const agora = new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+    return { ...s, agora, fuso: Intl.DateTimeFormat().resolvedOptions().timeZone }
+  }
+
+  async function stream({ res, idHash }: Context): Promise<void> {
+    let lastState = ''
+    let lastQr: string | undefined
+    let ticks = 0
+    let busy = false
+    const tick = async () => {
+      if (busy) return
+      busy = true
+      try {
+        // A sessão pode ter sido revogada ou vencido com a aba aberta.
+        if (!d.sessions.touch(idHash, now(), SESSION_MS)) return void res.end()
+        const s = situation()
+        const text = JSON.stringify(s)
+        if (text !== lastState) res.write(event('estado', withClock(s)))
+        lastState = text
+        const { qr } = d.state()
+        if (qr !== lastQr) {
+          const svg = qr ? await QRCode.toString(qr, { type: 'svg' }) : null
+          if (!res.writableEnded) res.write(event('qr', { svg }))
+          lastQr = qr
+        }
+        if (++ticks % PING_TICKS === 0 && !res.writableEnded) res.write(': ping\n\n')
+      } catch (e) {
+        logger.error(e)
+        res.end() // o EventSource reconecta sozinho
+      } finally {
+        busy = false
+      }
+    }
+    // ponytail: consulta de 1 s por aba aberta; trocar por evento de whatsapp.ts se pesar.
+    const timer = setInterval(tick, TICK_MS)
+    res.on('close', () => {
+      clearInterval(timer)
+      streams.delete(res)
+    })
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+    await tick()
+    if (!res.writableEnded && !res.destroyed) streams.add(res)
+  }
+
+  /** Escreve um evento em todas as abas abertas. */
+  function publish(type: string, data: unknown): void {
+    for (const res of streams) if (!res.writableEnded) res.write(event(type, data))
+  }
+
+  const cookie = (req: IncomingMessage, value: string, maxAge: number): string => {
+    const open = publicBase()
+    const secure = open?.protocol === 'https:' && req.headers.host?.toLowerCase() === open.host
+    return `painel=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
+  }
+
+  // Rota nova de /api/* entra nesta lista. Host, origem e sessão já foram conferidos quando `run` é chamada.
+  const routes: Route[] = [
+    { method: 'GET', path: /^\/api\/estado$/, run: ({ res }) => sendJson(res, 200, withClock(situation())) },
+    { method: 'GET', path: /^\/api\/eventos$/, run: stream },
+    {
+      method: 'POST',
+      path: /^\/api\/sair$/,
+      run({ req, res, idHash }) {
+        d.sessions.drop(idHash)
+        res.setHeader('Set-Cookie', cookie(req, '', 0))
+        sendJson(res, 200, { ok: true })
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/conexao\/parear$/,
+      async run({ res }) {
+        await d.pair()
+        sendJson(res, 202, { ok: true })
+      },
+    },
+    { method: 'POST', path: /^\/api\/conexao\/retomar$/, run: async ({ res }) => sendJson(res, 200, { conectado: await d.resume() }) },
+    {
+      method: 'GET',
+      path: /^\/api\/acessos$/,
+      run: ({ res, idHash }) =>
+        sendJson(
+          res,
+          200,
+          d.sessions.list().map((s) => ({ id: s.idHash, criado: s.created, visto: s.seen, rotulo: s.label, atual: s.idHash === idHash })),
+        ),
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/acessos\/([0-9a-f]{64})$/,
+      run({ res, params }) {
+        if (!d.sessions.drop(params[0]!)) throw new HttpError(404, 'Este acesso não existe mais.')
+        sendJson(res, 200, { ok: true })
+      },
+    },
+  ]
+
+  const wrongMethod = (res: ServerResponse, allow: string) => {
+    res.setHeader('Allow', allow)
+    throw new HttpError(405, 'Método não aceito nesta rota.')
+  }
+
+  async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !(originOk(req.headers.origin) && req.headers['x-painel'] === '1'))
+      throw new HttpError(403, 'Pedido recusado: não veio do painel.')
+    const id = /(?:^|;\s*)painel=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1]
+    const idHash = id ? sha256(id) : ''
+    if (!id || !d.sessions.touch(idHash, now(), SESSION_MS)) throw new HttpError(401, 'Sessão do painel vencida. Peça um link novo.')
+    const found = routes.filter((r) => r.path.test(path))
+    if (!found.length) throw new HttpError(404, 'Rota não encontrada.')
+    const route = found.find((r) => r.method === req.method)
+    if (!route) return wrongMethod(res, found.map((r) => r.method).join(', '))
+    await route.run({ req, res, idHash, params: route.path.exec(path)!.slice(1) })
+  }
+
+  /** `POST /acesso`: o comando do terminal troca o token do MCP por um link. */
+  function access(req: IncomingMessage, res: ServerResponse): void {
+    if (req.method !== 'POST') return wrongMethod(res, 'POST')
+    if (req.headers.origin !== undefined && !originOk(req.headers.origin)) throw new HttpError(403, 'Origem não permitida.')
+    if (!d.bearerOk(req.headers.authorization ?? '')) {
+      res.setHeader('WWW-Authenticate', 'Bearer')
+      throw new HttpError(401, 'Token ausente ou inválido.')
+    }
+    sendJson(res, 200, { link: `${localBase('127.0.0.1', d.port()).origin}/entrar?c=${mint()}` })
+  }
+
+  /** `GET /entrar`: sem `Origin`, porque o clique vem de fora do site. Protegem o código de uso único, o limite e o `Host`. */
+  function enter(req: IncomingMessage, res: ServerResponse, query: string): void {
+    if (req.method !== 'GET') return wrongMethod(res, 'GET')
+    if (!entries()) throw new HttpError(429, 'Muitas tentativas de entrada. Espere um minuto.')
+    if (!redeem(new URLSearchParams(query).get('c') ?? '')) return void res.writeHead(302, { Location: '/?entrada=invalida' }).end()
+    const id = secret()
+    // Texto de quem pede: uma linha só e curto. Só é mostrado, nunca interpretado.
+    const label = (req.headers['user-agent'] ?? '').replace(/[\s\p{C}]+/gu, ' ').trim().slice(0, 80)
+    d.sessions.add(sha256(id), label, now())
+    res.writeHead(302, { Location: '/', 'Set-Cookie': cookie(req, id, SESSION_MS / 1000) }).end()
+  }
+
+  /**
+   * Arquivos de painel/, públicos e servidos byte a byte: não carregam dado do dono nem segredo. Exigir sessão aqui
+   * quebraria a entrada: com SameSite=Strict o cookie não acompanha o redirecionamento que vem de fora.
+   */
+  async function serveFile(req: IncomingMessage, res: ServerResponse, name: string): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return wrongMethod(res, 'GET, HEAD')
+    const type = Object.hasOwn(TYPES, extname(name)) ? TYPES[extname(name)]! : undefined
+    const body = type && (await readInside(name).catch(() => undefined))
+    if (!body) throw new HttpError(404, 'Arquivo não encontrado.')
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length }).end(body)
+  }
+
+  /** Links simbólicos resolvidos dos dois lados: nada fora de `dir` é lido. */
+  async function readInside(name: string): Promise<Buffer | undefined> {
+    const real = await realpath(join(d.dir, decodeURIComponent(name)))
+    return real.startsWith((await realpath(d.dir)) + sep) ? readFile(real) : undefined
+  }
+
+  /** Trata as rotas do painel. `false`: não é dele, e a resposta não foi tocada. */
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const url = req.url ?? ''
+    const cut = url.indexOf('?')
+    const path = cut < 0 ? url : url.slice(0, cut)
+    const isApi = path.startsWith('/api/')
+    const isEntry = path === '/entrar' || path === '/acesso'
+    if (path !== '/' && !path.startsWith('/painel/') && !isApi && !isEntry) return false
+
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    if (isApi || isEntry) res.setHeader('Cache-Control', 'no-store')
+    try {
+      // Contra DNS rebinding: um nome de fora apontado para esta máquina chega com o nome de fora no Host.
+      const host = req.headers.host?.toLowerCase()
+      if (!bases().some((base) => base.host === host)) throw new HttpError(421, 'Endereço não reconhecido por este servidor.')
+      if (isApi) await api(req, res, path)
+      else if (path === '/acesso') access(req, res)
+      else if (path === '/entrar') enter(req, res, url.slice(path.length + 1))
+      else await serveFile(req, res, path === '/' ? 'index.html' : path.slice('/painel/'.length))
+    } catch (e) {
+      const known = e instanceof HttpError
+      if (!known) logger.error(e)
+      if (res.headersSent) res.end()
+      else {
+        // O corpo ficou pela metade: a conexão não serve para outra requisição.
+        if (known && e.status === 413) res.setHeader('Connection', 'close')
+        sendJson(res, known ? e.status : 500, { erro: known ? e.message : 'Erro interno do painel.' })
+      }
+    }
+    return true
+  }
+
+  return { handle, mint, publish }
+}
