@@ -23,11 +23,11 @@ import { anthropic } from '../src/llm.ts'
 import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
 import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
-import { makePainel, readJson, requestAccessLink, type PainelState } from '../src/painel.ts'
+import { makePainel, readJson, requestAccessLink, type PainelState, type PainelVoz } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
-import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
+import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, MAX_VOICE_BYTES, savedVoiceId, speak, storeVoiceFile, synthesize, voiceFilePath, voiceHint } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
 
 const CHAT = 'a@s.whatsapp.net'
@@ -3118,7 +3118,7 @@ const BEARER = 't'.repeat(64)
 type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
 
 /** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
-async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string } = {}) {
+async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string; voz?: PainelVoz } = {}) {
   const store = openStore(':memory:')
   const server = await openPort(0, '127.0.0.1')
   const { port } = server.address() as AddressInfo
@@ -3138,6 +3138,7 @@ async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string }
     resume: async () => false,
     version: '9.9.9',
     now: () => world.now,
+    voz: o.voz,
   })
   serve(server, { token: BEARER, buildServer: noMcp, painel: painel.handle })
   t.after(() => {
@@ -3145,14 +3146,14 @@ async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string }
     store.close()
   })
   // `fetch` não deixa trocar o Host nem mandar `..` no caminho: daí a requisição crua.
-  const ask = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+  const ask = (path: string, headers: Record<string, string> = {}, method = 'GET', sent?: string | Buffer) =>
     new Promise<Reply>((resolve, reject) => {
       request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
         let body = ''
         res.setEncoding('utf8').on('data', (part) => (body += part)).on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }))
       })
         .on('error', reject)
-        .end()
+        .end(sent)
     })
   const origin = `http://127.0.0.1:${port}`
   const enter = async (headers: Record<string, string> = {}) => {
@@ -3582,4 +3583,241 @@ test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder
   assert.deepEqual(s.activity().map((a) => [a.ts, a.msWait, a.msModel]), [[2, 8_000, 2_000], [1, null, null]])
   s.close()
   openStore(path).close() // abrir de novo não tropeça na coluna que já existe
+})
+
+// ---- Voz pelo painel ----
+
+test('voz: a pausa pode ser vista e zerada, sem apagar a falha guardada', async () => {
+  let broken = true
+  let calls = 0
+  const failures: unknown[] = []
+  const send = guardVoice(
+    async () => {
+      calls++
+      if (broken) throw new Error('Servidor de voz respondeu 500')
+      return 'ok'
+    },
+    (f) => void failures.push(f),
+    () => 1_000,
+  )
+  assert.deepEqual(send.state(), { pausadaAte: 0, ultimoErro: '' })
+  await assert.rejects(send(), /respondeu 500/)
+  assert.deepEqual(send.state(), { pausadaAte: 1_000 + 10 * 60_000, ultimoErro: 'Servidor de voz respondeu 500' })
+  await assert.rejects(send(), /voz em pausa/)
+  broken = false
+  send.reset()
+  assert.equal(send.state().pausadaAte, 0)
+  assert.equal(await send(), 'ok')
+  assert.deepEqual([calls, failures.length], [2, 1])
+})
+
+test('voz: a lista traz nome ou, sem ele, o id; o nome é cortado, e a chave não volta numa recusa', async (t) => {
+  Object.assign(config, { ttsUrl: 'http://voz.test:3900', ttsApiKey: 'chave-de-teste-da-voz' })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsApiKey: '' }))
+  let reply = () => Response.json({ voices: [{ voice_id: 'a', name: 'Minha Voz' }, { id: 'b' }, { id: 'c', name: 'x'.repeat(500) }, { name: 'sem id' }] })
+  t.mock.method(globalThis, 'fetch', async () => reply())
+  assert.deepEqual(await listVoices(), [{ id: 'a', nome: 'Minha Voz' }, { id: 'b', nome: 'b' }, { id: 'c', nome: 'x'.repeat(100) }])
+  reply = () => new Response('chave chave-de-teste-da-voz inválida', { status: 401 })
+  for (const call of [listVoices, () => speak('oi', 'a')])
+    await assert.rejects(call(), (e: Error) => /401/.test(e.message) && !e.message.includes('chave-de-teste-da-voz'))
+})
+
+test('voz: cada falha vira uma frase que diz o que fazer', () => {
+  const ctx = { url: 'http://voz.test:3900', arquivo: '/dados/eu.ovsvoice', segundos: 45 }
+  const cases: [string, RegExp][] = [
+    ['Servidor de voz respondeu 500: clone_ref_too_long', /corte para 3 a 10 s/],
+    ['O servidor de voz não terminou a gravação em 45 s', /passou de 45 s/],
+    ['Não consegui ligar o VoiceStudio (voicestudio): spawn voicestudio ENOENT', /Não consegui ligar/],
+    ['fetch failed', /não respondeu em http:\/\/voz\.test:3900/],
+    ['connect ECONNREFUSED 127.0.0.1:1', /não respondeu em/],
+    ['getaddrinfo ENOTFOUND voz', /não respondeu em/],
+    ['Servidor de voz respondeu 401: x', /recusou a chave/],
+    ['Servidor de voz recusou o arquivo de voz (403): x', /recusou a chave/],
+    ['Servidor de voz recusou o arquivo de voz (400): x', /Include voice clip/],
+    ['spawn ffmpeg ENOENT', /Falta o `ffmpeg`/],
+    ["ENOENT: no such file or directory, open '/dados/eu.ovsvoice'", /não está mais em \/dados\/eu\.ovsvoice/],
+    ['algo estranho', /^A voz falhou: algo estranho\.$/],
+  ]
+  for (const [erro, phrase] of cases) assert.match(voiceHint(erro, ctx), phrase, erro)
+})
+
+test('voz: o arquivo enviado fica dentro da pasta, só com extensão de voz, até 50 MB, sem sobrescrever', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wa-voz-guarda-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'voz')
+  await assert.rejects(storeVoiceFile(dir, 'voz.txt', Buffer.from('x')), /ovsvoice/)
+  await assert.rejects(storeVoiceFile(dir, 'a.ovsvoice', Buffer.alloc(0)), /vazio/)
+  await assert.rejects(storeVoiceFile(dir, 'a.ovsvoice', Buffer.alloc(MAX_VOICE_BYTES + 1)), /50 MB/)
+  assert.equal(existsSync(dir), false, 'recusado não grava nada')
+  const path = await storeVoiceFile(dir, '../../x.ovsvoice', Buffer.from('pacote'))
+  assert.equal(path, join(dir, 'x.ovsvoice'))
+  assert.equal(readFileSync(path, 'utf8'), 'pacote')
+  assert.deepEqual([statSync(path).mode & 0o777, statSync(dir).mode & 0o777], [0o600, 0o700])
+  await assert.rejects(storeVoiceFile(dir, 'x.ovsvoice', Buffer.from('outro')), /EEXIST/)
+  assert.equal(await storeVoiceFile(dir, 'C:\\vozes\\Voz do João?.omnivoice', Buffer.from('y')), join(dir, 'Voz do João.omnivoice'))
+})
+
+test('voz: trocado o arquivo durante uma importação, quem chega não recebe o id da voz antiga', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-voz-troca-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const [first, second] = ['a.ovsvoice', 'b.ovsvoice'].map((name) => join(dir, name))
+  writeFileSync(first!, 'um')
+  writeFileSync(second!, 'dois')
+  Object.assign(config, { ttsUrl: 'http://voz.test:3900', ttsVoice: first })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsVoice: '' }))
+  let imports = 0
+  t.mock.method(globalThis, 'fetch', async (url: URL) =>
+    url.pathname === '/v1/audio/voices'
+      ? Response.json({ voices: Array.from({ length: imports }, (_, i) => ({ id: `voz${i + 1}` })) })
+      : Response.json({ profile_id: `voz${++imports}` }),
+  )
+  let memory: string | undefined
+  const store = { get: () => memory, set: (v: string) => void (memory = v) }
+  const voiceId = makeVoiceId(store)
+  const old = voiceId()
+  Object.assign(config, { ttsVoice: second })
+  const next = voiceId()
+  assert.notEqual(await old, await next)
+  await voiceId()
+  assert.equal(savedVoiceId(store), await voiceId())
+  Object.assign(config, { ttsVoice: first })
+  assert.equal(savedVoiceId(store), '', 'o id guardado é de outro arquivo')
+})
+
+const VOICE_KEY = 'chave-de-teste-da-voz'
+
+function fakeVoice(o: Partial<PainelVoz> = {}) {
+  const calls = { chosen: [] as string[], reset: 0, sampled: [] as string[], uploads: [] as [string, string][] }
+  const voz: PainelVoz = {
+    config: () => ({ ligada: true, servidor: 'http://voz.test:3900', voz: 'a', arquivo: null, segundos: 300 }),
+    up: async () => true,
+    ligando: () => false,
+    voices: async () => [{ id: 'a', nome: 'Minha Voz' }],
+    choose: (one) => void calls.chosen.push(one),
+    upload: async (nome, bytes) => (calls.uploads.push([nome, bytes.toString()]), 'voz1'),
+    sample: async (texto) => (calls.sampled.push(texto), Buffer.from([82, 73, 70, 70, 0, 255])),
+    guard: { state: () => ({ pausadaAte: 0, ultimoErro: '' }), reset: () => void calls.reset++ },
+    lastFailure: () => null,
+    hint: (erro) => voiceHint(erro, { url: 'http://voz.test:3900', segundos: 300 }),
+    ...o,
+  }
+  return { voz, calls }
+}
+
+async function voicePanel(t: TestContext, o: Partial<PainelVoz> = {}) {
+  const fake = fakeVoice(o)
+  const panel = await openPanel(t, { voz: fake.voz })
+  const { cookie } = await panel.enter()
+  const own = { cookie, origin: panel.origin, 'x-painel': '1' }
+  const send = (method: string, path: string, body?: unknown) =>
+    panel.ask(path, own, method, body === undefined || Buffer.isBuffer(body) ? body : JSON.stringify(body))
+  return { ...panel, ...fake, own, send }
+}
+
+test('painel: a voz com o servidor fora do ar não lista vozes, traduz a última falha e não devolve a chave', async (t) => {
+  Object.assign(config, { ttsApiKey: VOICE_KEY })
+  t.after(() => Object.assign(config, { ttsApiKey: '' }))
+  let listed = 0
+  const { send } = await voicePanel(t, {
+    up: async () => false,
+    voices: async () => (listed++, []),
+    lastFailure: () => ({ quando: '2026-01-01T00:00:00.000Z', erro: 'fetch failed' }),
+  })
+  const { status, body } = await send('GET', '/api/voz')
+  assert.equal(status, 200)
+  const state = JSON.parse(body)
+  assert.deepEqual([state.alcancavel, state.vozes, state.vozAtual, state.ligando, state.oQueFazer, listed], [false, null, 'a', false, null, 0])
+  assert.match(state.ultimaFalha.oQueFazer, /não respondeu em/)
+  assert.ok(!body.includes(VOICE_KEY))
+})
+
+test('painel: erro ao listar as vozes não derruba a tela, e vira uma frase', async (t) => {
+  const { send } = await voicePanel(t, { voices: async () => Promise.reject(new Error('Servidor de voz respondeu 401 ao listar as vozes: x')) })
+  const state = JSON.parse((await send('GET', '/api/voz')).body)
+  assert.deepEqual([state.alcancavel, state.vozes, state.ultimaFalha], [true, null, null])
+  assert.match(state.oQueFazer, /recusou a chave/)
+})
+
+test('painel: só se escolhe voz da lista; caminho de arquivo nunca, nem com o servidor fora do ar', async (t) => {
+  let up = true
+  const { send, calls } = await voicePanel(t, { up: async () => up })
+  assert.equal((await send('PUT', '/api/voz', { voz: 'Outra' })).status, 400)
+  for (const voz of ['a', 'Minha Voz', '']) assert.equal((await send('PUT', '/api/voz', { voz })).status, 200, voz)
+  for (const body of [{}, { voz: 7 }, { voz: 'x'.repeat(201) }]) assert.equal((await send('PUT', '/api/voz', body)).status, 400)
+  up = false
+  for (const voz of ['/etc/x.ovsvoice', '~/x.OMNIVOICE ', 'x.ovsvoice\n']) assert.equal((await send('PUT', '/api/voz', { voz })).status, 400, voz)
+  assert.equal((await send('PUT', '/api/voz', { voz: 'Outra' })).status, 200, 'sem a lista, o nome vale')
+  assert.deepEqual(calls.chosen, ['a', 'Minha Voz', '', 'Outra'])
+})
+
+test('painel: arquivo de voz entra cru; recusado, a resposta diz o que fazer; grande demais, 413', async (t) => {
+  let fail = false
+  const got: string[] = []
+  const { send } = await voicePanel(t, {
+    upload: async (nome, bytes) => {
+      if (fail) throw new Error('Servidor de voz recusou o arquivo de voz (400): clone_ref_too_long')
+      got.push(`${nome}:${bytes}`)
+      return 'voz1'
+    },
+  })
+  const ok = await send('POST', '/api/voz/arquivo?nome=Minha%20Voz.ovsvoice', Buffer.from('pacote'))
+  assert.deepEqual([ok.status, JSON.parse(ok.body), got], [200, { voz: 'voz1' }, ['Minha Voz.ovsvoice:pacote']])
+  assert.equal((await send('POST', '/api/voz/arquivo?nome=voz.txt', Buffer.from('x'))).status, 400)
+  assert.equal((await send('POST', '/api/voz/arquivo', Buffer.from('x'))).status, 400)
+  assert.equal((await send('POST', '/api/voz/arquivo?nome=a.ovsvoice', Buffer.alloc(0))).status, 400)
+  assert.equal((await send('POST', '/api/voz/arquivo?nome=a.ovsvoice', Buffer.alloc(MAX_VOICE_BYTES + 1))).status, 413)
+  fail = true
+  const bad = await send('POST', '/api/voz/arquivo?nome=a.ovsvoice', Buffer.from('pacote'))
+  assert.equal(bad.status, 400)
+  assert.match(JSON.parse(bad.body).erro, /corte para 3 a 10 s/)
+  assert.equal(got.length, 1)
+})
+
+test('painel: amostra em WAV, uma por vez, seis por minuto', async (t) => {
+  let release: (() => void) | undefined
+  let hold = false
+  const texts: string[] = []
+  const { send, world, origin, own } = await voicePanel(t, {
+    sample: async (texto) => {
+      texts.push(texto)
+      if (texto === 'quebra') throw new Error('spawn ffmpeg ENOENT')
+      if (hold) await new Promise<void>((resolve) => (release = resolve))
+      return Buffer.from([82, 73, 70, 70, 0, 255])
+    },
+  })
+  const raw = await fetch(`${origin}/api/voz/amostra`, { method: 'POST', headers: own, body: '{}' })
+  assert.deepEqual([raw.status, raw.headers.get('content-type'), [...new Uint8Array(await raw.arrayBuffer())]], [200, 'audio/wav', [82, 73, 70, 70, 0, 255]])
+  assert.equal(texts[0], 'Oi, este é um teste da voz do atendente.')
+  assert.equal((await send('POST', '/api/voz/amostra', { texto: 'x'.repeat(201) })).status, 400)
+
+  const failed = await send('POST', '/api/voz/amostra', { texto: 'quebra' })
+  assert.equal(failed.status, 502)
+  assert.match(JSON.parse(failed.body).erro, /ffmpeg/)
+
+  hold = true
+  const slow = send('POST', '/api/voz/amostra', { texto: 'longa' })
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal((await send('POST', '/api/voz/amostra', {})).status, 409)
+  release()
+  assert.equal((await slow).status, 200)
+  hold = false
+
+  for (let i = 0; i < 3; i++) assert.equal((await send('POST', '/api/voz/amostra', {})).status, 200)
+  assert.equal((await send('POST', '/api/voz/amostra', {})).status, 429, 'a sétima no mesmo minuto; o 409 não contou')
+  world.now += 60_000
+  assert.equal((await send('POST', '/api/voz/amostra', {})).status, 200)
+})
+
+test('painel: sem voz escolhida não há amostra; tentar de novo tira da pausa; as rotas pedem sessão e x-painel', async (t) => {
+  const { send, ask, calls, own, origin } = await voicePanel(t, {
+    config: () => ({ ligada: false, servidor: 'http://voz.test:3900', voz: '', arquivo: null, segundos: 300 }),
+  })
+  assert.equal((await send('POST', '/api/voz/amostra', {})).status, 400)
+  const again = await send('POST', '/api/voz/tentar')
+  assert.deepEqual([again.status, JSON.parse(again.body).pausadaAte, calls.reset], [200, 0, 1])
+  for (const [method, path] of [['GET', '/api/voz'], ['PUT', '/api/voz'], ['POST', '/api/voz/arquivo?nome=a.ovsvoice'], ['POST', '/api/voz/amostra'], ['POST', '/api/voz/tentar']] as const) {
+    assert.equal((await ask(path, { origin, 'x-painel': '1' }, method)).status, 401, `${method} ${path}`)
+    if (method !== 'GET') assert.equal((await ask(path, { cookie: own.cookie, origin }, method)).status, 403, `${method} ${path}`)
+  }
+  assert.deepEqual([calls.reset, calls.sampled, calls.chosen, calls.uploads], [1, [], [], []])
 })
