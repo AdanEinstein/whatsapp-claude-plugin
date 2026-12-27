@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
@@ -3084,4 +3085,124 @@ test('cli: ajuste lista, muda e volta ao padrão, sem nunca mostrar segredo', ()
   assert.throws(() => adjust(s, ['ttsApiKey', 'segredo-é-este']), (e: Error) => !e.message.includes('este'))
   assert.throws(() => adjust(s, ['agentModel']), /Falta o valor/)
   s.close()
+})
+
+// Tempos de cada etapa da resposta: o relógio do harness só anda quando o teste manda.
+test('tempos: a linha da resposta guarda a espera, o modelo e o envio', async (t) => {
+  let advance = (_ms: number): void => {}
+  const h = logged(t, { ask: async () => (advance(2_000), 'pronto') })
+  advance = h.advance
+  h.receive({})
+  h.advance(8_000) // a espera antes de responder
+  await h.settle()
+  const [line] = h.log
+  assert.deepEqual([line!.msWait, line!.msModel, line!.msSend, line!.msVoice], [8_000, 2_000, 0, undefined])
+})
+
+test('tempos: a voz é medida, e a tentativa que falha também conta', async (t) => {
+  let advance = (_ms: number): void => {}
+  let fails = false
+  const h = logged(t, {
+    voice: {
+      wasAudio: () => true,
+      send: async () => {
+        advance(fails ? 1_000 : 5_000)
+        if (fails) throw new Error('voz fora')
+        return 'voz1'
+      },
+      maxChars: 500,
+    },
+  })
+  advance = h.advance
+  h.receive({})
+  await h.settle()
+  fails = true
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.log.map((e) => [e.msVoice, e.msSend]), [[5_000, undefined], [1_000, 0]])
+  assert.equal(h.sent.length, 1, 'a segunda resposta saiu em texto')
+})
+
+test('voz: o servidor é aquecido antes de o modelo terminar, só quando o cliente mandou áudio', async (t) => {
+  const events: string[] = []
+  const h = harness(t, {
+    ask: async () => {
+      events.push('ask')
+      await new Promise(setImmediate)
+      events.push('ask terminou')
+      return 'ok'
+    },
+    voice: { wasAudio: (id) => id === 'in1', send: async () => 'voz1', maxChars: 500, warm: () => void events.push('warm') },
+  })
+  const answer = async () => {
+    h.receive({})
+    await h.settle()
+    await new Promise(setImmediate) // o `ask` falso cede a vez uma vez
+  }
+  await answer() // in1: áudio
+  assert.deepEqual(events, ['warm', 'ask', 'ask terminou'])
+  events.length = 0
+  await answer() // texto
+  assert.deepEqual(events, ['ask', 'ask terminou'])
+})
+
+test('voz: agente silencioso não aquece o servidor de voz', async (t) => {
+  let warmed = 0
+  const h = harness(
+    t,
+    { voice: { wasAudio: () => true, send: async () => 'voz1', maxChars: 500, warm: () => void warmed++ } },
+    { ...AGENT, silencioso: 1 },
+  )
+  h.receive({})
+  await h.settle()
+  assert.equal(warmed, 0)
+})
+
+test('voz: aquecimento que lança não impede a resposta', async (t) => {
+  const h = voiceHarness(t, {
+    warm: () => {
+      throw new Error('não ligou')
+    },
+  })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.spoken, ['re: oi'])
+})
+
+const answeredLine = (ts: number, over: Partial<ActivityEntry> = {}): ActivityEntry => ({
+  ts, chat: CHAT, agent: 'loja', outcome: 'respondida', reason: '', detail: '', ...over,
+})
+
+test('tempos: o resumo é a mediana de cada etapa das respostas medidas no período', () => {
+  const s = openStore(':memory:')
+  const t0 = 1_800_000_000_000
+  assert.equal(s.activityTimes(t0 / 1000), null)
+  s.recordActivity(answeredLine(t0 - 1, { msModel: 50_000 })) // antes do período
+  s.recordActivity(answeredLine(t0, { reason: 'pedido_do_dono' })) // sem medida
+  assert.equal(s.activityTimes(t0 / 1000), null)
+  s.recordActivity(answeredLine(t0 + 1, { msModel: 1_000, msWait: 8_000, msSend: 100 }))
+  s.recordActivity(answeredLine(t0 + 2, { msModel: 2_000, msWait: 9_000, msSend: 300 }))
+  s.recordActivity(answeredLine(t0 + 3, { msModel: 9_000, msWait: 30_000 }))
+  assert.deepEqual(s.activityTimes(t0 / 1000), { respostas: 3, esperaMs: 9_000, modeloMs: 2_000, vozMs: null, envioMs: 200 })
+  const [last] = s.activity(1)
+  assert.deepEqual([last!.msWait, last!.msModel, last!.msVoice, last!.msSend], [30_000, 9_000, null, null])
+  s.close()
+})
+
+test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder linha', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-tempos-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'messages.db')
+  const old = new DatabaseSync(path)
+  old.exec(`CREATE TABLE activity(
+    id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, chat TEXT NOT NULL, agent TEXT NOT NULL,
+    outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+    ms_model INTEGER, ms_voice INTEGER, ms_send INTEGER)`)
+  old.exec("INSERT INTO activity (ts, chat, agent, outcome, reason, detail) VALUES (1, 'a', 'loja', 'respondida', '', '')")
+  old.close()
+  const s = openStore(path)
+  s.recordActivity(answeredLine(2, { msWait: 8_000, msModel: 2_000 }))
+  assert.deepEqual(s.activity().map((a) => [a.ts, a.msWait, a.msModel]), [[2, 8_000, 2_000], [1, null, null]])
+  s.close()
+  openStore(path).close() // abrir de novo não tropeça na coluna que já existe
 })
