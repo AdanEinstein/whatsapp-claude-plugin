@@ -1,12 +1,12 @@
 // Chat de configuração: o dono escreve no chat dele consigo mesmo e o Claude ajusta os agentes.
 // Não importa whatsapp.ts: quem decide que a mensagem veio do dono (fromMe + chat próprio) é o
 // server.ts; aqui só chega texto já autenticado.
-import Anthropic from '@anthropic-ai/sdk'
 import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
 import { makeRateLimit, toJid } from './guard.ts'
+import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
@@ -1043,18 +1043,15 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>
   `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nVoz neste servidor: ${voice ? 'ligada' : 'desligada'}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
 
-let client: Anthropic | undefined
-
-/** `ask` de produção: Claude com as tools acima, e só elas. Credencial: ANTHROPIC_API_KEY. */
+/** `ask` de produção: Claude com as tools acima, e só elas, com a chave em uso. */
 export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) => {
   // O que os agentes enviaram a pedido do dono nesta resposta. Uma conversa só, em fila: zera a cada pergunta.
   const shown: string[] = []
   const tools = agentTools(store, status, targets, sender && { wire: sender, show: (text) => void shown.push(text) })
   return async (turns: Turn[]): Promise<string | Said | undefined> => {
-    client ??= new Anthropic()
     shown.length = 0
     try {
-      const res = await client.beta.messages.toolRunner({
+      const res = await anthropic().beta.messages.toolRunner({
         model: config.agentModel,
         max_tokens: 16000,
         max_iterations: 8,

@@ -8,13 +8,14 @@ import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseKey, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, statuses, statusShape, updateAgent } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
+import { describeSettings } from './settings.ts'
 import { isVoiceFile, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
 
 // Um guard por processo: o limite por minuto não pode zerar a cada requisição HTTP.
-const guard = makeSendGuard(config.allowlist, config.maxPerMinute)
+const guard = makeSendGuard(() => config.allowlist, () => config.maxPerMinute)
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
 const fail = (t: string) => ({ ...text(t), isError: true })
@@ -31,7 +32,7 @@ const untrusted = (data: unknown) =>
 const offNote = () =>
   config.agentEnabled
     ? ' O modo autônomo está desligado (set_autonomous_mode liga).'
-    : ' O modo autônomo não está permitido no servidor (WHATSAPP_AGENT=on libera).'
+    : ' O modo autônomo não está permitido no servidor: é uma trava, que só o usuário muda, fora das tools (ajuste agentEnabled, ou WHATSAPP_AGENT=on).'
 
 export function buildServer(): McpServer {
   const server = new McpServer(serverInfo)
@@ -66,9 +67,11 @@ export function buildServer(): McpServer {
     'whatsapp_config',
     {
       description:
-        'Configuração em uso neste servidor, lida das variáveis de ambiente na subida: modo, motor, listas, ' +
-        'limites, áudio e voz. Segredos (chave de API, senha HTTP) aparecem só como definidos ou não. Nada aqui ' +
-        'muda por tool: o usuário altera na configuração do plugin ou no .env e reinicia.',
+        'Configuração em uso neste servidor: modo, motor, listas, limites, áudio e voz. Os ajustes valem na hora. ' +
+        '"origemDosAjustes" diz de onde veio cada um: padrão, ambiente ou alterado. Segredos (chave de API, senha ' +
+        'HTTP) aparecem só como definidos ou não. As tools não mudam travas (destinatários, destinos, limites, ' +
+        'permissão do modo autônomo): quem muda é o usuário, pelo comando `ajuste`, pelo ambiente (configuração do ' +
+        'plugin ou .env, lidos quando o servidor sobe) ou pelo painel.',
     },
     async () => {
       const items = (l: readonly string[]) => l.map((s) => s.trim()).filter(Boolean)
@@ -84,7 +87,7 @@ export function buildServer(): McpServer {
             permitidoNoServidor: config.agentEnabled,
             motor: config.agentEngine,
             modeloPadrao: config.agentModel,
-            chaveDaClaudeApiDefinida: !!process.env.ANTHROPIC_API_KEY,
+            chaveDaClaudeApiDefinida: !!config.anthropicApiKey,
             respostasPorConversaPorHora: config.agentPerChatHour,
             respostasPorDia: config.agentPerDay,
             minutosDePausaQuandoODonoResponde: config.agentPauseMinutes,
@@ -105,6 +108,7 @@ export function buildServer(): McpServer {
           retencaoDeMensagensEmDias: config.retentionDays,
           maximoDeImagensNoCatalogo: config.maxImages,
           senhaHttpDefinida: !!config.httpToken,
+          origemDosAjustes: Object.fromEntries(Object.entries(describeSettings(store)).map(([chave, a]) => [chave, a.origem])),
         }),
       )
     },
@@ -404,7 +408,7 @@ export function buildServer(): McpServer {
     'set_autonomous_mode',
     {
       description:
-        'Liga ou desliga o modo autônomo inteiro, na hora e sem reiniciar. Desligado, nenhum agente responde. ' +
+        'Liga ou desliga o modo autônomo inteiro, na hora. Desligado, nenhum agente responde. ' +
         'Só liga se o servidor permitir (WHATSAPP_AGENT=on, que o usuário define fora daqui). Ligado, os agentes ' +
         'ativos enviam mensagens sem aprovação humana: só ligue a pedido explícito do usuário.',
       inputSchema: { ligado: z.boolean() },
@@ -412,8 +416,9 @@ export function buildServer(): McpServer {
     async ({ ligado }) => {
       if (ligado && !config.agentEnabled)
         return fail(
-          'O modo autônomo não está permitido neste servidor. O usuário precisa escrever "on" em "Modo autônomo" na ' +
-            'configuração do plugin (WHATSAPP_AGENT=on) e reiniciar; depois disso dá para ligar e desligar por aqui.',
+          'O modo autônomo não está permitido neste servidor. Essa permissão é uma trava: só o usuário a muda, fora das ' +
+            'tools (ajuste agentEnabled com o valor "on", ou "on" em "Modo autônomo" na configuração do plugin). Com ela, ' +
+            'dá para ligar e desligar por aqui.',
         )
       store.setSetting('autonomousOff', ligado ? '' : '1')
       const ativos = store.agents().filter((a) => a.ativo).length

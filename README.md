@@ -215,6 +215,7 @@ npm install -g ./whatsapp-claude-plugin-*.tgz
 | `whatsapp-claude ligar` | Liga o servidor em segundo plano, se ele estiver parado. |
 | `whatsapp-claude parar` | Desliga o servidor. |
 | `whatsapp-claude estado` | Mostra a porta, a versão no ar e a pasta de dados. |
+| `whatsapp-claude ajuste` | Lista os ajustes; `ajuste <chave> <valor>` muda um, valendo na hora. |
 | `whatsapp-claude ajuda` | Lista os subcomandos. |
 
 Os dados ficam em `WHATSAPP_DATA_DIR`; sem ela, na pasta já pareada (a do plugin ou
@@ -223,10 +224,11 @@ o plugin continua com a mesma sessão, sem QR novo. Antes de parear, vale a past
 já rodou (a que tem `mcp-token`), para o comando e o plugin usarem o mesmo token. A porta é a `8377`; para trocar,
 defina `WHATSAPP_PORT` (no comando e no Claude).
 
-O servidor subido pelo comando não recebe o que você respondeu na instalação do plugin:
-destinatários permitidos, modo autônomo, voz e o resto vêm de variáveis de ambiente (veja
-[configuração geral](#configuração-geral)). Atualize o comando e o plugin juntos: com versões
-diferentes, o plugin desliga o servidor que está no ar e sobe o dele.
+O que você respondeu na instalação do plugin chega ao servidor subido pelo comando quando o
+Claude abre, se os dois usam a mesma pasta de dados e a mesma porta. Sem o plugin, ajuste
+destinatários permitidos, modo autônomo, voz e o resto por variáveis de ambiente (veja
+[configuração geral](#configuração-geral)) ou com `whatsapp-claude ajuste`. Atualize o comando e
+o plugin juntos: com versões diferentes, o plugin desliga o servidor que está no ar e sobe o dele.
 
 Para ligar no boot, uma receita de serviço de usuário do systemd (o projeto não instala serviço
 sozinho). Crie `~/.config/systemd/user/whatsapp-claude.service`:

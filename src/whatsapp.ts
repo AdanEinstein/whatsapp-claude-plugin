@@ -54,13 +54,14 @@ function saveAll(messages: WAMessage[], live: boolean): void {
   }
 }
 
-const withTranscript = config.whisperModel
-  ? makeAudioTranscriber({
-      download: (m) => downloadMediaMessage(m, 'buffer', {}),
-      transcribe: whisperTranscribe,
-      maxSeconds: config.audioMaxSeconds,
-    })
-  : undefined
+// Criado sempre; se há modelo de transcrição é decidido a cada lote, em `connect`.
+const withTranscript = makeAudioTranscriber({
+  download: (m) => downloadMediaMessage(m, 'buffer', {}),
+  transcribe: whisperTranscribe,
+  get maxSeconds() {
+    return config.audioMaxSeconds // lido a cada áudio
+  },
+})
 
 // Conversas com mensagem de cliente ainda em preparo (áudio em transcrição, foto baixando), e quantas.
 const arriving = new Map<string, number>()
@@ -118,7 +119,7 @@ export async function connect(): Promise<void> {
       // Áudio meu só interessa no chat comigo mesmo (comando por voz); o resto seria CPU jogada fora,
       // inclusive o eco das mensagens de voz que o próprio agente envia.
       const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid)
-      const messages = withTranscript
+      const messages = config.whisperModel
         ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
         : raw
       // Foto do cliente vai para o disco antes de o agente ser avisado; `keepPhoto` nunca rejeita.
@@ -366,7 +367,7 @@ export async function sendVoice(jid: string, ogg: Buffer, text: string, via: str
 }
 
 /** A mensagem com este id chegou como áudio e foi transcrita? */
-export const wasAudio = (id: string): boolean => withTranscript?.wasAudio(id) ?? false
+export const wasAudio = (id: string): boolean => withTranscript.wasAudio(id)
 
 /** O chat é o do dono consigo mesmo? Vale para o JID de telefone e para o LID da conta. */
 export const isSelfChat = (jid: string | null | undefined): boolean =>

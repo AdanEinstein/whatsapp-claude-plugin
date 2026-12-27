@@ -95,6 +95,8 @@ const SAME_ACTIVITY_MS = 10 * 60_000
 
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
+  // `ajuste` e `ligar` escrevem neste arquivo enquanto o servidor o lê a cada uso: sem espera, a leitura lançaria "database is locked".
+  db.exec('PRAGMA busy_timeout = 3000')
   db.exec(`CREATE TABLE IF NOT EXISTS messages(
     chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender TEXT, name TEXT,
     ts INTEGER NOT NULL, text TEXT NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(chat, id))`)
@@ -150,6 +152,7 @@ export function openStore(path: string) {
   db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?')
   const putSetting = db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  const dropSetting = db.prepare('DELETE FROM settings WHERE key = ?')
   // `alt`: a outra identidade do mesmo contato (LID de um número, ou número de um LID).
   db.exec('CREATE TABLE IF NOT EXISTS contacts(jid TEXT PRIMARY KEY, name TEXT, notify TEXT, alt TEXT)')
   const putContact = db.prepare(
@@ -308,6 +311,7 @@ export function openStore(path: string) {
     /** Preferências que sobrevivem a reinício (ex.: nome do assistente). */
     setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
     setSetting: (key: string, value: string): void => void putSetting.run(key, value),
+    deleteSetting: (key: string): void => void dropSetting.run(key),
     close: (): void => db.close(),
   }
 }
