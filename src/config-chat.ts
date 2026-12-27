@@ -11,10 +11,10 @@ import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
-import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, type Setting, type SettingKey } from './settings.ts'
+import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, voiceServerRefusal, type Setting, type SettingKey } from './settings.ts'
 import { shownTtsUrl, voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
-import { mcpToolName, type Agent } from './store.ts'
+import { API_KEY, HIDDEN_KEY, mcpToolName, type Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
 export const BOT_PREFIX = '🤖 '
@@ -533,6 +533,9 @@ export function changeSetting(store: SettingStore, chave: string, valor: string,
   const depois = settingValue(key, texto)
   // Endereço de voz com senha gravada: o mesmo endereço sem ela não é mudança, e gravá-lo a apagaria.
   if (same(antes, depois) || (key === 'ttsUrl' && shownSetting(key, antes) === shownSetting(key, depois))) return 'Já está assim.'
+  // As recusas do servidor de voz vêm antes da pergunta: o dono não confirma o que não vai valer.
+  const voice = voiceRefusal(voiceServerRefusal(store, key === 'ttsUrl' ? { ttsUrl: texto || null } : {}))
+  if (voice) return voice
   if (s.trava && (s.afrouxa?.(antes, depois) ?? true)) {
     // Uma pergunta por vez: a que ainda nem foi feita não pode sumir sem o dono saber.
     const target = pendingTarget(store, now)
@@ -550,9 +553,10 @@ export function changeSetting(store: SettingStore, chave: string, valor: string,
 
 /** Grava com as mesmas recusas do painel. Devolve o motivo se não deu. */
 function applySetting(store: SettingStore, chave: SettingKey, valor: string): string | undefined {
-  const refused = saveSettings(store, new Map([[chave, checkSetting(chave, valor)]]))
-  return refused && `${refused} Isso se faz no painel ou pelo comando \`ajuste\`, nunca por este chat: não peça a chave ao dono.`
+  return voiceRefusal(saveSettings(store, new Map([[chave, checkSetting(chave, valor)]])))
 }
+const voiceRefusal = (motivo: string | undefined): string | undefined =>
+  motivo && `${motivo} Isso se faz no painel ou pelo comando \`ajuste\`, nunca por este chat: não peça a chave ao dono.`
 
 /** A pergunta de confirmação, escrita pelo servidor e feita uma vez só. */
 export function settingQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, now = Date.now()): string | undefined {
@@ -607,16 +611,15 @@ export function answerSetting(store: SettingStore, text: string, token?: string,
 
 /*
  * Chave da Anthropic colada na conversa: o servidor a reconhece pelo formato e responde sem chamar o modelo, que assim
- * nunca a vê, não a repete e não a guarda num aviso ou nas instruções de um agente. A mensagem em si já está em messages.db. Nas mensagens seguintes ela segue
+ * nunca a vê, não a repete e não a guarda num aviso ou nas instruções de um agente. Em messages.db ela também já entrou oculta (`hideSecrets`). Nas mensagens seguintes ela segue
  * escondida no histórico. A chave de outro serviço não tem formato conhecido: para ela valem a recusa da tool e o prompt.
  */
-const API_KEY = /(?<![\w-])sk-[\w-]{12,}/g
 const PASTED_KEY =
-  'Sua mensagem tem uma chave de API. Não usei a chave em nenhum ajuste, mas a mensagem ficou no histórico do WhatsApp e nas mensagens que este servidor guarda: apague-a no WhatsApp e troque a chave. Chave se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se havia outro pedido, mande de novo sem a chave.'
+  'Sua mensagem tem uma chave de API. Não a usei em nenhum ajuste nem a guardei neste servidor, mas a mensagem continua no histórico do WhatsApp, no seu celular: apague-a e troque a chave. Chave se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se havia outro pedido, mande de novo sem a chave.'
 export const withoutKeys =
   (ask: ConfigDeps['ask']): ConfigDeps['ask'] =>
   async (turns) => {
-    const clean = turns.map((t) => ({ ...t, content: t.content.replace(API_KEY, '[chave escondida pelo servidor]') }))
+    const clean = turns.map((t) => ({ ...t, content: t.content.replace(API_KEY, HIDDEN_KEY) }))
     return clean.at(-1)?.content === turns.at(-1)?.content ? ask(clean) : PASTED_KEY
   }
 

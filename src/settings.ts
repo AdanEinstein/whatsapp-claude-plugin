@@ -165,7 +165,12 @@ export const SETTINGS = {
   /** Teto do catálogo de imagens: cada uma é uma cópia em disco. */
   maxImages: inteiro('WHATSAPP_MAX_IMAGES', 50, 'Imagens no catálogo'),
   /** Servidor de fala compatível com OpenAI. Padrão: o VoiceStudio desta máquina. Só é usado com uma voz definida. */
-  ttsUrl: texto('WHATSAPP_TTS_URL', 'http://127.0.0.1:3900', 'Servidor de voz'),
+  ttsUrl: {
+    ...texto('WHATSAPP_TTS_URL', 'http://127.0.0.1:3900', 'Servidor de voz'),
+    trava: true,
+    // Sem `afrouxa`: toda mudança pede confirmação.
+    risco: 'Os textos que o agente fala passam a ir para esse servidor.',
+  },
   /**
    * A voz das respostas em áudio: nome ou id de uma voz salva nesse servidor, ou o caminho de um arquivo
    * `.ovsvoice` exportado do VoiceStudio, que é importado lá no primeiro uso. Vazio = só texto.

@@ -83,7 +83,7 @@ export function buildServer(): McpServer {
         'Configuração em uso neste servidor: modo, motor, listas, limites, áudio e voz. Os ajustes valem na hora. ' +
         '"origemDosAjustes" diz de onde veio cada um: padrão, ambiente ou alterado. Segredos (chave de API, senha ' +
         'HTTP) aparecem só como definidos ou não. As tools não mudam travas (destinatários, destinos, limites, ' +
-        'permissão do modo autônomo): quem muda é o usuário, pelo comando `ajuste`, pelo ambiente (configuração do ' +
+        'permissão do modo autônomo, servidor de voz, endereço do painel): quem muda é o usuário, pelo comando `ajuste`, pelo ambiente (configuração do ' +
         'plugin ou .env, lidos quando o servidor sobe) ou pelo painel.',
     },
     async () => {

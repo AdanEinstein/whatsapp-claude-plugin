@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, answerSetting, assistantMcp, changeSetting, settingQuestion, withoutKeys, withServerQuestion, withSettingQuestion, assistantRun, claudeConfig, configTools, type ConfigTool, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type GroupInfo, type SendWire, matchGroups, listPauses, setChatPause, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
-import { hideAccessCode, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
+import { hideSecrets, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
@@ -3672,7 +3672,7 @@ test('painel: o código de entrada é gravado oculto, de qualquer remetente; out
   for (const seen of [unread, s.peek(chat, 20), s.read(chat, 20)]) assert.ok(!JSON.stringify(seen).includes(code))
   assert.equal(s.peek(chat, 20)[0]!.texto, `abra ${PUBLIC}/entrar?c=[oculto] ou http://127.0.0.1:8377/entrar?c=[oculto].`)
   for (const same of ['https://loja.exemplo/busca?c=abc123', 'https://x.y/entrar?codigo=abc', 'https://x.y/entrar?c=', 'posso entrar?c=sim', 'https://x.y/reentrar?c=1'])
-    assert.equal(hideAccessCode(same), same)
+    assert.equal(hideSecrets(same), same)
   s.close()
 })
 
@@ -5568,13 +5568,24 @@ test('ajuste pelo chat: chave da API colada na conversa não chega ao modelo, ne
   const chat = configHarness({ ask })
   await chat.say(`agente a chave da API é ${chave}`)
   assert.equal(h.asked.length, 0, 'o servidor responde sozinho')
-  assert.match(chat.sent[0]!.text, /Não usei a chave em nenhum ajuste.*histórico do WhatsApp/)
+  assert.match(chat.sent[0]!.text, /nem a guardei neste servidor.*histórico do WhatsApp/)
   await chat.say('agora lista os agentes')
   assert.equal(h.asked.length, 1)
-  assert.match(h.asked[0]![0]!.content, /chave escondida pelo servidor/)
+  assert.match(h.asked[0]![0]!.content, /\[chave oculta\]/)
   assert.ok(!JSON.stringify([h.asked, chat.sent]).includes('ABCdef'))
   await chat.say('cria o agente risk-management-atendimento')
   assert.equal(h.asked.length, 2, 'nome comum com "sk-" no meio não é chave')
+})
+
+test('store: chave da Claude API colada numa mensagem não fica no banco; "sk-" curto fica como está', () => {
+  const s = openStore(':memory:')
+  s.save(msg('1', 10, 'agente, a chave é sk-ant-api03-ABCdef_1234567890-xyz, guarda aí', true), true)
+  s.save(msg('2', 20, 'a minha é sk-ant-api03-GHIjkl_1234567890-xyz'), true)
+  s.save(msg('3', 30, 'peça sk-200 e sk-ant-curta, no risk-management'), true)
+  const textos = ['agente, a chave é [chave oculta], guarda aí', 'a minha é [chave oculta]', 'peça sk-200 e sk-ant-curta, no risk-management']
+  assert.deepEqual(s.peek(CHAT, 5).map((m) => m.texto), textos)
+  assert.doesNotMatch(JSON.stringify([s.unreadChats(), s.read(CHAT, 5)]), /ABCdef|GHIjkl/)
+  s.close()
 })
 
 test('ajuste pelo chat: o que só vale na subida, o que é caminho e o que não existe são recusados', async () => {
@@ -5649,6 +5660,9 @@ test('ajuste pelo chat: em toda trava, só o que afrouxa pede confirmação; vol
     ['agentPerChatHour', '10', '11', true],
     ['agentPerChatHour', '10', '9', false],
     ['agentPerDay', '200', '201', true],
+    ['ttsUrl', '', 'http://voz.casa:3900', true],
+    ['ttsUrl', 'http://voz.casa:3900', 'http://voz.casa:3900/v2', true], // até no mesmo servidor
+    ['ttsUrl', 'http://voz.casa:3900', '', true],
     ['painelUrl', '', 'https://maquina.rede.ts.net', true],
     ['painelUrl', 'https://maquina.rede.ts.net', '', true],
   ]
@@ -5691,7 +5705,16 @@ test('ajuste pelo chat: o servidor de voz não muda com chave guardada ou arquiv
   writeSetting(s, 'ttsVoice', '/dono/eu.ovsvoice')
   assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), /arquivo de voz em uso seria enviado/)
   writeSetting(s, 'ttsVoice', 'Minha Voz')
-  assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), /agora é http:\/\/outra\.casa/)
+  assert.equal(s.setting('pendingSetting'), undefined, 'recusa não vira pergunta')
+  writeSetting(s, 'ttsUrl', 'http://dono:senha-da-voz@voz.casa:3900')
+  assert.match(changeSetting(s, 'ttsUrl', 'http://outra.casa'), PENDE)
+  assert.equal(
+    settingQuestion(s),
+    'Você pediu para mudar "Servidor de voz" de http://voz.casa:3900/ para http://outra.casa. Os textos que o agente fala passam a ir para esse servidor. Responda "sim" para valer.',
+  )
+  writeSetting(s, 'ttsApiKey', 'chave-nova') // guardada depois da pergunta: o sim não a entrega ao outro servidor
+  assert.match(dito(answerSetting(s, 'sim')), /chave guardada seria enviada/)
+  assert.equal(readSetting(s, 'ttsUrl'), 'http://dono:senha-da-voz@voz.casa:3900')
   s.close()
 })
 

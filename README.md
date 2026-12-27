@@ -680,7 +680,7 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
   agenda inteira.
 - Ajustes gerais mudam na hora: `agente, baixa o limite de envios por minuto para 3`. Apertar uma
   trava vale direto. Afrouxar (mais destinatários ou destinos, limite maior, endereço público do
-  painel) só vale com o seu `sim` a uma pergunta que o servidor escreve, com o valor de antes e o de
+  painel, outro servidor de voz) só vale com o seu `sim` a uma pergunta que o servidor escreve, com o valor de antes e o de
   depois; quem confere o `sim` é o servidor, não o Claude, e a pergunta caduca em 5 minutos.
 - Chave de API não se manda pelo WhatsApp: ela ficaria no histórico. Chaves se definem no painel ou
   com `whatsapp-claude ajuste`. Caminhos de arquivo também não mudam pelo chat, nem o que só vale

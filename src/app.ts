@@ -12,7 +12,7 @@ import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
 import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
-import { hideAccessCode, innerContent, messageText, timestampSeconds } from './store.ts'
+import { hideSecrets, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
@@ -225,7 +225,7 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
         // O link do painel não depende do modo autônomo: quem responde é o servidor, sem modelo.
         const link = answerPanelAsk(text, ts, { wakeWords: wakeWords(store), accessLink: painel?.accessLink })
         // No erro, o texto sai com o código oculto: ele não vai para log nenhum.
-        if (link) void sendText(chat, BOT_PREFIX + link, 'config').catch((e) => logger.error(`link do painel não enviado: ${hideAccessCode(String(e))}`))
+        if (link) void sendText(chat, BOT_PREFIX + link, 'config').catch((e) => logger.error(`link do painel não enviado: ${hideSecrets(String(e))}`))
         else if (config.agentEnabled) configChat.onMessage(chat, text, ts, receivedAt)
       } else if (config.agentEnabled) runner.onMessage(m, live) // proibido no servidor: nem agente nem chat de configuração
     }
