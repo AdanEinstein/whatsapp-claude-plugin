@@ -50,6 +50,7 @@ export async function cleanup(d: Deps): Promise<void> {
   const days = typeof d.retentionDays === 'function' ? d.retentionDays() : d.retentionDays
   const messages = d.pruneMessages(Math.floor((Date.now() - days * DAY_MS) / 1000))
   await trimLog(join(d.dataDir, 'sent.log'), 1024 * 1024)
+  await trimLog(join(d.dataDir, 'servidor.log'), 1024 * 1024)
   // Imagem deixada em media/ e nunca posta no catálogo (ou tirada dele) sai depois de um dia.
   const inCatalog = new Set(d.catalogFiles())
   const orphans = await sweep(join(d.dataDir, 'media'), (path) => !inCatalog.has(path), DAY_MS)

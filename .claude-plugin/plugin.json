@@ -72,23 +72,9 @@
   },
   "mcpServers": {
     "WhatsApp Claude Plugin": {
-      "command": "node",
-      "args": [
-        "${CLAUDE_PLUGIN_ROOT}/src/server.ts",
-        "--stdio"
-      ],
-      "env": {
-        "WHATSAPP_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
-        "WHATSAPP_ALLOWLIST": "${user_config.allowlist}",
-        "WHATSAPP_AGENT": "${user_config.agente}",
-        "ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
-        "WHATSAPP_AGENT_MCP_CONFIG": "${user_config.mcp_agentes}",
-        "WHATSAPP_AGENT_DESTINOS": "${user_config.destinos_agentes}",
-        "WHATSAPP_AGENT_PAUSE_MINUTES": "${user_config.pausa_minutos}",
-        "WHATSAPP_TTS_VOICE": "${user_config.voz}",
-        "WHATSAPP_TTS_URL": "${user_config.voz_servidor}",
-        "WHATSAPP_TTS_API_KEY": "${user_config.voz_chave}"
-      }
+      "type": "http",
+      "url": "http://127.0.0.1:${WHATSAPP_PORT:-8377}/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/src/token.ts\" \"${CLAUDE_PLUGIN_DATA}\""
     }
   }
 }

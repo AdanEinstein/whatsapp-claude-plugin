@@ -1,7 +1,7 @@
 // Chat de configuração: o dono escreve no chat dele consigo mesmo e o Claude ajusta os agentes.
 // Não importa whatsapp.ts: quem decide que a mensagem veio do dono (fromMe + chat próprio) é o
 // server.ts; aqui só chega texto já autenticado.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
@@ -17,43 +17,73 @@ export const BOT_PREFIX = '🤖 '
 const MAX_AGE_MS = 2 * 60_000 // comando reentregue depois de uma queda não é executado de novo
 const MAX_TURNS = 20
 
-/** Campos de um agente, validados igual na tool MCP e no chat de configuração. */
-export const agentShape = {
+// Os validadores de cada campo, sem padrão: a alteração parcial usa estes, para um campo omitido não voltar
+// ao padrão (no zod 4 o padrão vale até dentro de um campo opcional, então `partial` não serve).
+const agentFields = {
   nome: z.string().min(1).max(60),
   instrucoes: z.string().min(1).max(8000).describe('O que o agente faz, sabe e não pode prometer'),
-  ativo: z.boolean().default(false),
-  contatos: z.string().default('').describe('Números com DDI ou JIDs separados por vírgula; vazio = todos'),
+  ativo: z.boolean(),
+  contatos: z.string().describe('Números com DDI ou JIDs separados por vírgula; vazio = todos'),
   horario: z
     .string()
     .regex(/^$|^([01]?\d|2[0-4])-([01]?\d|2[0-4])$/)
-    .default('')
     .describe('Faixa de horas no fuso do servidor, ex. "8-18" ou "22-6"; vazio = sempre'),
-  imagens: z.boolean().default(false).describe('true = o agente pode enviar imagens do catálogo'),
+  imagens: z.boolean().describe('true = o agente pode enviar imagens do catálogo'),
   ferramentas: z
     .string()
     // Nome exato de tool MCP: sem curinga e sem tool nativa (Bash, Read...), que dariam a máquina ao cliente.
     .regex(/^$|^mcp__[\w-]+__[\w-]+(\s*,\s*mcp__[\w-]+__[\w-]+)*$/, 'Só nomes exatos mcp__servidor__tool, separados por vírgula')
-    .default('')
     .describe('Tools MCP que o agente pode usar sozinho, ex. "mcp__agenda__criar_evento"; vazio = nenhuma'),
   destinos: z
     .string()
-    .default('')
     .describe('Números com DDI ou JIDs (grupos inclusive) para onde o agente pode escrever além do cliente; vazio = nenhum'),
   modelo: z
     .string()
     .regex(/^[\w.\-[\]]{0,60}$/, 'Nome de modelo, ex. claude-sonnet-5-5')
-    .default('')
     .describe('ID completo do modelo que escreve as respostas deste agente, ex. claude-haiku-5-5; vazio = o padrão do servidor'),
   esforco: z
     .enum(['', 'low', 'medium', 'high', 'xhigh', 'max'])
-    .default('')
     .describe('Quanto o modelo pensa antes de responder; vazio = low. Mais esforço = mais lento e mais caro'),
-  // Sem default de propósito: omitido, vale o que já estava gravado. Com default `false`, quem regravasse um
-  // agente silencioso sem repetir o campo faria o observador começar a responder ao contato.
   silencioso: z
     .boolean()
-    .optional()
     .describe('true = o agente só observa: nunca responde ao contato; o que ele faz é avisar nos destinos. Omitido = fica como está (agente novo: false)'),
+}
+
+// A descrição repetida no invólucro mantém o esquema de `set_agent` igual, byte a byte.
+const described = <T extends z.ZodType>(wrapped: T, field: z.ZodType): T => wrapped.describe(field.description!)
+
+/** Campos de um agente, validados igual na tool MCP e no chat de configuração. */
+export const agentShape = {
+  nome: agentFields.nome,
+  instrucoes: agentFields.instrucoes,
+  ativo: agentFields.ativo.default(false),
+  contatos: described(agentFields.contatos.default(''), agentFields.contatos),
+  horario: described(agentFields.horario.default(''), agentFields.horario),
+  imagens: described(agentFields.imagens.default(false), agentFields.imagens),
+  ferramentas: described(agentFields.ferramentas.default(''), agentFields.ferramentas),
+  destinos: described(agentFields.destinos.default(''), agentFields.destinos),
+  modelo: described(agentFields.modelo.default(''), agentFields.modelo),
+  esforco: described(agentFields.esforco.default(''), agentFields.esforco),
+  // Sem default de propósito: omitido, vale o que já estava gravado. Com default `false`, quem regravasse um
+  // agente silencioso sem repetir o campo faria o observador começar a responder ao contato.
+  silencioso: described(agentFields.silencioso.optional(), agentFields.silencioso),
+}
+
+/** Só `nome` é obrigatório; cada outro campo, se vier, substitui o gravado. */
+export const agentPatchShape = {
+  nome: agentFields.nome,
+  instrucoes: agentFields.instrucoes.optional(),
+  ativo: agentFields.ativo.optional(),
+  contatos: agentFields.contatos
+    .describe(`${agentFields.contatos.description}. Cuidado: texto vazio faz o agente atender TODOS; omita o campo para não mexer`)
+    .optional(),
+  horario: agentFields.horario.optional(),
+  imagens: agentFields.imagens.optional(),
+  ferramentas: agentFields.ferramentas.optional(),
+  destinos: agentFields.destinos.optional(),
+  modelo: agentFields.modelo.optional(),
+  esforco: agentFields.esforco.optional(),
+  silencioso: agentFields.silencioso.optional(),
 }
 
 export type Turn = { role: 'user' | 'assistant'; content: string }
@@ -145,6 +175,31 @@ export function saveAgent(
   const silencioso = +(a.silencioso ?? !!store.agents().find((x) => x.nome === a.nome)?.silencioso)
   store.setAgent({ ...a, ativo: +a.ativo, imagens: +a.imagens, silencioso })
   return [`Agente "${a.nome}" salvo, ${a.ativo ? 'ativo' : 'inativo'}.`, ...agentWarnings({ ...a, silencioso }, limits, targetPending)].join(' ')
+}
+
+/**
+ * Muda só os campos que vieram; os outros ficam como estão no banco. `undefined` = não existe agente com esse nome.
+ * Junta o gravado com o pedido e valida o agente inteiro: nenhum padrão entra, porque nenhum campo falta.
+ */
+export function updateAgent(
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  patch: z.infer<z.ZodObject<typeof agentPatchShape>>,
+  limits: OpenLimits = serverLimits(store),
+): string | undefined {
+  const saved = store.agents().find((a) => a.nome === patch.nome)
+  if (!saved) return undefined
+  const current = {
+    ...saved,
+    ativo: !!saved.ativo,
+    imagens: !!saved.imagens,
+    silencioso: !!saved.silencioso,
+    ferramentas: saved.ferramentas ?? '',
+    destinos: saved.destinos ?? '',
+    modelo: saved.modelo ?? '',
+    esforco: saved.esforco ?? '',
+  }
+  const changes = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))
+  return saveAgent(store, agentInput.parse({ ...current, ...changes }), limits)
 }
 
 /**
@@ -535,14 +590,38 @@ export const avisoShape = z.object({
       contatos: z.array(z.string().max(80)).max(MAX_SCOPE_CHATS).default([]).describe('Só nas conversas com estes contatos: número com DDI, ou o nome como o dono salvou na agenda; vazio = todos'),
     })
     .default({ agentes: [], contatos: [] }),
+  /** Para tirar um item sem reescrever os outros. Item sem `id` ganha um na leitura. */
+  id: z.string().max(12).default(''),
 })
-export const avisosShape = z.array(avisoShape).max(30)
-export type Aviso = z.infer<typeof avisoShape>
+const MAX_AVISOS = 30
+export const avisosShape = z.array(avisoShape).max(MAX_AVISOS)
+/** O que se diz para criar um item: o `id` é o servidor que dá. */
+const { id: _, ...avisoFields } = avisoShape.shape
+export { avisoFields }
+export const newAvisoShape = z.object(avisoFields)
+export type Aviso = Omit<z.infer<typeof avisoShape>, 'id'> & { id?: string }
+
+/** `id` de quem não tem: sai do conteúdo, para o mesmo item ter o mesmo `id` em toda leitura. */
+function derivedId({ texto, expira, para }: Aviso, seq: number): string {
+  // O escopo e a posição entre iguais só entram na conta quando existem: dois itens de mesmo texto não podem dividir o `id`.
+  const scope = para && (para.agentes.length || para.contatos.length) ? `|${JSON.stringify(para)}` : ''
+  return createHash('sha256').update(`${texto}|${expira}${scope}${seq ? `|${seq}` : ''}`).digest('hex').slice(0, 8)
+}
+
 /** Os itens que ainda valem. Vencido não é devolvido, e sai do banco na próxima gravação. */
-export function avisos(store: Pick<AgentStore, 'setting'>, now = Date.now()): Aviso[] {
+export function avisos(store: Pick<AgentStore, 'setting'>, now = Date.now()): (Aviso & { id: string })[] {
   try {
     const list = avisosShape.safeParse(JSON.parse(store.setting('avisos') || '[]'))
-    return list.success ? list.data.filter((a) => !a.expira || Date.parse(a.expira) > now) : []
+    if (!list.success) return []
+    const used = new Set<string>()
+    return list.data
+      .filter((a) => !a.expira || Date.parse(a.expira) > now)
+      .map((a) => {
+        let id = a.id
+        for (let seq = 0; !id || used.has(id); seq++) id = derivedId(a, seq)
+        used.add(id)
+        return { ...a, id }
+      })
   } catch {
     return []
   }
@@ -587,8 +666,10 @@ function scoped(agents: Agent[], item: Aviso, contact?: SendWire['contact']): Av
  * Grava a lista de avisos. Contato dito pelo nome vira os endereços dele, achados entre os contatos dos agentes.
  * Item cujo contato não foi achado NÃO é gravado: gravar sem o escopo faria o aviso valer para todo mundo.
  * Devolve a frase para quem pediu, com o que ficou de fora.
+ * `stored`: itens já gravados, que passam como estão, antes dos de `list`. Conferir o escopo deles de novo
+ * apagaria o item de um agente que não existe mais só porque o dono mexeu em outro.
  */
-export function saveAvisos(store: Pick<AgentStore, 'agents' | 'setSetting'>, list: Aviso[], contact?: SendWire['contact']): string {
+export function saveAvisos(store: Pick<AgentStore, 'agents' | 'setSetting'>, list: Aviso[], contact?: SendWire['contact'], stored: Aviso[] = []): string {
   const agents = store.agents()
   const kept: Aviso[] = []
   let left = ''
@@ -597,8 +678,29 @@ export function saveAvisos(store: Pick<AgentStore, 'agents' | 'setSetting'>, lis
     if (!('erro' in out)) kept.push(out)
     else left += ` Não guardei: "${item.texto.length > 40 ? `${item.texto.slice(0, 40)}…` : item.texto}" (${out.erro.replace(/\.$/, '')}).`
   }
-  store.setSetting('avisos', JSON.stringify(kept))
+  store.setSetting('avisos', JSON.stringify([...stored, ...kept]))
   return `${list.length ? `${kept.length} guardado(s).` : 'Avisos apagados.'}${left}`
+}
+
+type AvisoStore = Pick<AgentStore, 'agents' | 'setting' | 'setSetting'>
+
+/** Acrescenta um item sem mexer nos outros. O `id` novo vai na frase de volta. */
+export function addAviso(store: AvisoStore, item: Omit<Aviso, 'id'>, contact?: SendWire['contact']): string {
+  const current = avisos(store)
+  if (current.length >= MAX_AVISOS) return `Já há ${MAX_AVISOS} itens guardados; tire um antes.`
+  const id = randomUUID().slice(0, 8)
+  const said = saveAvisos(store, [{ ...item, id }], contact, current)
+  const refused = said.indexOf(' Não guardei:')
+  return refused < 0 ? `Aviso guardado (id ${id}).` : said.slice(refused + 1)
+}
+
+/** Tira só o item com esse `id`. */
+export function removeAviso(store: AvisoStore, id: string): string {
+  const current = avisos(store)
+  const rest = current.filter((a) => a.id !== id)
+  if (rest.length === current.length) return `Não existe aviso com o id "${id}".`
+  saveAvisos(store, [], undefined, rest)
+  return `Aviso ${id} tirado.`
 }
 /** Data e hora por extenso, no fuso do servidor: sem isso "amanhã" e "às 13h" não querem dizer nada. */
 export const agora = (ms = Date.now()): string =>
@@ -823,10 +925,28 @@ export const agentTools = (store: AgentStore, status?: StatusWire, targets?: Tar
     run: async ({ nome, ativo }) => setAgentActive(store, nome, ativo) ?? `Não existe agente "${nome}".`,
   }),
   betaZodTool({
+    name: 'alterar_agente',
+    description: 'Muda só os campos informados de um agente que já existe; os outros ficam como estão. Use esta para qualquer mudança em agente existente.',
+    inputSchema: z.object(agentPatchShape),
+    run: async (patch) => updateAgent(store, patch) ?? `Não existe agente "${patch.nome}".`,
+  }),
+  betaZodTool({
     name: 'set_avisos',
     description: 'Substitui por inteiro a lista de avisos e lembranças que os agentes conhecem. Lista vazia apaga tudo.',
     inputSchema: z.object({ avisos: avisosShape }),
     run: async ({ avisos: list }) => saveAvisos(store, list, sender?.wire.contact),
+  }),
+  betaZodTool({
+    name: 'guardar_aviso',
+    description: 'Acrescenta um aviso ou lembrança, sem mexer nos outros.',
+    inputSchema: newAvisoShape,
+    run: async (item) => addAviso(store, item, sender?.wire.contact),
+  }),
+  betaZodTool({
+    name: 'tirar_aviso',
+    description: 'Tira um aviso ou lembrança pelo id, sem mexer nos outros.',
+    inputSchema: z.object({ id: z.string() }),
+    run: async ({ id }) => removeAviso(store, id),
   }),
   ...(status ? statusTools(store, status) : []),
   ...(targets ? targetTools(store, targets) : []),
@@ -898,17 +1018,18 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Antes de ligar um agente ou apagar um, diga o que vai fazer e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
 - Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
-- set_agent substitui o agente inteiro: para mudar um campo, liste antes e reenvie os demais iguais.
+- Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Deixar contatos vazio faz o agente atender todo mundo: só faça isso se o dono pediu, e confirme antes.
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
-- ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado. Se set_agent devolver um aviso de que algo não vai funcionar neste servidor, repasse ao dono como veio e não diga que está pronto.
+- ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado. Se set_agent ou alterar_agente devolver um aviso de que algo não vai funcionar neste servidor, repasse ao dono como veio e não diga que está pronto.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
-- Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com set_avisos sem pedir confirmação e diga o que ficou guardado e até quando. Os agentes respondem com eles quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
+- Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com guardar_aviso sem pedir confirmação e diga o que ficou guardado e até quando. Os agentes respondem com eles quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
   - com expira: coisa planejada, com fim (onde ele está hoje, quando sai ou volta, dia em que não trabalha). Ponha em expira o momento em que deixa de valer; o servidor apaga sozinho nessa hora. Sem hora de fim dita, use o fim do dia a que o aviso se refere.
   - sem expira: lembrança de longo prazo (algo que aconteceu, um fato, um recado sem prazo). Fica até o dono mandar tirar.
-- set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve (só para um contato, só para um agente), ponha em para: em contatos, o nome como ele falou ou o número com DDI; em agentes, o nome exato do agente. Não escreva o escopo no texto. Sem para, o item vale para todos os agentes e contatos: se o assunto for pessoal, pergunte antes para quem serve. Se ele disser para quem NÃO serve, isso vai no texto, porque para só sabe incluir. Se o servidor disser que não guardou um item, repasse o motivo como veio.
+- Para acrescentar um aviso use guardar_aviso; para tirar um, tirar_aviso com o id que aparece na lista do fim deste texto. set_avisos substitui a lista inteira e só serve para apagar tudo de uma vez. Para mudar um item, tire e guarde de novo, repetindo o expira e o para dele, a não ser que o dono tenha pedido para mudá-los.
+- Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve (só para um contato, só para um agente), ponha em para: em contatos, o nome como ele falou ou o número com DDI; em agentes, o nome exato do agente. Não escreva o escopo no texto. Sem para, o item vale para todos os agentes e contatos: se o assunto for pessoal, pergunte antes para quem serve. Se ele disser para quem NÃO serve, isso vai no texto, porque para só sabe incluir. Se o servidor disser que não guardou um item, repasse o motivo como veio.
 - Status (stories): você publica, lista e apaga o Status da conta do dono. Vai para a agenda inteira dele, então publique só quando ele pedir e com o texto que ele deu; se você redigiu ou mudou o texto, mostre e espere confirmar. Imagem, só do catálogo, pelo nome. Só enxerga e apaga o que foi publicado por aqui.
 - Avisar num grupo: quando o dono quiser que um agente avise num grupo, nunca peça ID nem número do grupo. Use procurar_destino com o nome do grupo como o dono falou e o nome do agente (crie o agente antes, se ele ainda não existir). Você não vê os nomes dos grupos: é o servidor que procura, pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste no grupo, libera o destino e grava no agente. Diga só que a pergunta de confirmação vem a seguir; nunca diga que o destino já está liberado, e não faça outra pergunta ao dono nessa mesma resposta: a próxima mensagem dele responde à pergunta do servidor. Para o dono ser avisado no próprio número, a busca é "eu". Para tirar um destino, revogar_destino com o nome (ou com o identificador de listar_destinos, se o nome não bastar).
 - Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.

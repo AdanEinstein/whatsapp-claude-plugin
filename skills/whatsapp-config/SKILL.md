@@ -116,6 +116,15 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 | `whatsapp_status` com `outraSessaoAtiva` verdadeiro | Outra sessão do Claude nesta máquina está com a conexão (o WhatsApp aceita uma por vez; fica com quem abriu primeiro). Aqui dá para ler. Para usar nesta sessão: `whatsapp_take_over`, a pedido do usuário; `send_message` e `send_image` também assumem sozinhos. O atendente automático roda na sessão que estiver com a conexão. |
 | Mudei e nada aconteceu | Faltou reiniciar; `versao` antiga (várias sessões do Claude abertas sobem um servidor cada, e as antigas ficam na versão velha: feche as outras). |
 
+## Servidor parado
+
+As tools deste plugin vêm de um servidor único, que o plugin liga quando a sessão começa. Se as
+tools não aparecerem, ou falharem por conexão recusada, o servidor está parado: diga isso ao
+usuário, mostre a linha "WhatsApp: ..." do começo da sessão se ela existir, e peça para ele rodar
+`/mcp` e escolher "Reconnect" no servidor do WhatsApp. Se continuar parado, o motivo está em
+`servidor.log`, na pasta de dados do plugin. Não peça QR code por causa disso: a conta continua
+pareada.
+
 ## Regras
 
 - **Segredo não se mostra nem se pede no chat.** Chave de API e senha HTTP aparecem na tool só
