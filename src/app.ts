@@ -42,6 +42,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
+    bridge,
   })
 
 export async function start(): Promise<void> {

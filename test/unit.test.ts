@@ -3202,7 +3202,7 @@ const BEARER = 't'.repeat(64)
 type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
 
 /** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
-async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string } = {}) {
+async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string; bridge?: ReturnType<typeof makeBridge> } = {}) {
   const store = openStore(':memory:')
   const server = await openPort(0, '127.0.0.1')
   const { port } = server.address() as AddressInfo
@@ -3221,6 +3221,7 @@ async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string }
     },
     resume: async () => false,
     version: '9.9.9',
+    bridge: o.bridge,
     now: () => world.now,
   })
   serve(server, { token: BEARER, buildServer: noMcp, painel: painel.handle })
@@ -3229,14 +3230,14 @@ async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string }
     store.close()
   })
   // `fetch` não deixa trocar o Host nem mandar `..` no caminho: daí a requisição crua.
-  const ask = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+  const ask = (path: string, headers: Record<string, string> = {}, method = 'GET', body?: string) =>
     new Promise<Reply>((resolve, reject) => {
       request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
-        let body = ''
-        res.setEncoding('utf8').on('data', (part) => (body += part)).on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }))
+        let text = ''
+        res.setEncoding('utf8').on('data', (part) => (text += part)).on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body: text }))
       })
         .on('error', reject)
-        .end()
+        .end(body)
     })
   const origin = `http://127.0.0.1:${port}`
   const enter = async (headers: Record<string, string> = {}) => {
@@ -4329,4 +4330,67 @@ test('ponte: servidor de origem por HTTP de verdade, cadastrado no painel ou no 
     s.close()
     origem.s.close()
   }
+})
+
+test('painel: /api/ferramentas mostra, libera e limita; o cabeçalho secreto entra e nunca volta', async (t) => {
+  const { s, bridge, state, calls } = bridgeHarness()
+  t.after(() => s.close())
+  const { ask, enter, origin } = await openPanel(t, { bridge })
+  const { cookie } = await enter()
+  const own = { cookie, origin, 'x-painel': '1' }
+  const respostas: string[] = []
+  const send = async (method: string, path: string, body?: unknown, headers: Record<string, string> = own) => {
+    const r = await ask(path, headers, method, body === undefined ? undefined : JSON.stringify(body))
+    respostas.push(r.body)
+    return { status: r.status, body: JSON.parse(r.body) }
+  }
+  const patch = (body: object) => send('PATCH', '/api/ferramentas', body)
+  const tela = async () => (await send('GET', '/api/ferramentas')).body.servidores as Awaited<ReturnType<typeof bridge.view>>['servidores']
+  const servidor = async (nome: string) => (await tela()).find((x) => x.nome === nome)
+
+  // Sem sessão, nada; fora de GET, só vindo do painel.
+  assert.equal((await send('GET', '/api/ferramentas', undefined, {})).status, 401)
+  assert.equal((await send('PATCH', '/api/ferramentas', { servidor: 'drive', ligado: true }, { cookie })).status, 403)
+
+  // Ler não liga nem libera, por mais que se leia.
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
+  for (let i = 0; i < 2; i++) assert.deepEqual([(await servidor('drive'))!.ligado, state.opened.length, s.allowedMcpTools()], [false, 0, []])
+  assert.deepEqual(await patch({ servidor: 'drive', ligado: true }), { status: 200, body: { ok: true } })
+  for (let i = 0; i < 2; i++) assert.deepEqual([(await servidor('drive'))!.ferramentas.map((f) => f.liberada), s.allowedMcpTools()], [[false, false], []])
+
+  const buscar = (await servidor('drive'))!.ferramentas.find((f) => f.nome === 'buscar')!
+  assert.deepEqual([buscar.nomeCompleto, buscar.agentes], ['mcp__drive__buscar', ['loja']])
+  assert.match((await patch({ servidor: 'drive', ferramenta: 'buscar', liberada: true, impressao: 'velha' })).body.erro, /mudou enquanto você olhava/)
+  // Argumento fixo recusado: a liberação pedida junto não passa.
+  const recusado = await patch({ servidor: 'drive', ferramenta: 'buscar', liberada: true, fixos: { senha: 1 } })
+  assert.deepEqual([recusado.status, s.allowedMcpTools()], [400, []])
+  assert.match(recusado.body.erro, /não tem o argumento "senha"/)
+  assert.equal((await patch({ servidor: 'drive', ferramenta: 'buscar', liberada: true, impressao: buscar.impressao, fixos: { pasta: 'Público' } })).status, 200)
+  assert.deepEqual(bridge.allowedFor(['mcp__drive__buscar', 'mcp__drive__apagar']), ['mcp__drive__buscar'])
+  assert.deepEqual((await servidor('drive'))!.ferramentas.find((f) => f.nome === 'buscar')!.fixos, { pasta: 'Público' })
+  assert.equal((await patch({ servidor: 'drive', ferramenta: 'buscar', liberada: false })).status, 200)
+  assert.deepEqual(s.allowedMcpTools(), [])
+
+  // Comando, caminho ou qualquer campo a mais é recusado; o erro não repete o que veio.
+  for (const ruim of [{ servidor: 'drive' }, { servidor: 'drive', ferramenta: 'buscar' }, { servidor: 'drive', ligado: true, command: 'sh' }, { servidor: 'drive', ligado: 'sim' }, [], null])
+    assert.equal((await send('PATCH', '/api/ferramentas', ruim)).status, 400, JSON.stringify(ruim))
+  const novo = { nome: 'notas', url: 'https://exemplo.test/mcp', cabecalho: 'Authorization: Bearer SEGREDO-DO-CABECALHO' }
+  const cadastrar = (body: object) => send('POST', '/api/ferramentas/servidores', body)
+  for (const ruim of [{ ...novo, command: 'sh' }, { ...novo, url: 'file:///etc/passwd' }, { ...novo, nome: 'drive' }, { ...novo, cabecalho: 'SEGREDO-DO-CABECALHO' }])
+    assert.equal((await cadastrar(ruim)).status, 400)
+  assert.equal((await cadastrar(novo)).status, 201)
+  state.offers.notas = [tool('ler')]
+  assert.equal((await servidor('notas'))!.ligado, false)
+  await patch({ servidor: 'notas', ligado: true })
+  assert.deepEqual([(await servidor('notas'))!.cabecalhoDefinido, (await servidor('notas'))!.ferramentas.length], [true, 1])
+
+  const tirar = (nome: string) => send('DELETE', `/api/ferramentas/servidores/${nome}`)
+  assert.match((await tirar('drive')).body.erro, /arquivo de MCPs/)
+  assert.deepEqual([(await tirar('notas')).status, (await tirar('notas')).status], [200, 400])
+  assert.equal(await servidor('notas'), undefined)
+  assert.equal(calls.length, 0)
+  assert.ok(respostas.length > 20 && !respostas.join().includes('SEGREDO-DO-CABECALHO'))
+
+  const semPonte = await openPanel(t)
+  assert.equal((await semPonte.ask('/api/ferramentas', { cookie: (await semPonte.enter()).cookie })).status, 404)
 })
