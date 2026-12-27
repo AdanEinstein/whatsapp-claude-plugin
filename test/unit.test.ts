@@ -2460,3 +2460,19 @@ test('atividade: o store junta repetições por 10 minutos, pagina, filtra e fax
   assert.equal(s.activity().length, 3)
   s.close()
 })
+
+test('atividade: áudio respondido só com imagem não é contado como voz que falhou', async (t) => {
+  const h = logged(
+    t,
+    {
+      ask: async () => '[imagem: x]',
+      images: { list: () => [{ nome: 'x', descricao: 'cardápio' }], send: async () => 'img' },
+      voice: { wasAudio: () => true, send: async () => 'voz', maxChars: 500 },
+    },
+    { ...AGENT, imagens: 1 },
+  )
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual(h.outcomes(), ['respondida/'])
+  assert.equal(h.log[0]!.detail, '')
+})

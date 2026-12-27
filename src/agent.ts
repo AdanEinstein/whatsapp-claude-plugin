@@ -589,7 +589,11 @@ export function makeAgentRunner(d: Deps) {
       // Em voz quando as instruções do dono mandaram; sem marcador, áudio recebe áudio e texto recebe texto.
       const voice = !!speaks && (voiced.voice ?? d.voice!.wasAudio(lastId))
       let semVoz: string | undefined
-      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice: (why) => (semVoz = withoutBody(why)) })
+      // Só imagem ou emoji (texto vazio, ou indo como legenda) não é voz que falhou, embora `deliver` avise.
+      const noVoice = (why: string): void => {
+        if (text && !image) semVoz = withoutBody(why)
+      }
+      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice })
       const detalhe = [semVoz, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
       note(chat, agent.nome, 'respondida', semVoz ? 'sem_voz' : '', detalhe)
     } catch (e) {
