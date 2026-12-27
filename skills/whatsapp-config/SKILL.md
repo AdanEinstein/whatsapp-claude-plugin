@@ -107,8 +107,8 @@ São três, independentes. Confundir uma com a outra é a dúvida mais comum.
 
 | Sintoma | Conferir |
 |---|---|
-| Agente não responde a ninguém | `modoAutonomo.ligado` (se falso com `permitidoNoServidor` verdadeiro, foi desligado por `set_autonomous_mode`); `whatsapp_status` conectado; agente `ativo` em `list_agents`; no plugin local, o Claude precisa estar aberto. |
-| Agente não responde a um contato | Destinatários permitidos preenchidos sem esse contato; `contatos` e `horario` do agente; o dono respondeu ali há menos de `minutosDePausaQuandoODonoResponde`; limite por conversa. |
+| Agente não responde a ninguém | Chame `list_activity` primeiro (ela já diz o motivo). Depois confira: `modoAutonomo.ligado` (se falso com `permitidoNoServidor` verdadeiro, foi desligado por `set_autonomous_mode`); `whatsapp_status` conectado; agente `ativo` em `list_agents`; no plugin local, o Claude precisa estar aberto. |
+| Agente não responde a um contato | Chame `list_activity` com o `chat` do contato primeiro (ela já diz o motivo). Depois confira: destinatários permitidos preenchidos sem esse contato; `contatos` e `horario` do agente; o dono respondeu ali há menos de `minutosDePausaQuandoODonoResponde`; limite por conversa. |
 | `send_message` recusado | Número fora de `destinatariosPermitidos`, ou `enviosPorMinuto` atingido. |
 | Agente não avisa o dono nem o grupo | Destino fora de `destinosDosAgentes`; `motor` diferente de `claude`. |
 | Agente não usa a tool liberada | `arquivoDeMcpsDosAgentes` vazio ou caminho errado; `motor` diferente de `claude`; nome da tool diferente do que está no arquivo. |

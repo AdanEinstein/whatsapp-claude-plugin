@@ -759,6 +759,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
 | `list_unread_chats` | Conversas com mensagens não lidas. |
 | `read_messages` | Últimas mensagens de uma conversa. |
+| `list_activity` | O que os agentes fizeram com cada conversa e por quê, sem texto de mensagem. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |
 | `send_image` | Envia imagem com legenda; mesmas travas do texto. |
 | `save_image` | Guarda uma imagem, com descrição, no catálogo dos agentes. |

@@ -13,10 +13,11 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
+import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
-import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type Agent, type StoredMessage } from './store.ts'
+import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type ActivityEntry, type Agent, type Outcome, type StoredMessage } from './store.ts'
 
 const MAX_REPLY_CHARS = 4000
 /** Mensagens fora da conversa do cliente, por resposta. */
@@ -147,6 +148,10 @@ export type Deps = {
   pauses?: { get: (chat: string) => number; set: (chat: string, until: number) => void }
   /** Avisos e lembranças do dono que valem para este agente nesta conversa, já em texto; lidos a cada resposta. */
   notes?: (agent: Agent, chats: string[]) => string
+  /** Presente = cada decisão final sobre uma conversa é registrada. Não pode rejeitar. Nunca recebe texto de mensagem. */
+  journal?: (e: ActivityEntry) => void
+  /** O modo autônomo está valendo? Ausente = sim. Serve só para o motivo registrado. */
+  enabled?: () => boolean
   now?: () => number
 }
 
@@ -171,6 +176,23 @@ export function pickAgent(agents: Agent[], chat: string, hour: number, alt?: str
     return jids.includes(chat) || (!!alt && jids.includes(alt)) // `alt`: o outro endereço do mesmo contato
   }
   return on.find((a) => a.contatos && lists(a)) ?? on.find((a) => !a.contatos)
+}
+
+/** Por que nenhum agente atende este chat agora. Só faz sentido quando `pickAgent` devolveu undefined. */
+export function whyNoAgent(agents: Agent[], chat: string, hour: number, alt?: string): 'sem_agente' | 'agente_desligado' | 'fora_do_horario' {
+  const serves = agents.filter((a) => {
+    if (!a.contatos) return true
+    const jids = a.contatos.split(',').map(toJid)
+    return jids.includes(chat) || (!!alt && jids.includes(alt))
+  })
+  if (serves.some((a) => a.ativo && !inHours(a.horario, hour))) return 'fora_do_horario'
+  return serves.some((a) => !a.ativo) ? 'agente_desligado' : 'sem_agente'
+}
+
+/** O erro do servidor de voz traz, depois dos dois-pontos, o corpo da resposta, que pode repetir o texto falado. */
+const withoutBody = (why: string): string => {
+  const head = why.split(':')[0]!
+  return head + ')'.repeat(Math.max(0, head.split('(').length - head.split(')').length))
 }
 
 export const systemPrompt = (
@@ -327,14 +349,34 @@ export function makeAgentRunner(d: Deps) {
   const alts = new Map<string, string>()
   const allowed = jidSet(d.allowlist ?? [])
   const targets = () => jidSet(typeof d.targets === 'function' ? d.targets() : (d.targets ?? []))
-  const agentFor = (chat: string) => {
+  // O agente que atende o chat agora, ou por que nenhum atende.
+  const choose = (chat: string): { agent: Agent } | { reason: string } => {
     const alt = alts.get(chat)
-    if (allowed.size && !allowed.has(chat) && !(alt && allowed.has(alt))) return undefined
-    return pickAgent(d.agents(), chat, new Date(now()).getHours(), alt)
+    if (d.enabled && !d.enabled()) return { reason: 'modo_desligado' }
+    if (allowed.size && !allowed.has(chat) && !(alt && allowed.has(alt))) return { reason: 'fora_dos_permitidos' }
+    const hour = new Date(now()).getHours()
+    const agent = pickAgent(d.agents(), chat, hour, alt)
+    return agent ? { agent } : { reason: whyNoAgent(d.agents(), chat, hour, alt) }
+  }
+  const agentFor = (chat: string) => {
+    const c = choose(chat)
+    return 'agent' in c ? c.agent : undefined
   }
   // A pausa pode ter sido posta pelo outro endereço do contato (tool com o número, conversa por LID).
   const paused = (chat: string) => Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat)) > now()
   const ownerTyping = (chat: string) => (typingUntil.get(chat) ?? 0) - now()
+  // O registro nunca derruba a resposta.
+  const note = (chat: string, agent: string, outcome: Outcome, reason = '', detail = ''): void => {
+    try {
+      d.journal?.({ ts: now(), chat, agent, outcome, reason, detail })
+    } catch (e) {
+      logger.error(e)
+    }
+  }
+  const pauseDetail = (chat: string): string => {
+    const until = Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat))
+    return `até ${new Date(until).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+  }
   // Ainda vale esperar a mensagem em preparo desta conversa? Depois do teto, não: download travado não pode calar a conversa.
   const awaiting = (chat: string): boolean => {
     if (!d.incoming?.(chat)) {
@@ -451,13 +493,23 @@ export function makeAgentRunner(d: Deps) {
   async function reply(chat: string): Promise<void> {
     timers.delete(chat)
     if (busy.has(chat)) return schedule(chat) // chegou mais mensagem durante a resposta anterior
-    const agent = agentFor(chat)
-    if (!agent || paused(chat)) return void waitingSince.delete(chat) // a espera acabou aqui: o carimbo não pode sobrar para a próxima
+    const choice = choose(chat)
+    // Nas duas saídas abaixo a espera acabou: o carimbo não pode sobrar para a próxima.
+    if (!('agent' in choice)) {
+      note(chat, '', 'fora_do_escopo', choice.reason)
+      return void waitingSince.delete(chat)
+    }
+    const { agent } = choice
+    if (paused(chat)) {
+      note(chat, agent.nome, 'em_pausa', 'pausa', pauseDetail(chat))
+      return void waitingSince.delete(chat)
+    }
     const hold = ownerTyping(chat)
     if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
     if (awaiting(chat)) return schedule(chat) // ainda vem mensagem desta conversa: espera por ela
     busy.add(chat)
     let typing: NodeJS.Timeout | undefined
+    let etapa: 'motor' | 'envio' = 'motor'
     try {
       const { history, markSeen } = reading(chat)
       if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
@@ -468,8 +520,11 @@ export function makeAgentRunner(d: Deps) {
       if (!pace.left()) return void timers.set(chat, setTimeout(() => void reply(chat), MINUTE_RETRY_MS))
       // Observar não é enviar: o silencioso tem um ritmo próprio por minuto e só gasta o saldo de envio quando manda
       // o aviso, senão o aviso ficaria sem saldo. Os tetos por conversa e por dia valem igual: limitam o custo do modelo.
+      // Qual saldo faltou é conferido antes: a linha de baixo gasta o que ainda há.
+      const semSaldo = !perChat.left(chat) ? 'limite_conversa' : !perDay.left() ? 'limite_dia' : 'limite_conversa'
       if (!perChat(chat) || !pace() || !perDay()) {
         logger.warn({ chat, agent: agent.nome }, 'agente: limite de envio atingido, sem resposta')
+        note(chat, agent.nome, 'sem_resposta', semSaldo)
         return
       }
       if (d.typing && !quiet) {
@@ -490,18 +545,28 @@ export function makeAgentRunner(d: Deps) {
       const emoji = quiet ? undefined : reacted.emoji
       // O silencioso não escreve para o contato nem como "destino": vale para os dois endereços dele.
       const extras = extraSends(agent, answer.enviar, targets()).filter((e) => !quiet || (e.jid !== chat && e.jid !== alts.get(chat)))
-      if ((!text && !image && !emoji && !extras.length) || paused(chat)) return void markSeen() // o dono respondeu enquanto o LLM pensava
+      if ((!text && !image && !emoji && !extras.length) || paused(chat)) {
+        if (paused(chat)) note(chat, agent.nome, 'em_pausa', 'pausa', pauseDetail(chat)) // o dono respondeu enquanto o LLM pensava
+        else if (quiet) note(chat, agent.nome, 'calado', 'observador')
+        else if (answer.texto.toLowerCase().includes(NO_REPLY.toLowerCase())) note(chat, agent.nome, 'calado', 'instrucoes')
+        else note(chat, agent.nome, 'sem_resposta', 'motor_vazio')
+        return void markSeen()
+      }
       // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
       // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
       // Idem se chegou a entrar mensagem nova do cliente (áudio em transcrição): a resposta nasceu velha.
       // Agente com ferramentas não descarta: a nova tentativa repetiria o que as tools já fizeram.
       if (ownerTyping(chat) > 0 || (!agent.ferramentas && awaiting(chat))) return schedule(chat)
       markSeen() // a resposta vai sair: o que chegar daqui em diante é mensagem nova
+      etapa = 'envio'
       const lastId = history.at(-1)!.id
       // Primeiro os avisos: se o envio ao cliente falhar, o dono ainda fica sabendo.
+      const avisados = new Set<string>()
+      let semSaldoDeAviso = false
       for (const extra of extras) {
         if (!perMinute() || !perDay()) {
           logger.warn({ agent: agent.nome }, 'agente: limite de envio atingido, mensagem extra descartada')
+          semSaldoDeAviso = true
           break
         }
         sending.add(extra.jid) // o eco não pode pausar nem acordar ninguém
@@ -509,18 +574,32 @@ export function makeAgentRunner(d: Deps) {
           // O prefixo marca a mensagem como automática e impede que o chat de configuração a leia como comando.
           const id = await d.send(extra.jid, `${BOT_PREFIX}${agent.nome}: ${extra.texto}`.slice(0, MAX_REPLY_CHARS), agent.nome)
           if (id) ownIds.add(id)
+          avisados.add(extra.jid)
         } catch (e) {
           logger.error(e)
         } finally {
           sending.delete(extra.jid)
         }
       }
-      if (!text && !image && !emoji) return
+      const destinos = `${avisados.size} ${avisados.size === 1 ? 'destino' : 'destinos'}`
+      if (!text && !image && !emoji) {
+        if (avisados.size) note(chat, agent.nome, 'avisou_o_dono', '', destinos)
+        else note(chat, agent.nome, 'sem_resposta', semSaldoDeAviso && !perDay.left() ? 'limite_dia' : 'erro_envio') // nenhum aviso saiu
+        return
+      }
       // Em voz quando as instruções do dono mandaram; sem marcador, áudio recebe áudio e texto recebe texto.
       const voice = !!speaks && (voiced.voice ?? d.voice!.wasAudio(lastId))
-      await deliver(chat, agent, text, { image, emoji, lastId, voice })
+      let semVoz: string | undefined
+      // Só imagem ou emoji (texto vazio, ou indo como legenda) não é voz que falhou, embora `deliver` avise.
+      const noVoice = (why: string): void => {
+        if (text && !image) semVoz = withoutBody(why)
+      }
+      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice })
+      const detalhe = [semVoz, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
+      note(chat, agent.nome, 'respondida', semVoz ? 'sem_voz' : '', detalhe)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
+      note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', explainEngineError(e))
     } finally {
       busy.delete(chat) // antes de tudo: nada abaixo pode deixar o chat travado
       if (typing) {
@@ -588,10 +667,13 @@ export function makeAgentRunner(d: Deps) {
         markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
         // Não há áudio a responder: só vai em voz se o dono pediu (no pedido ou nas instruções do agente).
         await deliver(chat, agent, text, { image, voice: voiced.voice === true, noVoice: (why) => (semVoz = why) }, mensagens)
+        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono')
         return mensagens.length ? done() : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
       } catch (e) {
         logger.error(e)
         const why = e instanceof Error ? e.message : String(e)
+        if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono')
+        else note(chat, agent.nome, 'sem_resposta', 'erro_motor', explainEngineError(e))
         // Parte já saiu: dizer "nada foi enviado" seria mentira para o dono.
         return mensagens.length ? done(why) : { erro: `O agente "${agent.nome}" não conseguiu escrever: ${why}` }
       } finally {
@@ -631,8 +713,20 @@ export function makeAgentRunner(d: Deps) {
       // quem digita "[reagiu x] preciso falar com você" está escrevendo, não reagindo.
       if (innerContent(m)?.reactionMessage) return
       // Mídia sem legenda não tem o que responder, salvo foto que o agente consegue ver.
-      if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) return
-      if (now() - ts > MAX_AGE_MS || !agentFor(chat) || paused(chat)) return
+      // Sem agente para o chat, estas duas saídas não são registradas: seria anotar toda figurinha de toda conversa.
+      if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) {
+        const agent = agentFor(chat)
+        if (agent) note(chat, agent.nome, 'sem_resposta', 'midia_sem_texto')
+        return
+      }
+      if (now() - ts > MAX_AGE_MS) {
+        const agent = agentFor(chat)
+        if (agent) note(chat, agent.nome, 'sem_resposta', 'mensagem_antiga')
+        return
+      }
+      const choice = choose(chat)
+      if (!('agent' in choice)) return note(chat, '', 'fora_do_escopo', choice.reason)
+      if (paused(chat)) return note(chat, choice.agent.nome, 'em_pausa', 'pausa', pauseDetail(chat))
       // Não lida até entrar numa resposta: se chegar enquanto a anterior é gerada, `reply` a põe no fim do histórico.
       if (m.key.id && !answered.has(m.key.id)) unseen.set(chat, (unseen.get(chat) ?? new Map<string, number>()).set(m.key.id, ts))
       schedule(chat) // espera o cliente parar de digitar: rajada de mensagens vira uma resposta

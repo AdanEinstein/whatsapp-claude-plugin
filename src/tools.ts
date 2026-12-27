@@ -75,7 +75,7 @@ export function buildServer(): McpServer {
       return text(
         JSON.stringify({
           versao: serverInfo.version,
-          modo: config.port === undefined ? 'plugin local (stdio)' : `24 horas (HTTP na porta ${config.port})`,
+          modo: config.stdio ? 'uma sessão (stdio)' : `servidor único (HTTP na porta ${config.port})`,
           pastaDeDados: config.dataDir,
           destinatariosPermitidos: items(config.allowlist),
           enviosPorMinuto: config.maxPerMinute,
@@ -110,20 +110,23 @@ export function buildServer(): McpServer {
     },
   )
 
-  server.registerTool(
-    'whatsapp_take_over',
-    {
-      description:
-        'Traz a conexão do WhatsApp para esta sessão do Claude. Use quando whatsapp_status mostrar ' +
-        '"outraSessaoAtiva" e o usuário quiser usar o WhatsApp aqui. A outra sessão perde a conexão, e o ' +
-        'atendente automático passa a rodar nesta. Só a pedido do usuário. Não serve para parear: sem conta ' +
-        'pareada, use whatsapp_login_qr.',
-    },
-    async () =>
-      (await ensureConnected())
-        ? text('Conexão nesta sessão. As outras sessões ficam só com leitura até pedirem a conexão de volta.')
-        : fail('Não foi possível conectar. Se a conta não está pareada, use whatsapp_login_qr.'),
-  )
+  // Só no modo antigo: com um servidor só não há outra sessão de quem tomar a conexão.
+  if (config.stdio) {
+    server.registerTool(
+      'whatsapp_take_over',
+      {
+        description:
+          'Traz a conexão do WhatsApp para esta sessão do Claude. Use quando whatsapp_status mostrar ' +
+          '"outraSessaoAtiva" e o usuário quiser usar o WhatsApp aqui. A outra sessão perde a conexão, e o ' +
+          'atendente automático passa a rodar nesta. Só a pedido do usuário. Não serve para parear: sem conta ' +
+          'pareada, use whatsapp_login_qr.',
+      },
+      async () =>
+        (await ensureConnected())
+          ? text('Conexão nesta sessão. As outras sessões ficam só com leitura até pedirem a conexão de volta.')
+          : fail('Não foi possível conectar. Se a conta não está pareada, use whatsapp_login_qr.'),
+    )
+  }
 
   server.registerTool(
     'whatsapp_login_qr',
@@ -158,6 +161,35 @@ export function buildServer(): McpServer {
         'Só enxerga mensagens que chegaram com o servidor ligado.',
     },
     async () => untrusted(store.unreadChats()),
+  )
+
+  server.registerTool(
+    'list_activity',
+    {
+      description:
+        'O que os agentes autônomos fizeram com as mensagens recebidas, da mais recente para a mais antiga: hora, ' +
+        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono) e ' +
+        'motivo. Use para responder "por que o agente não respondeu". Não traz texto de mensagem.',
+      inputSchema: {
+        limite: z.number().int().min(1).max(200).default(50),
+        chat: z.string().optional().describe('Só uma conversa: número com DDI ou JID'),
+      },
+    },
+    async ({ limite, chat }) => {
+      // O mesmo contato tem dois endereços (número e LID): o registro pode estar em qualquer um.
+      const jids = chat ? store.contactOf(toJid(chat)).jids : undefined
+      return untrusted(
+        store.activity(limite, undefined, jids).map((a) => ({
+          quando: new Date(a.ts).toISOString(),
+          chat: a.chat,
+          nome: store.contactOf(a.chat).nome,
+          agente: a.agent,
+          situacao: a.outcome,
+          motivo: a.reason,
+          detalhe: a.detail,
+        })),
+      )
+    },
   )
 
   server.registerTool(

@@ -87,6 +87,12 @@ const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
+export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
+/** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
+export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string }
+export type StoredActivity = ActivityEntry & { id: number }
+const SAME_ACTIVITY_MS = 10 * 60_000
+
 export function openStore(path: string) {
   const db = new DatabaseSync(path)
   db.exec(`CREATE TABLE IF NOT EXISTS messages(
@@ -161,6 +167,20 @@ export function openStore(path: string) {
      images AS imagens, tools AS ferramentas, targets AS destinos,
      model AS modelo, effort AS esforco, silent AS silencioso FROM agents ORDER BY rowid`,
   )
+  // Uma linha por decisão do agente sobre uma conversa. Nunca guarda texto de mensagem: só situação e motivo.
+  db.exec(`CREATE TABLE IF NOT EXISTS activity(
+    id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, chat TEXT NOT NULL, agent TEXT NOT NULL,
+    outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+    ms_model INTEGER, ms_voice INTEGER, ms_send INTEGER)`)
+  const lastActivity = db.prepare('SELECT id, ts, outcome, reason FROM activity WHERE chat = ? ORDER BY id DESC LIMIT 1')
+  const addActivity = db.prepare('INSERT INTO activity (ts, chat, agent, outcome, reason, detail) VALUES (?,?,?,?,?,?)')
+  const repeatActivity = db.prepare('UPDATE activity SET ts = ?, detail = ? WHERE id = ?')
+  const listActivity = db.prepare(
+    `SELECT id, ts, chat, agent, outcome, reason, detail FROM activity
+     WHERE (?1 IS NULL OR id < ?1) AND (?2 IS NULL OR chat IN (SELECT value FROM json_each(?2)))
+     ORDER BY id DESC LIMIT ?3`,
+  )
+  const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
      FROM messages WHERE chat = ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
@@ -265,8 +285,22 @@ export function openStore(path: string) {
     /** Apaga mensagens anteriores a `beforeSeconds`. O arquivo não encolhe, mas o espaço é reusado. */
     prune(beforeSeconds: number): number {
       pruneReactions.run(beforeSeconds)
+      pruneActivity.run(beforeSeconds * 1000)
       return Number(pruneOld.run(beforeSeconds).changes)
     },
+    recordActivity(e: ActivityEntry): void {
+      // ponytail: junta repetições por 10 min; contador de repetições se o dono pedir.
+      // Resposta e aviso são fatos distintos: cada um fica na própria linha.
+      if (e.outcome !== 'respondida' && e.outcome !== 'avisou_o_dono') {
+        const last = lastActivity.get(e.chat) as { id: number; ts: number; outcome: string; reason: string } | undefined
+        if (last && last.outcome === e.outcome && last.reason === e.reason && e.ts - last.ts < SAME_ACTIVITY_MS)
+          return void repeatActivity.run(e.ts, e.detail, last.id)
+      }
+      addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail)
+    },
+    /** As mais recentes primeiro. `before`: só linhas com `id` menor (paginação); `chats`: só esses endereços. */
+    activity: (limit = 50, before?: number, chats?: string[]): StoredActivity[] =>
+      listActivity.all(before ?? null, chats ? JSON.stringify(chats) : null, limit).map((r) => ({ ...r }) as StoredActivity),
     /** Catálogo de imagens que os agentes podem enviar. */
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),

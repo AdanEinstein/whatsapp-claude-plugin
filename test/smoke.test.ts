@@ -13,16 +13,21 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const SERVER = join(import.meta.dirname, '..', 'src', 'server.ts')
 const TOOLS = [
+  'add_aviso',
+  'delete_agent',
   'delete_image',
   'delete_status',
   'find_contacts',
   'find_groups',
+  'list_activity',
   'list_agents',
+  'list_avisos',
   'list_images',
   'list_status',
   'list_unread_chats',
   'post_status',
   'read_messages',
+  'remove_aviso',
   'save_image',
   'send_image',
   'send_message',
@@ -31,6 +36,7 @@ const TOOLS = [
   'set_assistant_name',
   'set_autonomous_mode',
   'set_chat_pause',
+  'update_agent',
   'whatsapp_config',
   'whatsapp_login_qr',
   'whatsapp_status',
@@ -53,7 +59,7 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
     await client.connect(
       new StdioClientTransport({
         command: process.execPath,
-        args: [SERVER],
+        args: [SERVER, '--stdio'],
         env: cleanEnv({ WHATSAPP_DATA_DIR: dir, ANTHROPIC_API_KEY: 'sk-segredo-de-teste', WHATSAPP_ALLOWLIST: ' 5511900000001 ,' }),
       }),
     )
@@ -132,7 +138,8 @@ test('http: /health aberto, /mcp só com o token certo', async () => {
         requestInit: { headers: { Authorization: `Bearer ${token}` } },
       }),
     )
-    assert.equal((await client.listTools()).tools.length, TOOLS.length)
+    // Um servidor só: não há outra sessão de quem tomar a conexão.
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), TOOLS.filter((t) => t !== 'whatsapp_take_over'))
     assert.equal(JSON.parse(firstText(await call(client, 'whatsapp_status'))).status, 'desconectado')
     await client.close()
   } finally {
