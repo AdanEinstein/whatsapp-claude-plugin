@@ -131,6 +131,7 @@ export const tela = {
 
     const agora = () => somarMinutos(relogio.agora, Math.floor((Date.now() - relogio.em) / 60_000))
     const validade = (expira) => validadePorExtenso(expira, agora()) + (expira && outroFuso ? ', no horário do servidor' : '')
+    const dizerPrazo = (expira) => (expira ? `Vale ${validade(expira)}` : 'Sem prazo')
     const nomesDe = (contatos) => pessoasDe(contatos, conhecidos).map((p) => p.nomeNaFrase)
     const dizerEscopoDe = ({ agentes: nomes, contatos }) => escopoPorExtenso(nomes, nomesDe(contatos), agentes)
 
@@ -395,7 +396,7 @@ export const tela = {
           const { item: juntos, conflito } = mesclar(original, item, atual)
           if (conflito && !(visto && igual(visto, atual))) {
             visto = atual
-            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você editava. Lá está assim: “${atual.texto}” (${validade(atual.expira)}; ${dizerEscopoDe(atual.para)}). Para trocar pelo que você mudou aqui, toque em Salvar outra vez.`)
+            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você editava. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar pelo que você mudou aqui, toque em Salvar outra vez.`)
           }
           item = juntos
         }
@@ -544,7 +545,7 @@ export const tela = {
       function pintarLinha(novo) {
         atual = novo
         trocarTexto(texto, novo.texto)
-        trocarTexto(ate, novo.expira ? `Vale ${validade(novo.expira)}` : 'Sem prazo')
+        trocarTexto(ate, dizerPrazo(novo.expira))
         trocarTexto(quem, dizerEscopoDe(novo.para))
         esta.formulario?.conferir()
       }

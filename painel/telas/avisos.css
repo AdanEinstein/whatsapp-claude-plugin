@@ -8,6 +8,7 @@
 .aviso-campos > .campo:not(.aviso-campo-texto) { grid-template-columns: minmax(0, 1fr); } /* com a fonte dobrada, a data não estica a página */
 .aviso-campos[inert] { opacity: 0.7; }
 .aviso-formulario > .acoes, .aviso-formulario > .recado { margin: 0; }
+.aviso-formulario > .recado:empty { margin-block-start: calc(-1 * var(--e4)); }
 .aviso-fechado > :not(.recado) { display: none; }
 .aviso-novo > .quadro { margin-block-end: var(--e4); }
 .aviso-novo > .quadro:focus { outline: none; }
@@ -16,7 +17,7 @@
 .aviso-campo-texto > :not(label, .aviso-conta) { grid-column: 1 / -1; }
 .aviso-conta { grid-column: 2; grid-row: 1; font-variant-numeric: tabular-nums; }
 .aviso-passou { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
-.aviso-atalhos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(6.25rem, 100%), 1fr)); gap: var(--e2); }
+.aviso-atalhos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(5.75rem, 100%), 1fr)); gap: var(--e2); }
 .aviso-atalhos .botao { padding-inline: var(--e2); background: var(--teal-deep); border-color: var(--ink-2); }
 .aviso-atalhos .botao[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--flap); }
 
@@ -68,6 +69,7 @@
   .aviso-miolo { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e5); padding-block-end: var(--e2); }
   .aviso-dados { grid-column: 1; }
   .aviso-acoes { grid-column: 2; grid-row: 1 / span 2; align-self: start; margin-block-start: -0.55rem; }
+  .aviso-acoes .botao { justify-content: end; }
 }
 .aviso > .recado { margin-block: 0 var(--e3); }
 .aviso > div > .aviso-formulario { margin-block-end: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--teal-deep); }
