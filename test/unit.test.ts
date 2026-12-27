@@ -24,7 +24,7 @@ import { sweep, trimLog } from '../src/cleanup.ts'
 import { bindSettings, config, resolveDataDir } from '../src/config.ts'
 import { deleteCatalogImage, saveCatalogImage, type CatalogDeps } from '../src/catalog.ts'
 import { anthropic } from '../src/llm.ts'
-import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting } from '../src/settings.ts'
+import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, SETTING_KEYS, SETTINGS, type Setting, voiceServerRefusal, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
 import { ASSISTANT_PATH, bearerCheck, loopbackPort, openAssistantSession, openPort, serve, startHttp } from '../src/http.ts'
 import { answerPanelAsk, COMO_ENTRAR, isPanelAsk, makePainel, readJson, requestAccessLink, type PainelDados, type PainelState, type PainelVoz } from '../src/painel.ts'
@@ -4289,7 +4289,7 @@ test('painel dados: toda rota nova exige sessão, e a que grava exige x-painel e
   const { ask, own, store } = await openData(t)
   const { cookie, origin } = own
   const routes = [
-    'GET /api/ajustes', 'PATCH /api/ajustes', 'GET /api/agentes', 'POST /api/agentes', 'PATCH /api/agentes/a', 'DELETE /api/agentes/a', 'GET /api/avisos', 'PUT /api/avisos',
+    'GET /api/ajustes', 'PATCH /api/ajustes', 'GET /api/assistente', 'PUT /api/assistente', 'GET /api/agentes', 'POST /api/agentes', 'PATCH /api/agentes/a', 'DELETE /api/agentes/a', 'GET /api/avisos', 'PUT /api/avisos',
     'GET /api/pausas', 'PUT /api/pausas', 'GET /api/contatos', 'GET /api/grupos', 'GET /api/destinos', 'POST /api/destinos', 'DELETE /api/destinos/a', 'GET /api/imagens',
     'GET /api/imagens/a/arquivo', 'POST /api/imagens', 'DELETE /api/imagens/a',
   ]
@@ -4330,14 +4330,101 @@ test('painel dados: ajustes listam o registro inteiro, com tipo e origem, e null
   assert.deepEqual((await api('GET', '/api/ajustes'))[1].map((a: { chave: string }) => a.chave), SETTING_KEYS)
   seedFromEnv(store, { WHATSAPP_AGENT_PAUSE_MINUTES: '45' })
   assert.deepEqual(await ajuste('agentPauseMinutes'), {
-    chave: 'agentPauseMinutes', rotulo: 'Minutos de pausa quando o dono responde', tipo: 'numero', valor: 45, definido: true, origem: 'ambiente', trava: false, segredo: false, caminho: false,
+    chave: 'agentPauseMinutes', rotulo: 'Minutos de pausa quando o dono responde', tipo: 'numero', valor: 45, padrao: 30, definido: true, origem: 'ambiente',
+    env: 'WHATSAPP_AGENT_PAUSE_MINUTES', trava: false, risco: null, segredo: false, caminho: false,
   })
-  const [status] = await api('PATCH', '/api/ajustes', { agentPauseMinutes: 10, agentEnabled: true, allowlist: ['5511900000001', '5511900000002'], agentModel: 'claude-x' })
+  const [status] = await api('PATCH', '/api/ajustes?confirma=1', { agentPauseMinutes: 10, agentEnabled: true, allowlist: ['5511900000001', '5511900000002'], agentModel: 'claude-x' })
   assert.equal(status, 200)
   assert.deepEqual([config.agentPauseMinutes, config.agentEnabled, config.allowlist, config.agentModel], [10, true, ['5511900000001', '5511900000002'], 'claude-x'], 'vale na hora')
   assert.deepEqual([(await ajuste('allowlist')).tipo, (await ajuste('allowlist')).trava, (await ajuste('agentEnabled')).tipo], ['lista', true, 'booleano'])
-  await api('PATCH', '/api/ajustes', { agentEnabled: false, agentPauseMinutes: null, allowlist: [] })
+  await api('PATCH', '/api/ajustes?confirma=1', { agentEnabled: false, agentPauseMinutes: null, allowlist: [] })
   assert.deepEqual([config.agentEnabled, config.agentPauseMinutes, config.allowlist, (await ajuste('agentPauseMinutes')).origem], [false, 30, [], 'padrao'])
+})
+
+test('painel dados: afrouxar uma trava pede confirmação e não grava nada sem ela; apertar vale na hora', async (t) => {
+  const { api, ajuste, store } = await openData(t)
+  const patch = async (data: object, query = '') => (await api('PATCH', `/api/ajustes${query}`, data)) as [number, { erro: string; confirmar: string[] }]
+  const asks = async (data: object, confirmar: string[], query = '') => {
+    const before = store.settingsLike('cfg:')
+    const [status, body] = await patch(data, query)
+    const erro = confirmar.map((c) => `${SETTINGS[c as 'allowlist'].rotulo}: ${SETTINGS[c as 'allowlist'].risco}`).join('\n')
+    assert.deepEqual([status, body], [409, { erro, confirmar }], JSON.stringify(data))
+    assert.deepEqual(store.settingsLike('cfg:'), before, 'nada foi gravado')
+  }
+  const goes = async (data: object, query = '') => assert.equal((await patch(data, query))[0], 200, JSON.stringify(data))
+
+  for (const query of ['', '?confirma=0', '?confirma=true', '?confirma=']) await asks({ agentPerDay: 300 }, ['agentPerDay'], query)
+  assert.equal((await ajuste('agentPerDay')).valor, 200)
+  await goes({ agentPerDay: 300 }, '?confirma=1')
+  assert.equal((await ajuste('agentPerDay')).valor, 300)
+  await goes({ agentPerDay: 300 }) // o mesmo valor
+  await goes({ agentPerDay: null }) // o padrão, 200, é mais apertado
+  await goes({ agentPerDay: 50 })
+  await asks({ agentPerDay: null }, ['agentPerDay'])
+  await goes({ agentModel: 'claude-x' }, '?confirma=1') // confirmar o que não afrouxa não muda nada
+
+  await asks({ allowlist: ['5511900000001'] }, ['allowlist'])
+  await goes({ allowlist: ['5511900000001', '5511900000002'] }, '?confirma=1')
+  await goes({ allowlist: ['5511900000002@s.whatsapp.net', '5511900000001'] }) // os mesmos números, escritos de outro jeito
+  await goes({ allowlist: ['5511900000001'] })
+  await asks({ allowlist: [] }, ['allowlist'])
+  await asks({ allowlist: null }, ['allowlist'])
+
+  // Uma chave que afrouxa segura o pedido inteiro.
+  await asks({ agentModel: 'claude-y', maxPerMinute: 9 }, ['maxPerMinute'])
+  await asks({ maxPerMinute: 9, agentModel: 'claude-y', agentEnabled: true }, ['maxPerMinute', 'agentEnabled'])
+  // Valor inválido continua 400, mesmo ao lado de uma que afrouxa.
+  assert.equal((await patch({ maxPerMinute: 9, agentPauseMinutes: 0 }))[0], 400)
+})
+
+test('painel dados: trocar o servidor de voz pede confirmação sem repetir usuário nem senha, e a recusa vem antes', async (t) => {
+  const { api, raw, store } = await openData(t)
+  const patch = (data: object, query = '') => api('PATCH', `/api/ajustes${query}`, data)
+  const [status, { confirmar }] = await patch({ ttsUrl: 'http://dono:SENHA@voz.casa/v2' })
+  assert.deepEqual([status, confirmar, store.setting('cfg:ttsUrl')], [409, ['ttsUrl'], undefined])
+  assert.equal((await patch({ ttsUrl: 'http://dono:SENHA@voz.casa/v2' }, '?confirma=1'))[0], 200)
+  assert.equal((await patch({ ttsUrl: 'http://voz.casa/v2' }))[0], 200, 'o endereço mostrado é o mesmo')
+  assert.ok(!raw.join().includes('SENHA') && !raw.join().includes('dono:'))
+  writeSetting(store, 'ttsApiKey', 'chave-velha')
+  for (const query of ['', '?confirma=1']) {
+    const [recusa, { erro }] = await patch({ ttsUrl: 'http://outra.casa', maxPerMinute: 9 }, query)
+    assert.deepEqual([recusa, /chave guardada seria enviada/.test(erro)], [400, true], erro)
+  }
+  assert.deepEqual([store.setting('cfg:ttsUrl'), store.setting('cfg:maxPerMinute')], ['http://voz.casa/v2', undefined])
+})
+
+test('painel dados: cada ajuste diz o padrão, a variável e o risco, sem padrão de segredo nem de caminho', async (t) => {
+  const { api, store } = await openData(t)
+  writeSetting(store, 'ttsVoice', '/dono/eu.ovsvoice')
+  type Item = { chave: keyof typeof SETTINGS; padrao: unknown; env: string | null; risco: string | null; segredo: boolean; caminho: boolean }
+  for (const a of (await api('GET', '/api/ajustes'))[1] as Item[]) {
+    const s: Setting<unknown> = SETTINGS[a.chave]
+    assert.deepEqual([a.padrao, a.env, a.risco], [a.segredo || a.caminho ? null : s.padrao, s.env ?? null, s.risco ?? null], a.chave)
+    if (['whisperModel', 'ttsVoice', 'ttsApiKey'].includes(a.chave)) assert.equal(a.padrao, null, a.chave)
+  }
+})
+
+test('painel dados: o nome do assistente é lido, trocado e volta à palavra padrão', async (t) => {
+  const { api, store } = await openData(t)
+  const padrao = config.agentWakeWord
+  assert.deepEqual(await api('GET', '/api/assistente'), [200, { nome: padrao, padrao }])
+  assert.deepEqual(await api('PUT', '/api/assistente', { nome: 'Júlia' }), [200, { nome: 'Júlia', padrao }])
+  assert.equal(assistantName(store), 'Júlia')
+  for (const [ruim, why] of [
+    [{ nome: 'duas palavras' }, /^Campo "nome": .*Uma palavra só, de 2 a 20 letras ou números/],
+    [{ nome: 'x' }, /Uma palavra só/],
+    [{ nome: 5 }, /^Campo "nome"/],
+    [{}, /^Campo "nome"/],
+    [{ nome: 'Ana', outro: 1 }, /não aceita/],
+  ] as const) {
+    const [status, { erro }] = await api('PUT', '/api/assistente', ruim)
+    assert.deepEqual([status, why.test(erro)], [400, true], erro)
+  }
+  assert.deepEqual((await api('GET', '/api/assistente'))[1].nome, 'Júlia', 'pedido recusado não muda o nome')
+  for (const vazio of ['', null]) {
+    store.setSetting('assistantName', 'Júlia')
+    assert.deepEqual(await api('PUT', '/api/assistente', { nome: vazio }), [200, { nome: padrao, padrao }])
+  }
 })
 
 test('painel dados: um ajuste inválido não grava nenhum, e o que só vale na subida diz onde muda', async (t) => {
@@ -4381,7 +4468,7 @@ test('painel dados: ajuste que é caminho de arquivo não muda nem aparece pelo 
 test('painel dados: trocar o servidor de voz pede a chave de novo, para a guardada não ir a outro servidor', async (t) => {
   const { api, store } = await openData(t)
   const saved = () => [store.setting('cfg:ttsUrl'), store.setting('cfg:ttsApiKey')]
-  await api('PATCH', '/api/ajustes', { ttsUrl: 'http://voz.casa:3900', ttsApiKey: 'chave-velha' })
+  await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://voz.casa:3900', ttsApiKey: 'chave-velha' })
   const before = saved()
   assert.deepEqual(before, ['http://voz.casa:3900', 'chave-velha'])
   for (const ttsUrl of ['http://evil.example:3900', 'https://voz.casa:3900', 'http://voz.casa:3901', 'http://voz.casa:3900@evil.example', 'não é endereço', '', null]) {
@@ -4389,10 +4476,10 @@ test('painel dados: trocar o servidor de voz pede a chave de novo, para a guarda
     assert.deepEqual([status, /chave guardada seria enviada/.test(erro)], [400, true], String(ttsUrl))
     assert.deepEqual(saved(), before)
   }
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://voz.casa:3900/v2' }))[0], 200, 'mesma origem')
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ttsApiKey: 'chave-nova' }))[0], 200)
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://voz.casa:3900/v2' }))[0], 200, 'mesma origem')
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://outra.casa', ttsApiKey: 'chave-nova' }))[0], 200)
   assert.deepEqual(saved(), ['http://outra.casa', 'chave-nova'])
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://terceira.casa', ttsApiKey: null }))[0], 200)
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://terceira.casa', ttsApiKey: null }))[0], 200)
   assert.deepEqual(saved(), ['http://terceira.casa', undefined])
   assert.equal(voiceServerRefusal(store, { ttsUrl: 'http://quarta.casa' }), undefined, 'sem chave guardada, o endereço muda livre')
 })
@@ -4413,12 +4500,12 @@ test('painel dados: com arquivo de voz em uso, o servidor de voz não troca, par
   await refused({})
   await refused({ ttsApiKey: 'chave-nova' })
   await refused({ ttsApiKey: null })
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://voz.casa/v2' }))[0], 200, 'mesma origem')
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://voz.casa/v2' }))[0], 200, 'mesma origem')
   assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ttsVoice: null }))[0], 400, 'a chave guardada ainda segura')
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ttsVoice: null, ttsApiKey: null }))[0], 200)
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://outra.casa', ttsVoice: null, ttsApiKey: null }))[0], 200)
   assert.deepEqual(saved(), ['http://outra.casa', undefined, undefined])
   writeSetting(store, 'ttsVoice', '/dono/eu.ovsvoice')
-  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://terceira.casa', ttsVoice: 'Minha Voz' }))[0], 200)
+  assert.equal((await api('PATCH', '/api/ajustes?confirma=1', { ttsUrl: 'http://terceira.casa', ttsVoice: 'Minha Voz' }))[0], 200)
 })
 
 test('painel dados: usuário e senha postos no endereço do servidor de voz não aparecem', async (t) => {
