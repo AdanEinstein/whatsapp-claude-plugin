@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
+import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
@@ -844,13 +845,13 @@ export function makeConfigChat(d: ConfigDeps) {
       if (asked) awaiting = undefined // uma pergunta, uma resposta
       const direct = asked ? await d.intercept?.(text, asked.token) : undefined
       const out = direct ?? (await d.ask(turns))
-      reply = (typeof out === 'string' ? out : out?.say)?.trim() || 'Não consegui responder agora.'
+      reply = (typeof out === 'string' ? out : out?.say)?.trim() || 'O modelo não devolveu resposta. Repita o pedido com outras palavras.'
       // O que o servidor tratou direto com o dono traz o nome de um grupo: o modelo fica só com o resumo.
       remember = typeof out === 'object' ? out.remember : direct !== undefined ? '(o servidor tratou com o dono a confirmação do destino)' : reply
       asks = typeof out === 'object' ? out.asks : undefined
     } catch (e) {
       logger.error(e)
-      reply = remember = 'Erro ao falar com o Claude; veja o log do servidor.'
+      reply = remember = `Não consegui: ${explainEngineError(e)}`
     }
     turns.push({ role: 'assistant', content: remember })
     turns = turns.slice(-MAX_TURNS)
@@ -1015,7 +1016,8 @@ const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta 
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
-- Antes de ligar um agente ou apagar um, diga o que vai fazer e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
+- Antes de ligar um agente, diga quem ele vai responder e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
+- Apagar não tem volta: antes de apagar um agente, diga qual é e espere o "sim" do dono, sempre, mesmo quando o pedido foi claro.
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
 - Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
 - Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Deixar contatos vazio faz o agente atender todo mundo: só faça isso se o dono pediu, e confirme antes.
@@ -1043,6 +1045,9 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>
   `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nVoz neste servidor: ${voice ? 'ligada' : 'desligada'}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
 
+/** Modelo e esforço do chat de configuração, próprios: configurar é mais difícil que atender. */
+export const assistantRun = () => ({ modelo: config.assistantModel || config.agentModel, esforco: config.assistantEffort })
+
 /** `ask` de produção: Claude com as tools acima, e só elas, com a chave em uso. */
 export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) => {
   // O que os agentes enviaram a pedido do dono nesta resposta. Uma conversa só, em fila: zera a cada pergunta.
@@ -1051,8 +1056,10 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
   return async (turns: Turn[]): Promise<string | Said | undefined> => {
     shown.length = 0
     try {
+      const { modelo, esforco } = assistantRun()
       const res = await anthropic().beta.messages.toolRunner({
-        model: config.agentModel,
+        model: modelo,
+        output_config: { effort: esforco },
         max_tokens: 16000,
         max_iterations: 8,
         system: systemPrompt(assistantName(store), avisos(store)),
@@ -1062,14 +1069,16 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
       if (res.stop_reason !== 'end_turn') {
         logger.warn({ stop: res.stop_reason }, 'chat de configuração: resposta incompleta ou recusada')
         // Mensagem que já saiu para um contato não pode sumir atrás de um "não consegui responder".
-        return shown.length ? withShown('Não consegui terminar a resposta, mas este envio saiu.', shown) : undefined
+        return shown.length
+          ? withShown('Não consegui terminar a resposta, mas este envio saiu.', shown)
+          : `O modelo parou antes de terminar (${res.stop_reason}). Confira com "lista o que tem" o que chegou a ser feito.`
       }
       const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
       return withShown(targets ? withTargetQuestion(store, reply) : reply, shown)
     } catch (e) {
       if (!shown.length) throw e
       logger.error(e)
-      return withShown('Erro ao falar com o Claude depois deste envio, que saiu; veja o log do servidor.', shown)
+      return withShown(`Erro ao falar com o Claude depois deste envio, que saiu. ${explainEngineError(e)}`, shown)
     }
   }
 }

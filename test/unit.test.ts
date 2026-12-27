@@ -10,11 +10,11 @@ import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
-import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
+import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
-import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
+import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { bindSettings, config, resolveDataDir } from '../src/config.ts'
@@ -858,7 +858,7 @@ test('config: comando velho é ignorado, erro do Claude vira aviso e o fusível 
 
   const broken = configHarness({ ask: async () => Promise.reject(new Error('API fora')) })
   await broken.say('agente lista')
-  assert.match(broken.sent[0]!.text, /^🤖 Erro/)
+  assert.equal(broken.sent[0]!.text, '🤖 Não consegui: Erro do motor: API fora')
 
   const loop = configHarness()
   for (let i = 0; i < 25; i++) await loop.say('agente oi')
@@ -3084,4 +3084,85 @@ test('cli: ajuste lista, muda e volta ao padrão, sem nunca mostrar segredo', ()
   assert.throws(() => adjust(s, ['ttsApiKey', 'segredo-é-este']), (e: Error) => !e.message.includes('este'))
   assert.throws(() => adjust(s, ['agentModel']), /Falta o valor/)
   s.close()
+})
+
+/** Liga os ajustes a um banco em memória só durante o teste. */
+function ajustesDeTeste(t: TestContext) {
+  const s = openStore(':memory:')
+  bindSettings((chave) => s.setting(`cfg:${chave}`))
+  t.after(() => {
+    bindSettings(undefined)
+    s.close()
+  })
+  return s
+}
+
+test('assistente: modelo e esforço próprios; sem modelo, vale o dos agentes', (t) => {
+  const s = ajustesDeTeste(t)
+  writeSetting(s, 'agentModel', 'dos-agentes')
+  assert.deepEqual(assistantRun(), { modelo: 'dos-agentes', esforco: 'low' })
+  writeSetting(s, 'assistantModel', 'do-assistente')
+  writeSetting(s, 'assistantEffort', 'high')
+  assert.deepEqual(assistantRun(), { modelo: 'do-assistente', esforco: 'high' })
+  assert.throws(() => writeSetting(s, 'assistantEffort', 'turbo'), /low, medium, high, xhigh ou max/)
+  writeSetting(s, 'assistantEffort', '')
+  assert.equal(assistantRun().esforco, 'low')
+  assert.deepEqual(seedFromEnv(s, { WHATSAPP_ASSISTANT_EFFORT: 'turbo' }), ['WHATSAPP_ASSISTANT_EFFORT'])
+})
+
+test('assistente: erro do motor chega ao dono com a causa, sem mandar ler o log', async () => {
+  const h = configHarness({ ask: async () => Promise.reject(Object.assign(new Error('401'), { status: 401 })) })
+  await h.say('agente lista')
+  assert.match(h.sent[0]!.text, /Não consegui: Chave da Claude API inválida/)
+  assert.doesNotMatch(h.sent[0]!.text, /\blog\b/)
+})
+
+test('assistente: motor sem resposta diz o que fazer', async () => {
+  const h = configHarness({ ask: async () => undefined })
+  await h.say('agente lista')
+  assert.equal(h.sent[0]!.text, '🤖 O modelo não devolveu resposta. Repita o pedido com outras palavras.')
+})
+
+test('assistente: apagar agente sempre pede o sim do dono', () => {
+  assert.match(chatPrompt('Bia'), /Apagar não tem volta: antes de apagar um agente, diga qual é e espere o "sim" do dono, sempre/)
+})
+
+test('assistente: no claude -p leva o modelo e o esforço dele, e saída fora do formato é dita ao dono', { skip: process.platform === 'win32' }, async (t) => {
+  const s = ajustesDeTeste(t)
+  writeSetting(s, 'assistantModel', 'do-assistente')
+  writeSetting(s, 'assistantEffort', 'high')
+  const dir = mkdtempSync(join(tmpdir(), 'claude-falso-'))
+  const bin = join(dir, 'claude')
+  const visto = join(dir, 'args.json')
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(visto)}, JSON.stringify(process.argv.slice(2)))
+process.stdin.resume().on('end', () => console.log(JSON.stringify({ structured_output: { nada: 1 } })))
+`,
+    { mode: 0o755 },
+  )
+  const antes = config.claudeBin
+  const mutavel = config as { claudeBin: string }
+  mutavel.claudeBin = bin
+  t.after(() => {
+    mutavel.claudeBin = antes
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const reply = await cliConfig(s)([{ role: 'user', content: 'lista' }])
+  assert.match(String(reply), /^O modelo respondeu fora do formato e nada foi alterado/)
+  const args = JSON.parse(readFileSync(visto, 'utf8')) as string[]
+  assert.deepEqual([args[args.indexOf('--model') + 1], args[args.indexOf('--effort') + 1]], ['do-assistente', 'high'])
+})
+
+test('assistente: na Claude API leva modelo e esforço, e a resposta interrompida diz o motivo', async (t) => {
+  const s = ajustesDeTeste(t)
+  writeSetting(s, 'anthropicApiKey', 'chave-de-teste')
+  writeSetting(s, 'assistantModel', 'do-assistente')
+  writeSetting(s, 'assistantEffort', 'medium')
+  const run = t.mock.method(anthropic().beta.messages, 'toolRunner', (async () => ({ stop_reason: 'max_tokens', content: [] })) as never)
+  const reply = await claudeConfig(s)([{ role: 'user', content: 'lista' }])
+  assert.equal(reply, 'O modelo parou antes de terminar (max_tokens). Confira com "lista o que tem" o que chegou a ser feito.')
+  const [body] = run.mock.calls[0]!.arguments as unknown as [{ model: string; output_config: unknown }]
+  assert.deepEqual([body.model, body.output_config], ['do-assistente', { effort: 'medium' }])
 })
