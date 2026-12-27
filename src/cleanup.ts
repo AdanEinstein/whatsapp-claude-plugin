@@ -38,7 +38,8 @@ export async function sweep(
 
 type Deps = {
   dataDir: string
-  retentionDays: number
+  /** Função = lida a cada faxina. */
+  retentionDays: number | (() => number)
   /** Apaga mensagens anteriores a `beforeSeconds`; devolve quantas. */
   pruneMessages: (beforeSeconds: number) => number
   /** Arquivos que o catálogo de imagens usa. */
@@ -46,7 +47,8 @@ type Deps = {
 }
 
 export async function cleanup(d: Deps): Promise<void> {
-  const messages = d.pruneMessages(Math.floor((Date.now() - d.retentionDays * DAY_MS) / 1000))
+  const days = typeof d.retentionDays === 'function' ? d.retentionDays() : d.retentionDays
+  const messages = d.pruneMessages(Math.floor((Date.now() - days * DAY_MS) / 1000))
   await trimLog(join(d.dataDir, 'sent.log'), 1024 * 1024)
   // Imagem deixada em media/ e nunca posta no catálogo (ou tirada dele) sai depois de um dia.
   const inCatalog = new Set(d.catalogFiles())
