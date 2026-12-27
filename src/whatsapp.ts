@@ -10,16 +10,28 @@ import { keepPhoto } from './photos.ts'
 import { loadImage } from './guard.ts'
 import type { GroupInfo, StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
+import { nextReconnect } from './reconnect.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
 
 const AUTH_DB = join(config.dataDir, 'auth.db')
-const RECONNECT_DELAY_MS = 3_000
 
 let sock: ReturnType<typeof makeWASocket> | undefined
 let status: Status = 'desconectado'
 let qr: string | undefined
 let lastError: string | undefined
+let attempts = 0 // reconexões seguidas que falharam; zera quando a conexão abre
+let retryTimer: NodeJS.Timeout | undefined
+let retryAt: number | undefined // quando é a próxima tentativa (ms)
+let halted: string | undefined // parado até o dono agir, com o motivo
+let downSince: number | undefined // desde quando está fora (ms)
+
+/** Cancela a tentativa agendada, se houver. */
+function cancelRetry(): void {
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  retryAt = undefined
+}
 
 // Credenciais em SQLite (node:sqlite embutido, sem dependência nativa). O arquivo guarda as
 // chaves da sessão: quem o lê assume a conta.
@@ -169,6 +181,10 @@ export async function connect(): Promise<void> {
       qr = undefined
       lastError = undefined
       status = 'conectado'
+      attempts = 0
+      halted = undefined
+      downSince = undefined
+      cancelRetry()
       writeFileSync(OWNER_FILE, String(process.pid)) // esta sessão é a ativa agora
       void syncContactsOnce(s)
       void rm(join(config.dataDir, 'qr.png'), { force: true }) // QR já usado não fica em disco
@@ -180,7 +196,12 @@ export async function connect(): Promise<void> {
       qr = undefined
       sock = undefined
       status = 'desconectado'
-      lastError = `conexão fechada (código ${code})`
+      downSince ??= Date.now()
+      const next = nextReconnect(code, attempts)
+      lastError = next.motivo
+      // O 440 não para: o laço de `startConnection` retoma quando nenhuma outra sessão estiver com a conexão.
+      // Marcado antes dos `await` abaixo, para o laço não entrar no meio com a credencial velha.
+      if ('parar' in next && paired && code !== DisconnectReason.connectionReplaced) halted = next.motivo
       if (code === DisconnectReason.loggedOut) {
         // Sessão revogada: apaga as credenciais; o próximo login exige novo QR.
         auth.close()
@@ -188,8 +209,16 @@ export async function connect(): Promise<void> {
         auth = await openAuth()
       } else if (code === DisconnectReason.restartRequired) {
         void reconnect() // esperado logo após parear
-      } else if (paired && code !== DisconnectReason.connectionReplaced) {
-        setTimeout(reconnect, RECONNECT_DELAY_MS)
+      } else if (paired && 'em' in next) {
+        cancelRetry() // um pedido de QR pode ter conectado com uma tentativa ainda agendada
+        halted = undefined
+        attempts++
+        retryAt = Date.now() + next.em
+        retryTimer = setTimeout(() => {
+          cancelRetry()
+          // A espera chega a 5 minutos: outra sessão pode ter assumido nesse meio-tempo.
+          if (!otherSessionActive()) void reconnect()
+        }, next.em)
       }
       // Não pareado (QR expirou): fica parado até um novo pedido de QR.
     }
@@ -219,7 +248,8 @@ export function otherSessionActive(): boolean {
  * a ativa fechou, para o atendente automático não ficar sem ninguém.
  */
 export function startConnection(): void {
-  const idle = () => status === 'desconectado' && hasSession() && !otherSessionActive()
+  // `retryTimer` e `halted`: o laço não fura a espera crescente nem a parada.
+  const idle = () => status === 'desconectado' && hasSession() && !otherSessionActive() && !retryTimer && !halted
   if (idle()) connect().catch((e) => logger.error(e))
   setInterval(() => {
     if (idle()) ensureConnected().catch((e) => logger.error(e))
@@ -236,9 +266,12 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
   const open = () => status === 'conectado' // função: `connect()` muda `status` por baixo do TypeScript
   if (open()) return true
   if (status === 'desconectado') {
+    cancelRetry() // o dono mandou tentar agora; antes de fechar as credenciais
     auth.close()
     auth = await openAuth()
     if (!hasSession()) return false // nunca pareado: só o QR resolve
+    halted = undefined
+    attempts = 0
     await connect()
   }
   const deadline = Date.now() + timeoutMs
@@ -246,7 +279,7 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
   return open()
 }
 
-export const getState = () => ({ status, qr, lastError, account: sock?.user?.id })
+export const getState = () => ({ status, qr, lastError, account: sock?.user?.id, downSince, retryAt, halted })
 
 // O que as tools desta sessão enviam (send_message, send_image). No chat do dono consigo mesmo isso não é o dono
 // digitando: sem esta marca, um envio aprovado para o próprio número seria lido como comando do chat de
