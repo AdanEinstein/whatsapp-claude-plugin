@@ -39,8 +39,10 @@ export const config = {
   /** Números com DDI ou JIDs, separados por vírgula. Vazia = nenhum envio pelas tools; o agente autônomo só é limitado quando ela está preenchida. */
   allowlist: (env.WHATSAPP_ALLOWLIST ?? '').split(','),
   maxPerMinute: positiveInt('WHATSAPP_MAX_PER_MINUTE', 5),
-  /** Definido = modo HTTP; ausente = stdio. */
-  port: env.PORT ? positiveInt('PORT', 0) : undefined,
+  /** Modo antigo, um servidor por sessão do Claude: só com `--stdio` ou WHATSAPP_STDIO=1. */
+  stdio: process.argv.includes('--stdio') || env.WHATSAPP_STDIO === '1',
+  /** WHATSAPP_PORT ganha de PORT: PORT é nome comum no terminal de quem programa. */
+  port: env.WHATSAPP_PORT ? positiveInt('WHATSAPP_PORT', 0) : env.PORT ? positiveInt('PORT', 0) : 8377,
   host: env.HOST || '127.0.0.1',
   httpToken: env.WHATSAPP_MCP_TOKEN ?? '',
   /** Modo autônomo: só liga com WHATSAPP_AGENT=on. Qualquer outro valor = desligado. */

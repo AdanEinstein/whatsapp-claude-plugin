@@ -1,5 +1,5 @@
 // Ponto de entrada. Roda direto, sem build: `node src/server.ts` (Node >= 23.6).
-// Sem PORT: MCP por stdio (plugin local). Com PORT: MCP por HTTP (nuvem).
+// Padrão: um servidor só, MCP por HTTP. Com --stdio: o modo antigo, um servidor por sessão do Claude.
 import { existsSync } from 'node:fs'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from './config.ts'
@@ -18,7 +18,7 @@ import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, 
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
 
-if (config.port === undefined) {
+if (config.stdio) {
   await buildServer().connect(new StdioServerTransport())
 } else {
   startHttp({ port: config.port, host: config.host, token: config.httpToken, buildServer })

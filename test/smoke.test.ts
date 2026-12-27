@@ -53,7 +53,7 @@ test('stdio: tools, validação de entrada, recusas e QR real', async () => {
     await client.connect(
       new StdioClientTransport({
         command: process.execPath,
-        args: [SERVER],
+        args: [SERVER, '--stdio'],
         env: cleanEnv({ WHATSAPP_DATA_DIR: dir, ANTHROPIC_API_KEY: 'sk-segredo-de-teste', WHATSAPP_ALLOWLIST: ' 5511900000001 ,' }),
       }),
     )

@@ -63,7 +63,7 @@ export function buildServer(): McpServer {
       return text(
         JSON.stringify({
           versao: serverInfo.version,
-          modo: config.port === undefined ? 'plugin local (stdio)' : `24 horas (HTTP na porta ${config.port})`,
+          modo: config.stdio ? 'uma sessão (stdio)' : `servidor único (HTTP na porta ${config.port})`,
           pastaDeDados: config.dataDir,
           destinatariosPermitidos: items(config.allowlist),
           enviosPorMinuto: config.maxPerMinute,
