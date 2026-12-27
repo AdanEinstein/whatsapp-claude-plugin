@@ -26,7 +26,7 @@ if (config.stdio) {
   const painel = buildPainel(() => (server.address() as AddressInfo).port, bearerCheck(token))
   serve(server, { token, buildServer, onShutdown: () => process.exit(0), painel: painel.handle })
   logger.warn(`servidor no ar por HTTP na porta ${config.port}; dados em ${config.dataDir}`)
-  await start()
+  await start(painel)
 }
 
 async function claimPort(): Promise<Server> {

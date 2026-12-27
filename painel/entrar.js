@@ -2,7 +2,7 @@
 const show = (text) => {
   document.getElementById('situacao').textContent = text
 }
-const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel".'
+const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel"; ou escreva "agente, painel" no seu chat com você mesmo.'
 const refused = new URLSearchParams(location.search).get('entrada') === 'invalida'
 
 try {

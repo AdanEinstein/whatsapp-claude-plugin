@@ -1,6 +1,6 @@
 // Testes de unidade: sem rede externa (só loopback, 127.0.0.1) e sem disco, fora pastas temporárias. `npm test`.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
-import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
+import { hideAccessCode, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
@@ -23,7 +23,7 @@ import { anthropic } from '../src/llm.ts'
 import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
 import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
-import { makePainel, readJson, requestAccessLink, type PainelState } from '../src/painel.ts'
+import { answerPanelAsk, COMO_ENTRAR, isPanelAsk, makePainel, readJson, requestAccessLink, type PainelState } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
@@ -3118,7 +3118,7 @@ const BEARER = 't'.repeat(64)
 type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
 
 /** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
-async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string } = {}) {
+async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string); dir?: string } = {}) {
   const store = openStore(':memory:')
   const server = await openPort(0, '127.0.0.1')
   const { port } = server.address() as AddressInfo
@@ -3126,7 +3126,7 @@ async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string }
   const painel = makePainel({
     dir: o.dir ?? join(import.meta.dirname, '..', 'painel'),
     port: () => port,
-    publicUrl: () => o.publicUrl ?? '',
+    publicUrl: () => (typeof o.publicUrl === 'function' ? o.publicUrl() : (o.publicUrl ?? '')),
     bearerOk: bearerCheck(BEARER),
     sessions: { add: store.addPanelSession, touch: store.touchPanelSession, list: store.panelSessions, drop: store.dropPanelSession },
     state: () => world.state,
@@ -3462,6 +3462,232 @@ test('painel: readJson lê o corpo, e recusa o que passa do teto ou não é JSON
   assert.deepEqual(await post('{"a":"é"}'), [200, '{"a":"é"}'])
   assert.deepEqual(await post('"' + 'x'.repeat(30) + '"'), [413, 'Conteúdo grande demais.'])
   assert.equal((await post('{'))[0], 400)
+})
+
+const PUBLIC = 'https://painel.exemplo.ts.net'
+const PUBLIC_HOST = 'painel.exemplo.ts.net'
+
+test('ajustes: endereço público do painel só com https, sem caminho, senha nem host desta máquina', () => {
+  const s = openStore(':memory:')
+  for (const good of [PUBLIC, `${PUBLIC}/`, `  ${PUBLIC} `]) {
+    writeSetting(s, 'painelUrl', good)
+    assert.equal(readSetting(s, 'painelUrl'), PUBLIC, good)
+  }
+  writeSetting(s, 'painelUrl', `${PUBLIC}:8443/`)
+  assert.equal(readSetting(s, 'painelUrl'), `${PUBLIC}:8443`)
+  const bad = [
+    'http://painel.exemplo.ts.net', 'http://localhost:8377', 'https://usuario:senha@x.y', 'https://@x.y', 'https://x.y/caminho', 'https://x.y/?a=1', 'https://x.y?', 'https://x.y/#a',
+    'https://localhost', 'https://localhost.', 'https://a.localhost', 'https://127.0.0.1:8377', 'https://2130706433', 'https://[::1]', 'https://0.0.0.0', 'painel', 'javascript:x', 'data:text/html,x',
+  ]
+  for (const url of bad) assert.throws(() => writeSetting(s, 'painelUrl', url), (e: Error) => /ndereço público do painel/.test(e.message) && !e.message.includes('senha@'), url)
+  assert.throws(() => writeSetting(s, 'painelUrl', bad[0]!), /precisa ser https.*continua em 127\.0\.0\.1/)
+  assert.equal(readSetting(s, 'painelUrl'), `${PUBLIC}:8443`, 'o recusado não foi gravado')
+  assert.deepEqual(seedFromEnv(s, { WHATSAPP_PAINEL_URL: 'http://x.y' }), ['WHATSAPP_PAINEL_URL'])
+  assert.equal(readSetting(s, 'painelUrl'), `${PUBLIC}:8443`)
+  s.setSetting('cfg:painelUrl', 'http://x.y') // gravado por uma versão sem a conferência
+  assert.equal(readSetting(s, 'painelUrl'), '')
+  writeSetting(s, 'painelUrl', '')
+  assert.equal(readSetting(s, 'painelUrl'), '')
+  s.close()
+})
+
+test('painel de fora: o Host público passa pela conferência, com Secure e HSTS; outro Host leva 421', async (t) => {
+  const { ask, enter, port } = await openPanel(t, { publicUrl: PUBLIC })
+  assert.equal((await ask('/api/estado', { host: PUBLIC_HOST })).status, 401)
+  const other = await ask('/api/estado', { host: 'outro.exemplo' })
+  assert.deepEqual([other.status, other.headers['strict-transport-security']], [421, undefined])
+  const open = (await enter({ host: PUBLIC_HOST })).reply
+  assert.match(open.headers['set-cookie']![0]!, /; Secure$/)
+  assert.equal(open.headers['strict-transport-security'], 'max-age=15552000')
+  assert.equal((await ask('/', { host: PUBLIC_HOST })).headers['strict-transport-security'], 'max-age=15552000')
+  const local = (await enter({ host: `127.0.0.1:${port}` })).reply
+  assert.doesNotMatch(local.headers['set-cookie']![0]!, /Secure/)
+  assert.equal(local.headers['strict-transport-security'], undefined)
+})
+
+test('painel de fora: 5 tentativas de entrada por minuto; a entrada local tem a conta dela', async (t) => {
+  const { ask, painel, world } = await openPanel(t, { publicUrl: PUBLIC })
+  const host = PUBLIC_HOST
+  for (let i = 0; i < 5; i++) assert.equal((await ask('/entrar?c=errado', { host })).status, 302)
+  const code = painel.mint()
+  assert.equal((await ask(`/entrar?c=${code}`, { host })).status, 429)
+  for (let i = 0; i < 6; i++) assert.equal((await ask('/entrar?c=errado')).status, 302, 'local')
+  world.now += 60_000
+  assert.equal((await ask(`/entrar?c=${code}`, { host })).headers.location, '/', 'o código recusado pelo limite não foi gasto')
+})
+
+test('painel de fora: Origin pública vale, outra não; cabeçalho de proxy forjado não muda nada', async (t) => {
+  const { ask, enter } = await openPanel(t, { publicUrl: PUBLIC })
+  const { cookie } = await enter({ host: PUBLIC_HOST })
+  const sair = (origin: string) => ask('/api/sair', { host: PUBLIC_HOST, cookie, origin, 'x-painel': '1' }, 'POST').then((r) => r.status)
+  assert.equal(await sair('https://outro.exemplo'), 403)
+  assert.equal(await sair(PUBLIC), 200)
+  const forged = (await enter({ 'x-forwarded-proto': 'https', 'x-forwarded-host': PUBLIC_HOST })).reply
+  assert.doesNotMatch(forged.headers['set-cookie']![0]!, /Secure/)
+  assert.equal(forged.headers['strict-transport-security'], undefined)
+  assert.equal((await ask('/', { host: 'outro.exemplo', 'x-forwarded-host': PUBLIC_HOST })).status, 421)
+})
+
+test('painel de fora: endereço público mudado vale na requisição seguinte', async (t) => {
+  let url = ''
+  const { ask, painel, origin } = await openPanel(t, { publicUrl: () => url })
+  const status = async () => (await ask('/', { host: PUBLIC_HOST })).status
+  assert.equal(await status(), 421)
+  assert.deepEqual([painel.accessLink().local, painel.accessLink().link.startsWith(`${origin}/entrar?c=`)], [true, true])
+  url = PUBLIC
+  assert.equal(await status(), 200)
+  assert.deepEqual([painel.accessLink().local, painel.accessLink().link.startsWith(`${PUBLIC}/entrar?c=`)], [false, true])
+  url = ''
+  assert.equal(await status(), 421)
+})
+
+test('painel: só o pedido inteiro, com a palavra de chamada, é pedido de link', () => {
+  const words = ['bia', 'agente']
+  for (const yes of ['agente, painel', 'Agente painel.', 'bia, abre o painel', '  AGENTE:  abre  o painel!', 'Agente, Painel?'])
+    assert.ok(isPanelAsk(yes, words), yes)
+  for (const no of ['agente, pausa o painel solar', 'painel', 'agentepainel', 'agente', 'agente, cria um painel de avisos', '🤖 agente, painel', 'caro agente, painel', 'ana, painel', 'agente, painel solar'])
+    assert.ok(!isPanelAsk(no, words), no)
+  assert.ok(isPanelAsk('José, painel', ['jose']))
+  assert.ok(isPanelAsk('c++ painel', ['c++']), 'a palavra é texto, não expressão')
+  assert.ok(!isPanelAsk('painel', ['']))
+})
+
+test('painel: o pedido velho não cria código; o novo leva o link, e a nota só quando ele é local', () => {
+  let minted = 0
+  const ask = (over: object = {}, text = 'agente, painel') =>
+    answerPanelAsk(text, 1_000_000, { wakeWords: ['agente'], accessLink: () => (minted++, { link: `${PUBLIC}/entrar?c=abc`, local: false }), now: 1_000_000, ...over })
+  assert.equal(ask({ now: 1_000_000 + 2 * 60_000 }), undefined)
+  assert.equal(ask({}, 'agente, oi'), undefined)
+  assert.equal(minted, 0)
+  assert.equal(ask({ now: 1_000_000 + 2 * 60_000 - 1 }), `Painel: ${PUBLIC}/entrar?c=abc\nVale por 10 minutos, uma vez só.`)
+  assert.equal(minted, 1)
+  assert.match(ask({ accessLink: () => ({ link: 'http://127.0.0.1:1/entrar?c=abc', local: true }) })!, /só abre nesta máquina\. Para abrir de fora de casa, configure/)
+  assert.match(ask({ accessLink: undefined })!, /não existe neste modo/)
+})
+
+test('painel: o código de entrada é gravado oculto, de qualquer remetente; outro texto fica intacto', () => {
+  const s = openStore(':memory:')
+  const chat = '5511900000001@s.whatsapp.net'
+  const code = 'abc_123-DEF'
+  const text = `abra ${PUBLIC}/entrar?c=${code} ou http://127.0.0.1:8377/entrar?c=${code}.`
+  const now = Math.floor(Date.now() / 1000)
+  s.save({ key: { remoteJid: chat, id: '1', fromMe: true }, messageTimestamp: now, message: { extendedTextMessage: { text } } } as WAMessage, false)
+  s.save({ key: { remoteJid: chat, id: '2', fromMe: false }, messageTimestamp: now, message: { imageMessage: { caption: text } } } as WAMessage, true)
+  s.save({ key: { remoteJid: chat, id: '3', fromMe: false }, messageTimestamp: now, message: { ephemeralMessage: { message: { conversation: text } } } } as WAMessage, true)
+  const unread = s.unreadChats()
+  assert.equal(unread.length, 1)
+  assert.match(unread[0]!.ultima, /\[oculto\]/)
+  for (const seen of [unread, s.peek(chat, 20), s.read(chat, 20)]) assert.ok(!JSON.stringify(seen).includes(code))
+  assert.equal(s.peek(chat, 20)[0]!.texto, `abra ${PUBLIC}/entrar?c=[oculto] ou http://127.0.0.1:8377/entrar?c=[oculto].`)
+  for (const same of ['https://loja.exemplo/busca?c=abc123', 'https://x.y/entrar?codigo=abc', 'https://x.y/entrar?c=', 'posso entrar?c=sim', 'https://x.y/reentrar?c=1'])
+    assert.equal(hideAccessCode(same), same)
+  s.close()
+})
+
+test('painel: a página de entrada repete a frase de como entrar, e as tools não têm como criar link', () => {
+  const root = join(import.meta.dirname, '..')
+  assert.match(COMO_ENTRAR, /"agente, painel"/)
+  assert.ok(readFileSync(join(root, 'painel', 'entrar.js'), 'utf8').includes(COMO_ENTRAR))
+  assert.doesNotMatch(readFileSync(join(root, 'src', 'tools.ts'), 'utf8'), /mint|accessLink|entrar\?c=/)
+})
+
+/*
+ * O programa de verdade (app.ts, whatsapp.ts, banco e sent.log) com um Baileys falso no lugar do socket: nada sai
+ * para a rede. Processo à parte porque importar app.ts abre os bancos na pasta de dados.
+ */
+const FAKE_BAILEYS = (real: string) => `
+export * from ${JSON.stringify(real)}
+import { EventEmitter } from 'node:events'
+export const wire = { ev: new EventEmitter(), sent: [], echo: true, fail: '' }
+export const useSqliteAuthState = async () => ({ state: { creds: { me: { id: '5511900000001:1@s.whatsapp.net' } }, keys: { set: async () => {} } }, saveCreds() {}, close() {} })
+export default () => ({
+  ev: wire.ev, ws: new EventEmitter(), user: { id: '5511900000001:1@s.whatsapp.net', lid: '99:1@lid' },
+  authState: { creds: { me: {} }, keys: { set: async () => {} } }, resyncAppState: async () => {}, sendPresenceUpdate: async () => {},
+  async sendMessage(jid, content, o = {}) {
+    if (wire.fail) throw new Error('falhou ao enviar ' + content.text)
+    const m = { key: { remoteJid: jid, id: o.messageId ?? 'S' + wire.sent.length, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000), message: { extendedTextMessage: { text: content.text } } }
+    wire.sent.push(content.text)
+    if (wire.echo) wire.ev.emit('messages.upsert', { messages: [m], type: 'append' }) // o eco chega antes de o envio terminar
+    return m
+  },
+})`
+const RUN_APP = (app: string, whatsapp: string, fake: string, stdio: boolean) => `
+import { registerHooks } from 'node:module'
+registerHooks({ resolve: (name, ctx, next) => (name === 'baileys' ? { url: ${JSON.stringify(fake)}, shortCircuit: true } : next(name, ctx)) })
+const { wire } = await import(${JSON.stringify(fake)})
+const { start, buildPainel } = await import(${JSON.stringify(app)})
+const { store, sendText } = await import(${JSON.stringify(whatsapp)})
+const wait = () => new Promise((r) => setTimeout(r, 60))
+const painel = ${stdio ? 'undefined' : 'buildPainel(() => 18541, () => false)'}
+await start(painel)
+wire.ev.emit('connection.update', { connection: 'open' })
+await wait()
+const me = '5511900000001@s.whatsapp.net'
+let n = 0
+const say = async (over = {}, key = {}) => {
+  const before = wire.sent.length
+  wire.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: me, id: 'M' + n++, fromMe: true, ...key }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'agente, painel' }, ...over }], type: 'notify' })
+  await wait()
+  return wire.sent.slice(before)
+}
+const out = { own: await say(), lid: await say({}, { remoteJid: '99@lid' }) }
+out.old = await say({ messageTimestamp: Math.floor(Date.now() / 1000) - 121 })
+out.third = await say({}, { remoteJid: '5511900000002@s.whatsapp.net', fromMe: false })
+out.elsewhere = await say({}, { remoteJid: '5511900000002@s.whatsapp.net' })
+out.other = await say({ message: { conversation: 'agente, oi' } })
+out.reaction = await say({ message: { reactionMessage: { text: 'agente, painel' } } })
+const before = wire.sent.length
+await sendText(me, 'agente, painel') // como a tool send_message envia
+await wait()
+out.tool = wire.sent.slice(before + 1)
+// O mesmo link devolvido por um terceiro, e no histórico: os outros caminhos de gravação.
+const text = out.own[0]
+wire.ev.emit('messages.upsert', { messages: [{ key: { remoteJid: '5511900000002@s.whatsapp.net', id: 'T', fromMe: false }, messageTimestamp: 9e9, message: { conversation: text } }], type: 'notify' })
+wire.ev.emit('messaging-history.set', { messages: [{ key: { remoteJid: me, id: 'H', fromMe: true }, messageTimestamp: 9e9, message: { conversation: text } }], contacts: [] })
+await wait()
+wire.fail = 'x'
+await say()
+out.unread = store.unreadChats()
+out.read = [me, '99@lid', '5511900000002@s.whatsapp.net'].flatMap((c) => [...store.peek(c, 50), ...store.read(c, 50)])
+process.stdout.write('\\nSAIDA' + JSON.stringify(out), () => process.exit(0))
+`
+
+/** Roda o programa com o Baileys falso; devolve o que ele viu, o log em `trace` e o que ficou na pasta de dados. */
+function runApp(t: TestContext, env: Record<string, string>, stdio = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-painel-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const src = (file: string) => new URL(`../src/${file}`, import.meta.url).href
+  const fake = join(dir, 'baileys.mjs')
+  const main = join(dir, 'main.mjs')
+  const data = join(dir, 'dados')
+  writeFileSync(fake, FAKE_BAILEYS(import.meta.resolve('baileys')))
+  writeFileSync(main, RUN_APP(src('app.ts'), src('whatsapp.ts'), new URL(`file://${fake}`).href, stdio))
+  const run = spawnSync(process.execPath, [main], {
+    env: { PATH: process.env.PATH, HOME: dir, WHATSAPP_DATA_DIR: data, WHATSAPP_PORT: '18541', LOG_LEVEL: 'trace', ...env },
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  assert.equal(run.status, 0, run.stderr)
+  const files = ['messages.db', 'messages.db-wal', 'sent.log'].map((f) => join(data, f)).filter((f) => existsSync(f)).map((f) => readFileSync(f, 'latin1')).join('\n')
+  return { out: JSON.parse(run.stdout.split('SAIDA')[1]!), log: run.stdout.split('SAIDA')[0]! + run.stderr, files, sentLog: readFileSync(join(data, 'sent.log'), 'utf8') }
+}
+
+test('painel: "agente, painel" no chat do dono responde com o link, e o código não fica em banco, sent.log nem log', (t) => {
+  const { out, log, files, sentLog } = runApp(t, { WHATSAPP_PAINEL_URL: PUBLIC })
+  for (const [reply] of [out.own, out.lid]) assert.match(reply, new RegExp(`^🤖 Painel: ${PUBLIC}/entrar\\?c=[0-9a-f]{64}\nVale por 10 minutos, uma vez só\\.$`))
+  for (const quiet of ['old', 'third', 'elsewhere', 'other', 'reaction', 'tool']) assert.deepEqual(out[quiet], [], quiet)
+  const codes = [out.own[0], out.lid[0]].map((text: string) => /c=([0-9a-f]{64})/.exec(text)![1]!)
+  for (const place of [JSON.stringify([out.unread, out.read]), log, files, sentLog]) for (const code of codes) assert.ok(!place.includes(code))
+  assert.ok(!/entrar\?c=[0-9a-f]/.test(log + files), 'nem o código do envio que falhou')
+  assert.match(log, /link do painel não enviado: .*\[oculto\]/)
+  assert.match(sentLog, /entrar\?c=\[oculto\]/)
+  assert.match(JSON.stringify(out.unread), /\[oculto\]/)
+  assert.equal(out.read.filter((m: StoredMessage) => m.texto.includes('[oculto]')).length, 8, 'eco, LID, terceiro e histórico, cada um lido por peek e read')
+})
+
+test('painel: sem endereço público o pedido leva a nota; em --stdio, diz que não há painel', (t) => {
+  assert.match(runApp(t, {}).out.own[0], /^🤖 Painel: http:\/\/127\.0\.0\.1:18541\/entrar\?c=[0-9a-f]{64}\n.*\nEste endereço só abre nesta máquina\./)
+  assert.match(runApp(t, {}, true).out.own[0], /^🤖 O painel não existe neste modo/)
 })
 
 // Tempos de cada etapa da resposta: o relógio do harness só anda quando o teste manda.

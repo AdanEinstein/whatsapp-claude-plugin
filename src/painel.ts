@@ -16,9 +16,10 @@ const SESSION_MS = 30 * 24 * 60 * 60_000
 const TICK_MS = 1_000
 const PING_TICKS = 25
 const JSON_BYTES = 64 * 1024
+const ASK_MS = 2 * 60_000 // pedido reentregue depois de uma queda não cria código
 
 /** O link de entrada nunca sai por uma tool: elas só dizem isto. */
-export const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel".'
+export const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel"; ou escreva "agente, painel" no seu chat com você mesmo.'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -36,6 +37,34 @@ const secret = () => randomBytes(32).toString('hex')
 /** `host:porta` como o navegador o escreve: a porta padrão do esquema fica de fora. */
 const localBase = (name: string, port: number) => new URL(`http://${name}:${port}`)
 
+/** Sem acento e em minúsculas. */
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** O dono está pedindo o link do painel? Só o pedido inteiro conta: "agente, pausa o painel solar" é assunto do assistente. */
+export function isPanelAsk(text: string, wakeWords: string[]): boolean {
+  const said = plain(text).trim()
+  return wakeWords.some((w) => {
+    const word = plain(w)
+    return !!word && said.startsWith(word) && /^[\s,:;.!-]+(abre o )?painel[\s.,;:!?…]*$/.test(said.slice(word.length).replace(/\s+/g, ' '))
+  })
+}
+
+/**
+ * A resposta ao pedido do link no chat do dono consigo mesmo; `undefined`: não era o pedido, ou ele é velho.
+ * `ts`: horário da mensagem no WhatsApp (ms). Sem `accessLink` não há painel (modo --stdio).
+ */
+export function answerPanelAsk(
+  text: string,
+  ts: number,
+  d: { wakeWords: string[]; accessLink?: () => { link: string; local: boolean }; now?: number },
+): string | undefined {
+  if (!isPanelAsk(text, d.wakeWords) || (d.now ?? Date.now()) - ts >= ASK_MS) return undefined
+  if (!d.accessLink) return 'O painel não existe neste modo: o servidor está rodando só para uma sessão do Claude (--stdio).'
+  const { link, local } = d.accessLink()
+  const note = local ? '\nEste endereço só abre nesta máquina. Para abrir de fora de casa, configure o endereço público do painel.' : ''
+  return `Painel: ${link}\nVale por 10 minutos, uma vez só.${note}`
+}
+
 export type PainelState = {
   status: string
   qr?: string
@@ -52,7 +81,7 @@ export type PainelDeps = {
   dir: string
   /** Porta em que o servidor escuta de fato: entra na lista de hosts permitidos. */
   port: () => number
-  /** Ajuste painelUrl; vazio = só local. */
+  /** Ajuste painelUrl; vazio = só local. Lido a cada requisição: mudou, vale na seguinte. */
   publicUrl: () => string
   /** Confere o Bearer do MCP (para POST /acesso). */
   bearerOk: (authorization: string) => boolean
@@ -129,13 +158,21 @@ const event = (type: string, data: unknown): string => `event: ${type}\ndata: ${
 export function makePainel(d: PainelDeps) {
   const now = d.now ?? Date.now
   const codes = new Map<string, number>() // hash do código → quando nasceu, na ordem de criação
-  const entries = makeRateLimit(30, 60_000, now)
+  const localEntries = makeRateLimit(30, 60_000, now)
+  // Global, não por endereço de origem: atrás da VPN ou do túnel todo pedido chega de 127.0.0.1.
+  const publicEntries = makeRateLimit(5, 60_000, now)
   const streams = new Set<ServerResponse>()
 
   const publicBase = (): URL | undefined => {
     const url = URL.parse(d.publicUrl())
-    // Só http e https: a origem de qualquer outro esquema é o texto "null", que um iframe isolado também manda.
-    return url && /^https?:$/.test(url.protocol) ? url : undefined
+    // Só https: é o que deixa deduzir o esquema pelo Host. E a origem de esquema que não é da web é o texto "null",
+    // que um iframe isolado também manda.
+    return url?.protocol === 'https:' ? url : undefined
+  }
+  /** Chegou pelo endereço público? Só o Host responde: cabeçalho de proxy, qualquer programa da máquina forja. */
+  const viaPublic = (req: IncomingMessage): boolean => {
+    const open = publicBase()
+    return !!open && req.headers.host?.toLowerCase() === open.host
   }
   const bases = (): URL[] => {
     const open = publicBase()
@@ -151,6 +188,14 @@ export function makePainel(d: PainelDeps) {
     const code = secret()
     codes.set(sha256(code), now())
     return code
+  }
+
+  const linkOn = (base: URL): string => `${base.origin}/entrar?c=${mint()}`
+
+  /** Link novo para o dono, no endereço público se houver um. `local`: só abre nesta máquina. Nenhuma tool chama. */
+  function accessLink(): { link: string; local: boolean } {
+    const open = publicBase()
+    return { link: linkOn(open ?? localBase('127.0.0.1', d.port())), local: !open }
   }
 
   function redeem(code: string): boolean {
@@ -231,11 +276,8 @@ export function makePainel(d: PainelDeps) {
     for (const res of streams) if (!res.writableEnded) res.write(event(type, data))
   }
 
-  const cookie = (req: IncomingMessage, value: string, maxAge: number): string => {
-    const open = publicBase()
-    const secure = open?.protocol === 'https:' && req.headers.host?.toLowerCase() === open.host
-    return `painel=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
-  }
+  const cookie = (req: IncomingMessage, value: string, maxAge: number): string =>
+    `painel=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${viaPublic(req) ? '; Secure' : ''}`
 
   // Rota nova de /api/* entra nesta lista. Host, origem e sessão já foram conferidos quando `run` é chamada.
   // Rota GET nunca muda estado: `Origin` e `x-painel` só são conferidos fora de GET e HEAD, e o SameSite do cookie
@@ -307,13 +349,13 @@ export function makePainel(d: PainelDeps) {
       res.setHeader('WWW-Authenticate', 'Bearer')
       throw new HttpError(401, 'Token ausente ou inválido.')
     }
-    sendJson(res, 200, { link: `${localBase('127.0.0.1', d.port()).origin}/entrar?c=${mint()}` })
+    sendJson(res, 200, { link: linkOn(localBase('127.0.0.1', d.port())) })
   }
 
   /** `GET /entrar`: sem `Origin`, porque o clique vem de fora do site. Protegem o código de uso único, o limite e o `Host`. */
   function enter(req: IncomingMessage, res: ServerResponse, query: string): void {
     if (req.method !== 'GET') return wrongMethod(res, 'GET')
-    if (!entries()) throw new HttpError(429, 'Muitas tentativas de entrada. Espere um minuto.')
+    if (!(viaPublic(req) ? publicEntries : localEntries)()) throw new HttpError(429, 'Muitas tentativas de entrada. Espere um minuto.')
     if (!redeem(new URLSearchParams(query).get('c') ?? '')) return void res.writeHead(302, { Location: '/?entrada=invalida' }).end()
     const id = secret()
     // Texto de quem pede: uma linha só e curto. Só é mostrado, nunca interpretado.
@@ -353,6 +395,7 @@ export function makePainel(d: PainelDeps) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     if (isApi || isEntry) res.setHeader('Cache-Control', 'no-store')
+    if (viaPublic(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000')
     try {
       // Contra DNS rebinding: um nome de fora apontado para esta máquina chega com o nome de fora no Host.
       const host = req.headers.host?.toLowerCase()
@@ -374,5 +417,5 @@ export function makePainel(d: PainelDeps) {
     return true
   }
 
-  return { handle, mint, publish }
+  return { handle, mint, accessLink, publish }
 }
