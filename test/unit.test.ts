@@ -24,7 +24,7 @@ import { bindSettings, config, resolveDataDir } from '../src/config.ts'
 import { anthropic } from '../src/llm.ts'
 import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
-import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
+import { ASSISTANT_PATH, bearerCheck, openAssistantSession, openPort, serve, startHttp } from '../src/http.ts'
 import { makePainel, readJson, requestAccessLink, type PainelState } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
@@ -3714,5 +3714,71 @@ test('assistente com tools: o texto que o agente escreveu não volta ao modelo, 
   const tool = configTools(s, undefined, undefined, { wire, show: (text) => void shown.push(text) }).find((x) => x.name === 'enviar_pelo_agente')!
   assert.doesNotMatch(await tool.run({ contato: 'João', agente: '', pedido: 'oi' }), /texto-secreto/)
   assert.match(shown.join(), /texto-secreto/)
+  s.close()
+})
+
+const INITIALIZE = JSON.stringify({
+  jsonrpc: '2.0', id: 1, method: 'initialize',
+  params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'teste', version: '1' } },
+})
+const knock = (origin: string, path: string, token = '', method = 'POST', extra: Record<string, string> = {}) =>
+  fetch(origin + path, {
+    method,
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token && { authorization: `Bearer ${token}` }), ...extra },
+    ...(method === 'POST' && { body: INITIALIZE }),
+  }).then(async (r) => (await r.text(), r.status))
+
+test('assistente com tools: o endereço só abre com o token daquela execução, e fecha com ela', async (t) => {
+  const { origin } = await openPanel(t)
+  const s = openStore(':memory:')
+  t.after(() => s.close())
+  assert.equal(await knock(origin, ASSISTANT_PATH), 401, 'sem execução em andamento, nada abre')
+  const um = openAssistantSession(() => assistantMcp(configTools(s)))
+  const outro = openAssistantSession(() => assistantMcp(configTools(s)))
+  t.after(() => (um.close(), outro.close()))
+  assert.match(um.token, /^[0-9a-f]{64}$/)
+  assert.notEqual(um.token, outro.token)
+  assert.equal(await knock(origin, ASSISTANT_PATH), 401)
+  assert.equal(await knock(origin, ASSISTANT_PATH, BEARER), 401, 'o token do /mcp não vale aqui')
+  assert.equal(um.used(), false, 'recusa não conta como uso')
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token), 200)
+  assert.deepEqual([um.used(), outro.used()], [true, false])
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token, 'GET'), 405)
+  um.close()
+  assert.equal(await knock(origin, ASSISTANT_PATH, um.token), 401)
+  assert.equal(await knock(origin, ASSISTANT_PATH, outro.token), 200, 'fechar uma execução não fecha a outra')
+})
+
+test('assistente com tools: o token da execução não abre /mcp, /desligar, /acesso nem /api', async (t) => {
+  const { origin } = await openPanel(t)
+  const session = openAssistantSession(() => assert.fail('não devia montar as ações'))
+  t.after(() => session.close())
+  // Com tudo o mais que o painel exige, para a recusa ser mesmo pelo token; nem no lugar do cookie ele serve.
+  const own = { origin, 'x-painel': '1', cookie: `painel=${session.token}` }
+  for (const path of ['/mcp', '/desligar', '/acesso', '/api/sair', '/api/conexao/parear']) assert.equal(await knock(origin, path, session.token, 'POST', own), 401, path)
+  for (const path of ['/api/estado', '/api/eventos', '/api/acessos']) assert.equal(await knock(origin, path, session.token, 'GET', own), 401, path)
+  assert.equal(await knock(origin, `${ASSISTANT_PATH}?token=${session.token}`), 404, 'token em URL não serve')
+})
+
+test('assistente com tools: conexão de fora da máquina leva 403, mesmo com o token', async (t) => {
+  const server = await openPort(0, '127.0.0.1')
+  serve(server, { token: BEARER, buildServer: noMcp })
+  t.after(() => closeServer(server))
+  const session = openAssistantSession(() => assert.fail('não devia montar as ações'))
+  t.after(() => session.close())
+  server.prependListener('request', (req) => Object.defineProperty(req.socket, 'remoteAddress', { value: '192.168.0.9' }))
+  assert.equal(await knock(baseUrl(server), ASSISTANT_PATH, session.token), 403)
+})
+
+test('assistente com tools: execução esquecida aberta fecha sozinha em 6 minutos', async (t) => {
+  const { origin } = await openPanel(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const s = openStore(':memory:')
+  const session = openAssistantSession(() => assistantMcp(configTools(s)))
+  t.mock.timers.tick(5 * 60_000)
+  assert.equal(await knock(origin, ASSISTANT_PATH, session.token), 200)
+  t.mock.timers.tick(60_000)
+  assert.equal(await knock(origin, ASSISTANT_PATH, session.token), 401)
+  t.mock.timers.reset()
   s.close()
 })
