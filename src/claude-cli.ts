@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
 import {
+  addAviso,
+  agentPatchShape,
   agentShape,
   agentWarnings,
   approvedTargets,
@@ -16,7 +18,9 @@ import {
   findShape,
   findTarget,
   hasPendingTarget,
+  newAvisoShape,
   publishStatus,
+  removeAviso,
   removeStatus,
   revokeTargetByName,
   saveAgent,
@@ -27,6 +31,7 @@ import {
   statuses,
   statusShape,
   systemPrompt,
+  updateAgent,
   withShown,
   withTargetQuestion,
   type AgentStore,
@@ -230,8 +235,11 @@ export async function cliReply(
 const configOutput = z.object({
   resposta: z.string().describe('O que dizer ao dono'),
   salvar: z.array(z.object(agentShape)).default([]).describe('Agentes a criar ou substituir por inteiro'),
+  alterar: z.array(z.object(agentPatchShape)).default([]).describe('Mudanças em agentes que já existem: o nome e só os campos que mudam'),
   apagar: z.array(z.string()).default([]).describe('Nomes de agentes a apagar'),
-  avisos: avisosShape.nullable().default(null).describe('Lista completa de avisos e lembranças, só quando mudar; null = não mexer, [] = apagar todos'),
+  avisos: avisosShape.nullable().default(null).describe('Lista completa de avisos e lembranças, só para apagar todos ([]); null = não mexer'),
+  avisos_guardar: z.array(newAvisoShape).max(5).default([]).describe('Avisos a acrescentar'),
+  avisos_tirar: z.array(z.string()).default([]).describe('Ids de avisos a tirar'),
   nome_assistente: assistantNameShape.nullable().default(null).describe('Seu novo nome, só se o dono pediu para trocar'),
   status_publicar: z.object(statusShape).nullable().default(null).describe('Status a publicar agora; null = nenhum'),
   status_apagar: z.array(z.string()).default([]).describe('Ids de Status a apagar'),
@@ -249,7 +257,7 @@ const configOutput = z.object({
 })
 
 const CLI_RULES = `
-Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar ou alterar, ponha o agente inteiro em "salvar"; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; no lugar de set_avisos, a lista completa em "avisos". As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as duas listas vazias.
+Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>. Para criar um agente, ponha-o inteiro em "salvar"; para mudar um que já existe (no lugar de alterar_agente e de set_agent_active), ponha em "alterar" o nome e só os campos que mudam; para apagar, o nome em "apagar"; para trocar o seu próprio nome, "nome_assistente"; para acrescentar um aviso (no lugar de guardar_aviso), "avisos_guardar"; para tirar um (no lugar de tirar_aviso), o id em "avisos_tirar"; "avisos" (a lista inteira) só para apagar todos, com []. Para mudar um aviso, ponha o id em "avisos_tirar" e o item novo em "avisos_guardar", repetindo o expira e o para dele, a não ser que o dono tenha pedido para mudá-los. As ações são aplicadas logo depois da sua resposta: fale delas como feitas. Sem ação a executar, deixe as listas vazias.
 Status: os que estão no ar vêm em <status>. Para publicar, "status_publicar"; para apagar, os ids em "status_apagar".
 Destinos: no lugar de procurar_destino, ponha em "destino_procurar" o nome do grupo como o dono falou (ou "eu") e o nome do agente; no lugar de revogar_destino, os nomes em "destino_revogar". Os identificadores já liberados vêm em <destinos>. A busca é feita depois da sua resposta, e a pergunta de confirmação do servidor vai junto dela. Um agente novo e o destino dele podem ir na mesma resposta ("salvar" é aplicado antes).
 Escrever a um contato: no lugar da tool enviar_pelo_agente, ponha em "enviar_pelo_agente" o contato, o pedido e, se o dono disse, o agente. O envio é feito depois da sua resposta, e o resultado e o texto enviado vão junto dela: diga só que pediu ao agente; nunca que a mensagem já chegou, nem qual foi o texto.`
@@ -319,23 +327,40 @@ export function applyConfig(
     logger.warn({ issues: parsed.error.issues }, 'chat de configuração: saída inválida do claude -p')
     return undefined
   }
-  const { resposta, salvar, apagar, nome_assistente, avisos: notes, destino_procurar: add } = parsed.data
+  const { resposta, salvar, alterar, apagar, nome_assistente, avisos: notes, avisos_tirar, avisos_guardar, destino_procurar: add } = parsed.data
   const limits = given ?? serverLimits(store)
   if (nome_assistente) store.setSetting('assistantName', nome_assistente)
   // Aqui o modelo fala das ações como feitas: o que não vai funcionar segue junto, para o dono ver.
+  // O destino deste agente vai ser procurado e confirmado com o dono logo em seguida: só os avisos sobre
+  // destino ficam para depois (`applyTargets` os dá se a busca não achar nada).
+  // Relido do store: campo omitido vale o que já estava gravado.
+  const problems = (nome: string, sent?: Parameters<typeof agentWarnings>[0]): string[] => {
+    const saved = store.agents().find((x) => x.nome === nome) ?? sent
+    return saved ? agentWarnings(saved, limits, add?.agente === nome).map((w) => `Agente "${nome}": ${w}`) : []
+  }
   const warnings = salvar.flatMap((a) => {
-    // O destino deste agente vai ser procurado e confirmado com o dono logo em seguida: só os avisos sobre
-    // destino ficam para depois (`applyTargets` os dá se a busca não achar nada).
     saveAgent(store, a, limits)
-    // Relido do store: `silencioso` omitido vale o que já estava gravado.
-    const saved = store.agents().find((x) => x.nome === a.nome) ?? a
-    return agentWarnings(saved, limits, add?.agente === a.nome).map((w) => `Agente "${a.nome}": ${w}`)
+    return problems(a.nome, a)
   })
-  const missing = apagar.filter((nome) => !store.deleteAgent(nome))
+  const missing: string[] = []
+  for (const patch of alterar) {
+    if (updateAgent(store, patch, limits) === undefined) missing.push(patch.nome)
+    else warnings.push(...problems(patch.nome))
+  }
+  missing.push(...apagar.filter((nome) => !store.deleteAgent(nome)))
   const extra = [...warnings, ...(missing.length ? [`Não existe agente: ${missing.join(', ')}.`] : [])]
-  // Depois de "salvar" e "apagar": o aviso pode valer para um agente, ou um contato dele, criado nesta mesma resposta.
+  // Depois dos agentes: o aviso pode valer para um agente, ou um contato dele, criado nesta mesma resposta.
+  // O modelo já contou como feito: só o que não deu certo volta ao dono.
   const saved = notes === null ? '' : saveAvisos(store, notes, contact)
-  if (saved.includes(' Não guardei:')) extra.push(saved) // o modelo já contou como guardado: o dono precisa saber o que não foi
+  if (saved.includes(' Não guardei:')) extra.push(saved)
+  for (const id of avisos_tirar) {
+    const out = removeAviso(store, id)
+    if (out.startsWith('Não existe')) extra.push(out)
+  }
+  for (const item of avisos_guardar) {
+    const out = addAviso(store, item, contact)
+    if (!out.startsWith('Aviso guardado')) extra.push(out)
+  }
   return extra.length ? `${resposta}\n\n(${extra.join(' ')})` : resposta
 }
 

@@ -772,6 +772,11 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
+| `update_agent` | Muda só os campos informados de um agente que já existe. |
+| `delete_agent` | Apaga um agente de vez. |
+| `list_avisos` | Avisos e lembranças que os agentes conhecem. |
+| `add_aviso` | Acrescenta um aviso ou lembrança, sem mexer nos outros. |
+| `remove_aviso` | Tira um aviso ou lembrança pelo id. |
 
 ### Segurança
 
