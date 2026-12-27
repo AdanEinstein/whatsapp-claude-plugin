@@ -1,5 +1,5 @@
 // Cenários da casca, do Início, da conexão e do modo autônomo. Tudo inventado.
-import { CONTA, MINUTO, mostrarQr, type Cenarios, type Mundo } from '../painel-dev.ts'
+import { CONTA, MINUTO, mostrarQr, qrDeExemplo, type Cenarios, type Mundo } from '../painel-dev.ts'
 
 /** Agentes de exemplo: dois ligados e um desligado. */
 function comAgentes(m: Mundo): void {
@@ -17,7 +17,8 @@ export const cenarios: Cenarios = {
   // O servidor desiste depois de alguns QR sem leitura; a tela pede de novo.
   'qr-que-vence': (m) => {
     m.parear = async () => {
-      mostrarQr(m, 500)
+      m.estado = { status: 'conectando', paired: false }
+      m.depois(500, () => (m.estado = { status: 'aguardando_qr', paired: false, qr: qrDeExemplo(Date.now()) }))
       m.depois(4_000, () => (m.estado = { status: 'desconectado', paired: false, cause: 'queda', lastError: 'A conexão caiu ou demorou demais (código 408). Pode ser a internet desta máquina.', downSince: Date.now() }))
     }
     void m.parear()
