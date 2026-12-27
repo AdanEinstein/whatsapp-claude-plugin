@@ -21,6 +21,7 @@ import { config, resolveDataDir } from '../src/config.ts'
 import { serverInfo } from '../src/brand.ts'
 import { openPort, serve, startHttp } from '../src/http.ts'
 import { readOrCreateToken } from '../src/token.ts'
+import { decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
@@ -2840,4 +2841,36 @@ test('atividade: áudio respondido só com imagem não é contado como voz que f
   await h.settle()
   assert.deepEqual(h.outcomes(), ['respondida/'])
   assert.equal(h.log[0]!.detail, '')
+})
+
+test('cli: cada campo de userConfig do plugin tem para onde ir no servidor', () => {
+  const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')) as {
+    userConfig: Record<string, unknown>
+  }
+  const fields = Object.keys(manifest.userConfig).map((key) => `CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}`)
+  assert.deepEqual(Object.keys(PLUGIN_OPTIONS).sort(), fields.sort())
+})
+
+test('cli: ambiente do servidor leva pasta e porta sempre, e só as opções do plugin que existem', () => {
+  assert.deepEqual(serverEnv({ PATH: '/bin' }, '/dados', 18377), { PATH: '/bin', WHATSAPP_DATA_DIR: '/dados', WHATSAPP_PORT: '18377' })
+  const env = serverEnv(
+    { WHATSAPP_AGENT: 'on', WHATSAPP_ALLOWLIST: '551', CLAUDE_PLUGIN_OPTION_AGENTE: '', CLAUDE_PLUGIN_OPTION_VOZ: 'ana' },
+    '/dados',
+    8377,
+  )
+  assert.equal(env.WHATSAPP_AGENT, '') // campo vazio no plugin vale: desliga
+  assert.equal(env.WHATSAPP_TTS_VOICE, 'ana')
+  assert.equal(env.WHATSAPP_ALLOWLIST, '551') // opção ausente não mexe no que já havia
+  assert.ok(!('ANTHROPIC_API_KEY' in env))
+})
+
+test('cli: o que ligar faz diante de cada resposta de /health', () => {
+  const action = (status: number, version: string | null = null) => decide(readHealth({ status, version }))
+  assert.equal(decide(readHealth(undefined)), 'subir')
+  assert.equal(action(200, serverInfo.version), 'nada')
+  assert.equal(action(200, '0.0.1'), 'trocar')
+  assert.equal(action(200), 'não é nosso')
+  assert.equal(action(404), 'não é nosso')
+  // Entre abrir a porta e carregar o app o nosso servidor responde 503: não é programa alheio.
+  assert.equal(action(503), 'esperar')
 })
