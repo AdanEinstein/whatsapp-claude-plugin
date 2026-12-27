@@ -19,6 +19,15 @@ function dizer(resposta, tom, oQue) {
   resposta[tom](oQue)
   resposta.no.scrollIntoView({ block: 'nearest' })
 }
+// Com data de verdade, como a ajuda do campo pede.
+const EXEMPLOS = [
+  ['Exemplo de aviso com prazo', (agora) => {
+    const amanha = somarMinutos(agora, 24 * 60).slice(0, 10)
+    const [, mes, dia] = amanha.split('-')
+    return { texto: `Dia ${dia}/${mes} estou em reunião até as 15h.`, expira: `${amanha}T15:00` }
+  }],
+  ['Exemplo de lembrança, sem prazo', () => ({ texto: 'Não faço entrega aos domingos.', expira: '' })],
+]
 const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Uma opção com caixa ou bolinha. `detalhe` em letra de apoio. */
@@ -482,6 +491,7 @@ export const tela = {
         'form',
         { className: 'aviso-formulario', noValidate: true, onsubmit: (e) => e.preventDefault() },
         aviso && el('h3', { className: 'aviso-titulo' }, 'Editar aviso'),
+        aviso && antes && el('p', { className: 'nota' }, 'Você estava editando este aviso. O que mudou ainda não foi salvo.'),
         campos,
         el('div', { className: 'acoes' }, enviar, cancelar),
         resposta.no,
@@ -668,9 +678,14 @@ export const tela = {
     const ul = el('ul', { className: 'lista' })
     const semNada = vazio({
       titulo: 'Nenhum aviso guardado',
-      texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Por exemplo:',
-      acao: el('ul', { className: 'aviso-exemplos' }, el('li', {}, '“Na sexta, 18/12, estou em reunião até as 15h.”'), el('li', {}, '“Não faço entrega aos domingos.”')),
+      texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Toque num exemplo para começar por ele:',
+      acao: el('ul', { className: 'lista aviso-exemplos' }, EXEMPLOS.map(([oQue, exemplo]) => el('li', {}, el('button', { type: 'button', className: 'aviso-achado', onclick: () => comecarPor(exemplo(agora())) }, el('span', {}, `“${exemplo(agora()).texto}”`), el('span', { className: 'nota' }, oQue))))),
     })
+    /** O exemplo só enche o formulário vazio: o que o dono já escreveu não se perde. */
+    function comecarPor({ texto, expira }) {
+      if (!novo.mudou()) novo.preencher({ texto, expira, agentes: [], contatos: [] })
+      novo.texto.focus()
+    }
     const quadroDaLista = el('section', { className: 'aviso-lista', 'aria-label': 'Avisos guardados' })
     const corpo = el('div', { className: 'aviso-colunas' }, el('div', { className: 'aviso-novo' }, cheio, novo.no), quadroDaLista)
     raiz.append(corpo)
@@ -758,8 +773,12 @@ export const tela = {
       pendentes = {}
       if (!edicao) return
       const linha = edicao.aviso && linhas.get(edicao.aviso.id)
-      if (linha) return linha.abrirEdicao(edicao)
-      if (!novo.mudou()) novo.preencher(edicao.rascunho)
+      if (linha) {
+        linha.abrirEdicao(edicao)
+        return linha.no.scrollIntoView({ block: 'start' })
+      }
+      if (!novo.mudou()) return novo.preencher(edicao.rascunho)
+      dizer(novo.resposta, 'erro', `O aviso que você editava foi tirado ou venceu. O seu texto era: “${edicao.rascunho.texto}”`)
     }
     /** Relê sem alarde, na mesma fila das gravações: uma leitura atrasada não desfaz o que acabou de ser gravado. */
     const reler = () => void (fila = fila.then(carregar))
