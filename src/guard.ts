@@ -225,12 +225,16 @@ export async function attachedVoice(bytes: Buffer, mime: string): Promise<Buffer
   }
 }
 
+/** Maior texto de arquivo mandado como mensagem; o resto é cortado. */
+const MAX_TEXT_CHARS = 4000
+
 /**
  * A mensagem do WhatsApp para um anexo, sem legenda. Miniatura, duração e onda vão sempre preenchidas (nulo = sem): o que
  * falta, o Baileys calcula de uma cópia que ele grava aberta na pasta temporária do sistema. Assim ela só recebe o
- * arquivo já cifrado para envio, com a chave só na memória.
+ * arquivo já cifrado para envio, com a chave só na memória. Texto vai sem prévia: ela abriria o endereço citado nele.
  */
 export function attachmentContent(a: { como: Como; mime: string; nome: string; bytes: Buffer }, seconds?: number) {
+  if (a.como === 'texto') return { text: a.bytes.toString('utf8').replace(/^\uFEFF/, '').slice(0, MAX_TEXT_CHARS), linkPreview: null }
   if (a.como === 'imagem') return { image: a.bytes, mimetype: a.mime, jpegThumbnail: null as unknown as string }
   if (a.como === 'audio') return { audio: a.bytes, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: seconds ?? 0, waveform: null as unknown as Uint8Array }
   return { document: a.bytes, mimetype: a.mime, fileName: a.nome }

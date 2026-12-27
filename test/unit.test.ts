@@ -4810,13 +4810,14 @@ test('entrega: o eco do anexo não pausa a conversa', async (t) => {
   assert.equal(h.files.length, 2)
 })
 
-test('entrega: arquivo de texto vai numa mensagem própria, inteira e cortada no teto; rótulo copiado não chega ao contato', async (t) => {
+test('entrega: arquivo de texto vai numa mensagem própria, cortada no teto, e o conteúdo não entra no histórico; rótulo copiado não chega ao contato', async (t) => {
   const ata = Buffer.from(`um\n---\ndois [voz]\n${'x'.repeat(5000)}`)
   const h = fileHarness(t, 'texto', [pede('texto', ata, 'ata.txt')], { texto: '[anexo a1: text/plain, 5 KB, ata.txt]\nSegue a ata.\n[documento: ata.txt]' })
   h.receive({})
   await h.settle()
-  assert.deepEqual(h.files, [])
-  assert.deepEqual(h.sent.map((m) => m.text), [ata.toString().slice(0, 4000), 'Segue a ata.'])
+  assert.deepEqual(h.files.map((f) => [f.chat, f.a.como, f.a.bytes]), [[CHAT, 'texto', ata]])
+  assert.deepEqual(h.sent.map((m) => m.text), ['Segue a ata.'], 'por aqui o conteúdo ficaria no banco como fala do agente')
+  assert.deepEqual(attachmentContent(h.files[0]!.a), { text: ata.toString().slice(0, 4000), linkPreview: null }, 'e sem prévia: ela abriria endereço citado no arquivo')
   assert.equal(stripAttachmentLabels('fale [voz] [texto]'), 'fale [voz] [texto]', 'os marcadores de voz continuam valendo')
 })
 

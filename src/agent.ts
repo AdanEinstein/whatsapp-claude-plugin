@@ -454,9 +454,7 @@ export function makeAgentRunner(d: Deps) {
     return [...out]
   }
 
-  // Sem quem envie arquivo, só o que vai como mensagem de texto tem como sair.
-  const sendable = (agent: Agent, answer: AgentReply): Attachment[] =>
-    acceptAttachments(agent, answer.anexos).filter((a) => a.como === 'texto' || d.attachments)
+  const sendable = (agent: Agent, answer: AgentReply): Attachment[] => (d.attachments ? acceptAttachments(agent, answer.anexos) : [])
 
   /**
    * O histórico como o agente o lê agora, com o que ele ainda não tinha lido no fim. `markSeen` só é chamada quando
@@ -562,9 +560,8 @@ export function makeAgentRunner(d: Deps) {
         }
         counted = false
         try {
-          // O conteúdo de um arquivo de texto vai numa mensagem própria: nunca é falado, dividido nem juntado à resposta.
-          const content = () => a.bytes.toString('utf8').replace(/^\uFEFF/, '').slice(0, MAX_REPLY_CHARS)
-          track(await timed('msSend', () => (a.como === 'texto' ? d.send(chat, content(), agent.nome) : d.attachments!.send(chat, a, agent.nome))))
+          // Também o de texto: por `send` o conteúdo dele ficaria no histórico, como se fosse fala do agente.
+          track(await timed('msSend', () => d.attachments!.send(chat, a, agent.nome)))
           out.push(`[${a.como}: ${a.nome}]`)
           files.saiu.push(`${a.como} (${a.mime}, ${sizeText(a.bytes.length)})`)
         } catch (e) {
