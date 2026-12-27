@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, getAudioDuration, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
-import { AGENT_REACTED, openStore, type ContactInput } from './store.ts'
+import { AGENT_REACTED, hideAccessCode, openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
 import { attachedVoice, attachmentContent, loadImage } from './guard.ts'
 import type { Attachment } from './agent.ts'
@@ -417,7 +417,7 @@ export async function sendText(jid: string, text: string, via = 'mcp'): Promise<
   if (status !== 'conectado' || !sock) throw new Error('WhatsApp não conectado')
   const sent = await sock.sendMessage(jid, { text }, toolMessageId(via))
   if (sent) saveAll([sent], false) // o eco do evento nem sempre vem; o histórico precisa da resposta
-  const entry = { ts: new Date().toISOString(), chat: jid, text, via }
+  const entry = { ts: new Date().toISOString(), chat: jid, text: hideAccessCode(text), via }
   await appendFile(join(config.dataDir, 'sent.log'), JSON.stringify(entry) + '\n', { mode: 0o600 })
   return sent?.key.id ?? undefined
 }

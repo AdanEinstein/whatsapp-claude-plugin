@@ -3,7 +3,9 @@
 // server.ts; aqui só chega texto já autenticado.
 import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { explainEngineError } from './errors.ts'
 import { COMO, makeRateLimit, toJid } from './guard.ts'
@@ -777,6 +779,27 @@ export async function removeStatus(store: StatusStore, wire: StatusWire, id: str
 
 /** Chave de settings com o instante (ms) até quando o agente fica fora de uma conversa. */
 export const pauseKey = (chat: string): string => `pause:${chat}`
+/** O pedido de pausa, validado igual na tool MCP e no painel. */
+export const pauseShape = {
+  chat: z.string().min(1).describe('Número com DDI ou JID da conversa.'),
+  pausado: z.boolean(),
+  minutos: z.number().int().min(1).max(43_200).optional().describe('Só ao pausar. Padrão: a pausa do servidor.'),
+}
+
+/** Tira o agente de uma conversa por um tempo, ou o devolve antes da hora. Devolve a frase para quem pediu. */
+export function setChatPause(store: Pick<AgentStore, 'setSetting'>, chat: string, pausado: boolean, minutos: number = config.agentPauseMinutes, now = Date.now()): string {
+  const jid = toJid(chat)
+  store.setSetting(pauseKey(jid), pausado ? String(now + minutos * 60_000) : '0')
+  return pausado ? `Agente fora da conversa ${jid} por ${minutos} min.` : `Agente de volta à conversa ${jid}.`
+}
+
+/** As pausas que ainda valem, da que acaba antes para a que acaba depois. `ate` em milissegundos. */
+export const listPauses = (store: { settingsLike(prefix: string): { key: string; value: string }[] }, now = Date.now()): { chat: string; ate: number }[] =>
+  store
+    .settingsLike(pauseKey(''))
+    .map(({ key, value }) => ({ chat: key.slice(pauseKey('').length), ate: Number(value) }))
+    .filter(({ ate }) => ate > now)
+    .sort((a, b) => a.ate - b.ate)
 
 /**
  * Resposta do assistente quando o que o dono lê não é o que o modelo deve lembrar: `say` vai para o dono,
@@ -909,21 +932,35 @@ export function makeConfigChat(d: ConfigDeps) {
 
 const json = (v: unknown) => JSON.stringify(v)
 
-/** As únicas ações que o Claude do chat de configuração consegue executar. `show`: o que o servidor mostra direto ao dono. */
-export const agentTools = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: { wire: SendWire; show: (text: string) => void }) => [
-  betaZodTool({
+/** Uma ação do assistente de configuração, sem dizer por qual motor ela é chamada. */
+export type ConfigTool = {
+  name: string
+  description: string
+  inputSchema: z.ZodObject
+  /** Recebe a entrada já validada por `inputSchema`; o texto devolvido é o que o modelo lê. */
+  run: (input: any) => Promise<string>
+}
+/** Confere os tipos de `run` contra o esquema de cada ação antes de juntar todas numa lista só. */
+const configTool = <S extends z.ZodObject>(tool: Omit<ConfigTool, 'inputSchema' | 'run'> & { inputSchema: S; run: (input: z.infer<S>) => Promise<string> }): ConfigTool => tool
+
+/**
+ * As únicas ações que o Claude do chat de configuração consegue executar, nos dois motores: ação nova entra só aqui.
+ * `show`: o que o servidor mostra direto ao dono.
+ */
+export const configTools = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: { wire: SendWire; show: (text: string) => void }): ConfigTool[] => [
+  configTool({
     name: 'list_agents',
     description: 'Lista os agentes autônomos cadastrados, com todos os campos.',
     inputSchema: z.object({}),
     run: async () => json(store.agents()),
   }),
-  betaZodTool({
+  configTool({
     name: 'set_agent',
     description: 'Cria um agente ou substitui por inteiro o que tem o mesmo nome. Ativo = responde sozinho.',
     inputSchema: agentInput,
     run: async (a) => saveAgent(store, a),
   }),
-  betaZodTool({
+  configTool({
     name: 'set_assistant_name',
     description: 'Troca o seu próprio nome, que é a palavra com que o dono chama você neste chat.',
     inputSchema: z.object({ nome: assistantNameShape }),
@@ -932,37 +969,37 @@ export const agentTools = (store: AgentStore, status?: StatusWire, targets?: Tar
       return `Agora atendo por "${nome}".`
     },
   }),
-  betaZodTool({
+  configTool({
     name: 'delete_agent',
     description: 'Apaga um agente pelo nome.',
     inputSchema: z.object({ nome: z.string() }),
     run: async ({ nome }) => (store.deleteAgent(nome) ? `Agente "${nome}" apagado.` : `Não existe agente "${nome}".`),
   }),
-  betaZodTool({
+  configTool({
     name: 'set_agent_active',
     description: 'Liga ou desliga um agente pelo nome, sem mexer nos outros campos.',
     inputSchema: z.object(activeShape),
     run: async ({ nome, ativo }) => setAgentActive(store, nome, ativo) ?? `Não existe agente "${nome}".`,
   }),
-  betaZodTool({
+  configTool({
     name: 'alterar_agente',
     description: 'Muda só os campos informados de um agente que já existe; os outros ficam como estão. Use esta para qualquer mudança em agente existente.',
     inputSchema: z.object(agentPatchShape),
     run: async (patch) => updateAgent(store, patch) ?? `Não existe agente "${patch.nome}".`,
   }),
-  betaZodTool({
+  configTool({
     name: 'set_avisos',
     description: 'Substitui por inteiro a lista de avisos e lembranças que os agentes conhecem. Lista vazia apaga tudo.',
     inputSchema: z.object({ avisos: avisosShape }),
     run: async ({ avisos: list }) => saveAvisos(store, list, sender?.wire.contact),
   }),
-  betaZodTool({
+  configTool({
     name: 'guardar_aviso',
     description: 'Acrescenta um aviso ou lembrança, sem mexer nos outros.',
     inputSchema: newAvisoShape,
     run: async (item) => addAviso(store, item, sender?.wire.contact),
   }),
-  betaZodTool({
+  configTool({
     name: 'tirar_aviso',
     description: 'Tira um aviso ou lembrança pelo id, sem mexer nos outros.',
     inputSchema: z.object({ id: z.string() }),
@@ -972,24 +1009,40 @@ export const agentTools = (store: AgentStore, status?: StatusWire, targets?: Tar
   ...(targets ? targetTools(store, targets) : []),
   ...(sender ? sendTools(store, sender.wire, sender.show) : []),
 ]
+/** As mesmas ações no formato do SDK da Anthropic, para o motor `api`. */
+export const agentTools = (...args: Parameters<typeof configTools>) => configTools(...args).map((t) => betaZodTool(t))
+/** As mesmas ações num servidor MCP, para o `claude -p` chamá-las pelo endereço local de uso único (`openAssistantSession`). */
+export function assistantMcp(tools: readonly ConfigTool[]): McpServer {
+  const server = new McpServer({ name: 'assistente', version: serverInfo.version })
+  for (const t of tools)
+    server.registerTool(t.name, { description: t.description, inputSchema: t.inputSchema.shape }, async (input) => {
+      try {
+        return { content: [{ type: 'text', text: await t.run(input) }] }
+      } catch (e) {
+        // O modelo conta a falha ao dono, em vez de a chamada morrer.
+        return { content: [{ type: 'text', text: `Falhou: ${e instanceof Error ? e.message : e}` }], isError: true }
+      }
+    })
+  return server
+}
 
 // Erro do WhatsApp volta como texto: o Claude conta ao dono em vez de a conversa morrer.
 const told = (run: Promise<string>) => run.catch((e) => `Falhou: ${e instanceof Error ? e.message : e}`)
 const targetTools = (store: AgentStore, wire: TargetWire) => [
-  betaZodTool({
+  configTool({
     name: 'procurar_destino',
     description:
       'Procura, pelo nome que o dono disse, o grupo onde um agente vai avisar (ou "eu", para o número do dono). Você não recebe o nome dos grupos: o servidor pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste e libera.',
     inputSchema: z.object(findShape),
     run: ({ busca, agente }) => told(findTarget(store, wire, busca, agente)),
   }),
-  betaZodTool({
+  configTool({
     name: 'listar_destinos',
     description: 'Identificadores dos destinos para onde os agentes podem escrever além do cliente: os liberados neste chat e os da configuração do servidor.',
     inputSchema: z.object({}),
     run: async () => json({ liberadosNoChat: approvedTargets(store), daConfiguracao: items(config.agentTargets.join(',')) }),
   }),
-  betaZodTool({
+  configTool({
     name: 'revogar_destino',
     description: 'Tira um destino liberado neste chat, pelo nome do grupo como o dono disse (ou "eu"), e o remove dos agentes que o usavam.',
     inputSchema: z.object({ busca: z.string().min(2).max(60) }),
@@ -997,7 +1050,7 @@ const targetTools = (store: AgentStore, wire: TargetWire) => [
   }),
 ]
 const sendTools = (store: AgentStore, wire: SendWire, show: (text: string) => void) => [
-  betaZodTool({
+  configTool({
     name: 'enviar_pelo_agente',
     description:
       'Pede ao agente de um contato que escreva a ele agora, sem esperar mensagem dele. Só para contato que está na lista de contatos de um agente ligado. O agente redige com as instruções dele e envia na hora, sem outra confirmação. Você não recebe o texto enviado: o servidor o mostra ao dono junto da sua resposta.',
@@ -1011,19 +1064,19 @@ const sendTools = (store: AgentStore, wire: SendWire, show: (text: string) => vo
   }),
 ]
 const statusTools = (store: AgentStore, wire: StatusWire) => [
-  betaZodTool({
+  configTool({
     name: 'publicar_status',
     description: 'Publica um Status (story) na conta do dono, visível aos contatos da agenda por 24 h.',
     inputSchema: z.object(statusShape),
     run: ({ texto, imagem }) => told(publishStatus(store, wire, texto, imagem)),
   }),
-  betaZodTool({
+  configTool({
     name: 'listar_status',
     description: 'Status publicados por aqui que ainda estão no ar, com id e hora.',
     inputSchema: z.object({}),
     run: async () => json(statuses(store).map((s) => ({ ...s, ts: agora(s.ts) }))),
   }),
-  betaZodTool({
+  configTool({
     name: 'apagar_status',
     description: 'Apaga para todos um Status publicado por aqui, pelo id.',
     inputSchema: z.object({ id: z.string() }),
@@ -1035,11 +1088,12 @@ const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta 
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
+- Horário de atendimento dito pelo dono vai no campo horario (ex.: "8-18"), e não só nas instruções: é o campo que faz o agente ficar calado fora do horário.
 - Antes de ligar um agente, diga quem ele vai responder e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
 - Apagar não tem volta: antes de apagar um agente, diga qual é e espere o "sim" do dono, sempre, mesmo quando o pedido foi claro.
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
 - Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
-- Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Deixar contatos vazio faz o agente atender todo mundo: só faça isso se o dono pediu, e confirme antes.
+- Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Ao mudar um agente que já existe, esvaziar contatos faz ele atender todo mundo: só faça isso se o dono pediu, e confirme antes. Agente novo pode nascer sem contatos, porque nasce desligado; é ligar que pede confirmação.
 - Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
