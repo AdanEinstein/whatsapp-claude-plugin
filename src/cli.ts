@@ -1,6 +1,8 @@
-// Comando do servidor: `ligar` (o que o hook do plugin chama), `parar`, `estado` e `ajuste`.
-// Não importa whatsapp.ts, tools.ts nem app.ts: quem abre a sessão do WhatsApp é o servidor, em outro processo.
-// `ajuste` e `ligar` abrem só messages.db, para mudar ajustes que o servidor lê a cada uso.
+#!/usr/bin/env node
+// Comando do servidor: `iniciar` (o padrão), `ligar` (o que o hook do plugin chama), `parar`, `estado` e `ajuste`.
+// Não importa whatsapp.ts, tools.ts nem app.ts: quem abre a sessão do WhatsApp é o servidor, em outro processo
+// (em `iniciar`, neste mesmo, pelo server.ts ou server.js ao lado). `ajuste` e `ligar` abrem só messages.db, para
+// mudar ajustes que o servidor lê a cada uso.
 // config.ts valida o ambiente ao ser importado e lança; por isso entra com import(), dentro do try de cada
 // comando: o hook tem de sair com 0 mesmo com uma variável errada.
 import { spawn } from 'node:child_process'
@@ -8,7 +10,7 @@ import { closeSync, existsSync, mkdirSync, openSync, realpathSync } from 'node:f
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { serverInfo } from './brand.ts'
 import { describeSettings, resetSetting, seedFromEnv, writeSetting, type SettingInfo } from './settings.ts'
 import type { openStore } from './store.ts'
@@ -43,6 +45,16 @@ export function serverEnv(env: Env, dataDir: string, port: number): Env {
   const out: Env = { ...env, WHATSAPP_DATA_DIR: dataDir, WHATSAPP_PORT: String(port) }
   for (const [option, name] of Object.entries(PLUGIN_OPTIONS)) if (env[option] !== undefined) out[name] = env[option]
   return out
+}
+
+/** O servidor ao lado do comando, com a mesma extensão: server.ts no código-fonte, server.js no pacote. */
+export function serverFile(self: string): string {
+  return join(dirname(self), `server${extname(self)}`)
+}
+
+export function nodeSupported(version: string): boolean {
+  const [major = 0, minor = 0] = version.split('.').map(Number)
+  return major > 23 || (major === 23 && minor >= 6)
 }
 
 /** O que `/health` disse. `subindo`: a porta está aberta e o servidor ainda carrega (503, ver `openPort`). */
@@ -124,7 +136,7 @@ async function startServer(port: number, dataDir: string): Promise<string | unde
   const log = openSync(join(dataDir, 'servidor.log'), 'a', 0o600)
   let failure: string | undefined
   let portTaken = false
-  const child = spawn(process.execPath, [join(dirname(SELF), `server${extname(SELF)}`)], {
+  const child = spawn(process.execPath, [serverFile(SELF)], {
     detached: true,
     stdio: ['ignore', log, log],
     env: serverEnv(process.env, dataDir, port),
@@ -182,6 +194,24 @@ async function ensureServer(port: number, dataDir: string): Promise<string | und
     }
     case 'subir':
       return startServer(port, dataDir)
+  }
+}
+
+/** Sobe o servidor em primeiro plano, neste processo. Ctrl+C encerra. */
+async function iniciar(): Promise<void> {
+  // Antes de qualquer import de config.ts, que lê o ambiente uma vez: PORT é nome comum no terminal de
+  // quem programa e não pode mudar a porta do WhatsApp.
+  process.env.WHATSAPP_PORT ||= '8377'
+  try {
+    const { port, dataDir } = await target()
+    process.env.WHATSAPP_DATA_DIR = dataDir
+    console.error(`WhatsApp: porta ${port}, pasta de dados ${dataDir}. Ctrl+C encerra.`)
+    // Especificador calculado: com um literal, o esbuild empacotaria o servidor dentro do cli.js.
+    await import(pathToFileURL(serverFile(SELF)).href)
+  } catch (e) {
+    // Sair na hora: uma falha depois de a porta abrir deixaria o processo vivo, respondendo 503 para sempre.
+    console.error((e as Error).message)
+    process.exit(1)
   }
 }
 
@@ -257,8 +287,9 @@ async function ajuste(): Promise<void> {
 }
 
 function ajuda(): void {
-  console.log(`Uso: node "${SELF}" <subcomando>
+  console.log(`Uso: node "${SELF}" [subcomando]
 
+  iniciar  sobe o servidor do WhatsApp neste terminal (é o padrão, sem subcomando)
   ligar    liga o servidor do WhatsApp em segundo plano, se ele estiver parado
   parar    desliga o servidor
   estado   mostra a porta, a versão no ar e a pasta de dados
@@ -266,10 +297,27 @@ function ajuda(): void {
   ajuda    mostra este texto`)
 }
 
-const program = process.argv[1]
-if (program && /^cli\.[jt]s$/.test(basename(program)) && realpathSync(program) === SELF) {
-  const name = process.argv[2] ?? 'ajuda'
+/** Pelo `npx`, argv[1] é o atalho `.bin/whatsapp-claude`: o nome que conta é o do arquivo para onde ele aponta. */
+function isMain(): boolean {
+  const program = process.argv[1]
+  if (!program || !existsSync(program)) return false
+  const real = realpathSync(program)
+  return real === SELF && /^cli\.[jt]s$/.test(basename(real))
+}
+
+if (isMain()) {
+  if (!nodeSupported(process.versions.node)) {
+    // `ligar` é o que o hook chama: sai com 0 e diz o problema em uma linha no stdout.
+    if (process.argv[2] === 'ligar') {
+      console.log(`WhatsApp: o servidor não ligou (precisa do Node.js 23.6 ou mais novo; este é o ${process.versions.node}).`)
+      process.exit(0)
+    }
+    console.error(`Este comando precisa do Node.js 23.6 ou mais novo (este é o ${process.versions.node}).`)
+    process.exit(1)
+  }
+  const name = process.argv[2] ?? 'iniciar'
   const command = new Map<string, () => void | Promise<void>>([
+    ['iniciar', iniciar],
     ['ligar', ligar],
     ['parar', parar],
     ['estado', estado],

@@ -28,10 +28,13 @@
     "check": "node --test test/smoke.test.ts",
     "typecheck": "tsc",
     "test": "node --test test/unit.test.ts",
-    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --minify --legal-comments=none --outfile=dist/server.js"
+    "build": "esbuild src/server.ts src/cli.ts src/token.ts --bundle --platform=node --format=esm --packages=external --minify --legal-comments=none --outdir=dist",
+    "prepack": "npm run build"
   },
   "type": "module",
   "private": true,
+  "bin": { "whatsapp-claude": "dist/cli.js" },
+  "files": ["dist/", "painel/", "README.md", "LICENSE"],
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",
     "@modelcontextprotocol/sdk": "1.32.3",

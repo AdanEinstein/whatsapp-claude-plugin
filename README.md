@@ -195,6 +195,69 @@ Quem tem a senha lê as suas mensagens e envia para os destinatários permitidos
 senha do seu WhatsApp. Para construir a imagem você mesmo, em vez de baixar a pronta, clone o
 projeto e rode `docker compose up -d --build`.
 
+### Servidor por comando
+
+Para deixar o servidor no ar sem abrir o Claude (num terminal ou como serviço do sistema), use o
+comando `whatsapp-claude`. Ele precisa do Node.js 23.6+. Enquanto o pacote não está no npm,
+instale a partir do código:
+
+```bash
+git clone https://github.com/AdanEinstein/whatsapp-claude-plugin.git
+cd whatsapp-claude-plugin
+npm ci
+npm pack
+npm install -g ./whatsapp-claude-plugin-*.tgz
+```
+
+| Subcomando | O que faz |
+|---|---|
+| `whatsapp-claude` ou `whatsapp-claude iniciar` | Sobe o servidor neste terminal. `Ctrl+C` encerra. |
+| `whatsapp-claude ligar` | Liga o servidor em segundo plano, se ele estiver parado. |
+| `whatsapp-claude parar` | Desliga o servidor. |
+| `whatsapp-claude estado` | Mostra a porta, a versão no ar e a pasta de dados. |
+| `whatsapp-claude ajuste` | Lista os ajustes; `ajuste <chave> <valor>` muda um, valendo na hora. |
+| `whatsapp-claude ajuda` | Lista os subcomandos. |
+
+Os dados ficam em `WHATSAPP_DATA_DIR`; sem ela, na pasta já pareada (a do plugin ou
+`~/.whatsapp-claude-plugin`) e, se não houver nenhuma, em `~/.whatsapp-claude-plugin`. Quem já usa
+o plugin continua com a mesma sessão, sem QR novo. Antes de parear, vale a pasta onde um servidor
+já rodou (a que tem `mcp-token`), para o comando e o plugin usarem o mesmo token. A porta é a `8377`; para trocar,
+defina `WHATSAPP_PORT` (no comando e no Claude).
+
+O que você respondeu na instalação do plugin chega ao servidor subido pelo comando quando o
+Claude abre, se os dois usam a mesma pasta de dados e a mesma porta. Sem o plugin, ajuste
+destinatários permitidos, modo autônomo, voz e o resto por variáveis de ambiente (veja
+[configuração geral](#configuração-geral)) ou com `whatsapp-claude ajuste`. Atualize o comando e
+o plugin juntos: com versões diferentes, o plugin desliga o servidor que está no ar e sobe o dele.
+
+Para ligar no boot, uma receita de serviço de usuário do systemd (o projeto não instala serviço
+sozinho). Crie `~/.config/systemd/user/whatsapp-claude.service`:
+
+```ini
+[Unit]
+Description=Servidor do WhatsApp para o Claude
+
+[Service]
+# Caminhos completos: o serviço não lê o seu terminal. Descubra com `command -v whatsapp-claude node`.
+Environment=PATH=/pasta/do/node:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/whatsapp-claude.env
+ExecStart=/caminho/completo/whatsapp-claude iniciar
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+As variáveis vão em `~/.config/whatsapp-claude.env`, uma `NOME=valor` por linha (rode
+`chmod 600` nele). Se os agentes usam o `claude`, a pasta dele também precisa estar no `PATH`.
+Depois:
+
+```bash
+systemctl --user enable --now whatsapp-claude
+```
+
+Para o serviço subir no boot sem você entrar na sessão, rode também `loginctl enable-linger`.
+
 ## Atualizar
 
 **No seu computador:**
