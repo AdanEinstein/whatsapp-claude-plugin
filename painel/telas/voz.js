@@ -1,0 +1,523 @@
+// Voz: qual voz os agentes usam nas respostas em áudio, como ela soa e por que não saiu.
+// Nos textos, "servidor de voz" é o programa que grava a fala (o VoiceStudio); "servidor" sozinho é o deste painel.
+import { api } from '../api.js'
+import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, recado, trocar } from '../componentes.js'
+import { quando } from '../lib.js'
+import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
+
+const VIGIA_MS = 4_000
+const LINHAS = 12 // vozes à vista antes de "Mostrar todas"
+// Conferir se o servidor de voz está lá leva até 3 s, e listar as vozes, até 60 s; ligá-lo, até 3 minutos.
+const PRAZO = { olhar: 75_000, escolher: 140_000, enviar: 15 * 60_000, amostra: (segundos) => (180 + 120 + segundos + 30) * 1_000 }
+
+const GUARDADO = 'painel:voz'
+/** O nome da voz em uso, guardado neste aparelho: com o servidor de voz fechado, só o id dela é conhecido. */
+const nomeGuardado = (id) => {
+  try {
+    const voz = JSON.parse(localStorage.getItem(GUARDADO))
+    return voz?.id === id ? voz.nome : undefined
+  } catch {
+    return undefined
+  }
+}
+const guardarNome = ({ id, nome }) => {
+  try {
+    localStorage.setItem(GUARDADO, JSON.stringify({ id, nome }))
+  } catch {
+    // navegador sem armazenamento: a tela mostra o id
+  }
+}
+const frase = (e) => semCrases(fraseDoErro(e))
+
+/** Espera longa: o que está acontecendo, o tempo passando e o lugar do que vem. Devolve `{ no, parar() }`. */
+function espera(texto, nota, acao) {
+  const inicio = Date.now()
+  const tempo = el('span', { className: 'voz-tempo', 'aria-hidden': 'true' }, cronometro(0))
+  const relogio = setInterval(() => (tempo.textContent = cronometro((Date.now() - inicio) / 1_000)), 1_000)
+  const no = el(
+    'div',
+    { className: 'voz-espera' },
+    el('p', { className: 'voz-espera-linha' }, el('span', { role: 'status' }, texto), tempo),
+    el('div', { className: 'esqueleto', 'aria-hidden': 'true' }, el('span')),
+    el('p', { className: 'nota' }, nota),
+    acao,
+  )
+  return { no, parar: () => clearInterval(relogio) }
+}
+
+/** Uma parte da tela: título e conteúdo. */
+const parte = (id, titulo, classe, ...conteudo) => el('section', { className: `voz-parte ${classe}`, 'aria-labelledby': id }, el('h2', { id }, titulo), conteudo)
+
+export const tela = {
+  rota: 'voz',
+  titulo: 'Voz',
+  folha: true,
+  tarefas: () => [{ ordem: 400, titulo: 'Trocar a voz', texto: 'A voz das respostas em áudio. Dá para ouvir uma amostra.', href: '#/voz' }],
+  abrir(raiz, { estado, tarefas, ouvir }) {
+    let geral = estado
+    let voz // o que o servidor contou da voz por último
+    let ajustes // { url, padrao, temChave, segundos }; indefinido enquanto não chegou
+    let pedido = 0 // número da última leitura ou gravação: resposta de uma anterior é velha
+    let ocupada = 0 // envios e amostras em curso
+    let fechada = false
+    let vigia
+    let relogioDaPausa
+
+    // ---- As partes fixas: nascem uma vez, e cada atualização só mexe no que mudou ----
+
+    const titulo = el('h2')
+    const texto = el('p', { 'aria-live': 'polite' })
+    const motivo = el('div')
+    const lugarDaAcao = el('div')
+    const respostaDaSituacao = recado()
+    const situacao = el('div', { className: 'bloco voz-situacao' }, titulo, texto, motivo, lugarDaAcao, respostaDaSituacao.no)
+
+    const opcoes = el('div', { className: 'voz-opcoes', role: 'radiogroup', 'aria-labelledby': 'voz-escolher' })
+    const busca = campo({ rotulo: 'Procurar pelo nome', controle: el('input', { type: 'search', autocomplete: 'off', oninput: () => mostrarLista() }) })
+    const contagem = el('p', { className: 'nota', role: 'status' })
+    const todas = botao('Mostrar todas', () => {
+      limite = Infinity
+      mostrarLista()
+    }, { discreto: true })
+    const respostaDaEscolha = recado()
+    const escolher = parte('voz-escolher', 'Escolha a voz', 'voz-escolher', busca.no, opcoes, contagem, todas, respostaDaEscolha.no)
+
+    const fala = campo({ rotulo: 'Frase da amostra', ajuda: `Até ${MAX_TEXTO} caracteres.`, controle: el('textarea', { rows: 3, maxLength: MAX_TEXTO, value: FRASE, placeholder: FRASE }) })
+    const pedirAmostra = botao('Ouvir amostra', gravarAmostra, { ocupado: 'Gravando…' })
+    const lugarDaAmostra = el('div')
+    const respostaDaAmostra = recado()
+    const amostra = parte('voz-ouvir', 'Ouça como fica', 'voz-amostra', fala.no, el('div', { className: 'acoes' }, pedirAmostra), lugarDaAmostra, respostaDaAmostra.no)
+
+    let enviando = false
+    const arquivo = el('input', { type: 'file', hidden: true, onchange: () => void enviar() })
+    // Celular pode apagar na lista o arquivo de extensão que não conhece: lá, quem confere é só a tela.
+    if (!matchMedia('(pointer: coarse)').matches) arquivo.accept = '.ovsvoice,.omnivoice'
+    const pedirArquivo = botao('Enviar arquivo de voz', () => arquivo.click())
+    const lugarDoEnvio = el('div')
+    const respostaDoEnvio = recado()
+    const envio = parte(
+      'voz-enviar',
+      'Traga uma voz nova',
+      'voz-envio',
+      el('p', { className: 'nota' }, 'No VoiceStudio, exporte a voz com "Include voice clip" marcado e envie aqui o arquivo .ovsvoice. Ele leva a gravação da sua voz: guarde-o como uma senha.'),
+      el('div', { className: 'acoes' }, pedirArquivo, arquivo),
+      lugarDoEnvio,
+      respostaDoEnvio.no,
+    )
+
+    const lugarDaFalha = el('div')
+    const falhaAnterior = parte('voz-falha', 'Última falha', '', lugarDaFalha)
+    const lugarDoServidor = el('div')
+    const respostaDoServidor = recado()
+    const servidor = parte('voz-servidor', 'Servidor de voz', '', lugarDoServidor, respostaDoServidor.no)
+    const temAgentes = tarefas(estado).some((t) => String(t.href).startsWith('#/agentes'))
+    const uso = parte(
+      'voz-uso',
+      'Quando sai em áudio',
+      '',
+      el('p', {}, 'Quem manda áudio recebe áudio, e quem escreve recebe texto. Resposta com mais de 500 caracteres sai sempre em texto.'),
+      el('p', { className: 'nota' }, 'Para um agente fazer diferente, escreva isso nas instruções dele. ', temAgentes && el('a', { href: '#/agentes' }, 'Ver os agentes')),
+    )
+
+    // ---- Ler do servidor ----
+
+    async function carregar() {
+      const este = ++pedido
+      const novo = await api('/api/voz', { prazoMs: PRAZO.olhar })
+      if (este === pedido && !fechada) receber(novo)
+    }
+    /** Com a tela já de pé, falta de contato é assunto da faixa da página. */
+    const olhar = () => carregar().catch(() => {})
+
+    const lerAjustes = async () => guardarAjustes(await api('/api/ajustes'))
+    function guardarAjustes(lista) {
+      const de = (chave) => lista.find((a) => a.chave === chave)
+      ajustes = { url: de('ttsUrl').valor, padrao: de('ttsUrl').origem === 'padrao', temChave: de('ttsApiKey').definido, segundos: de('ttsTimeoutSeconds').valor }
+    }
+
+    function receber(novo) {
+      voz = novo
+      const emUso = vozEmUso(voz.vozes, voz.vozAtual)
+      if (emUso) guardarNome({ id: voz.vozAtual, nome: emUso.nome })
+      mostrarSituacao()
+      mostrarLista()
+      mostrarFalha()
+      amostra.hidden = !voz.ligada
+      vigiar(VIGIA_MS)
+      clearTimeout(relogioDaPausa)
+      const falta = voz.pausadaAte - Date.now()
+      if (falta > 0) relogioDaPausa = setTimeout(olhar, falta + 500)
+    }
+    /** Olha de novo só enquanto algo está para mudar: perguntar sempre manteria o VoiceStudio acordado à toa. */
+    function vigiar(ms) {
+      clearTimeout(vigia)
+      if (voz.ligando || (ocupada && !voz.alcancavel)) vigia = setTimeout(() => (document.hidden ? vigiar(ms) : void olhar()), ms)
+    }
+
+    const nomeEmUso = () => vozEmUso(voz.vozes, voz.vozAtual)?.nome ?? nomeGuardado(voz.vozAtual) ?? (voz.arquivo ? undefined : voz.vozAtual || undefined)
+
+    // ---- Situação e última falha ----
+
+    const tentar = botao('Tentar de novo agora', async () => {
+      respostaDaSituacao.limpar()
+      const este = ++pedido
+      try {
+        const novo = await api('/api/voz/tentar', { metodo: 'POST', prazoMs: PRAZO.olhar })
+        if (este === pedido && !fechada) receber(novo)
+        respostaDaSituacao.certo('A voz saiu da pausa. A próxima resposta em áudio tenta de novo.')
+      } catch (e) {
+        respostaDaSituacao.erro(frase(e))
+      }
+    }, { ocupado: 'Tirando da pausa…' })
+    const conferir = botao('Conferir de novo', async () => {
+      respostaDaSituacao.limpar()
+      try {
+        await carregar()
+        if (!voz.alcancavel) respostaDaSituacao.erro('O servidor de voz continua sem responder.')
+      } catch (e) {
+        respostaDaSituacao.erro(frase(e))
+      }
+    }, { ocupado: 'Conferindo…' })
+
+    let ambar
+    let formulario = false // com o formulário do servidor de voz aberto, a lâmpada é do botão dele
+    function acender() {
+      for (const [nome, no] of [['tentar', tentar], ['amostra', pedirAmostra], ['enviar', pedirArquivo]]) no.classList.toggle('principal', ambar === nome && !formulario)
+    }
+
+    let situacaoAntes = ''
+    function mostrarSituacao() {
+      const s = situacaoDaVoz(voz, { fuso: geral.fuso, nome: nomeEmUso() })
+      const falhou = s.chave === 'pausa' && voz.ultimaFalha
+      ambar = s.ambar
+      acender()
+      const agora = JSON.stringify([s, falhou])
+      if (agora === situacaoAntes) return
+      situacaoAntes = agora
+      titulo.textContent = s.titulo
+      texto.textContent = semCrases(s.texto)
+      trocar(motivo, falhou && detalhar(falhou))
+      const acao = s.chave === 'pausa' ? tentar : s.conferir && conferir
+      if (lugarDaAcao.firstChild !== (acao || null)) trocar(lugarDaAcao, acao)
+    }
+
+    const detalhar = (falhou) => {
+      const { texto, erro } = explicarFalha(falhou)
+      return el('div', { className: 'voz-motivo' }, el('p', {}, texto), el('details', {}, el('summary', {}, 'Erro completo'), el('p', { className: 'nota' }, erro)))
+    }
+    let falhaAntes = ''
+    function mostrarFalha() {
+      // Durante a pausa ela já está no alto da tela.
+      const falhou = voz.ligada && voz.pausadaAte > Date.now() ? null : voz.ultimaFalha
+      falhaAnterior.hidden = !falhou
+      const agora = JSON.stringify(falhou)
+      if (agora === falhaAntes) return
+      falhaAntes = agora
+      trocar(lugarDaFalha, falhou && [el('p', { className: 'nota' }, `Foi ${quando(falhou.quando, geral.fuso)}, e aquela resposta saiu em texto. A pausa já acabou.`), detalhar(falhou)])
+    }
+
+    // ---- Escolher ----
+
+    let limite = LINHAS
+    let linhasAntes = ''
+    let primeira // a voz em uso quando a lista apareceu: fica na frente, e a lista não pula a cada escolha
+    let fora // com o servidor de voz fechado, a voz que estava em uso: dá para voltar a ela
+    const radios = () => [...opcoes.querySelectorAll('input')]
+
+    function mostrarLista() {
+      const atual = vozEmUso(voz.vozes, voz.vozAtual)?.id ?? voz.vozAtual
+      if (!voz.vozes && atual) fora = { id: atual, nome: nomeEmUso() ?? 'Voz do arquivo enviado' }
+      const vozes = voz.vozes ?? (fora ? [fora] : [])
+      primeira ??= atual || undefined
+      const muitas = vozes.length > LINHAS
+      const { linhas, total } = linhasDeVoz(vozes, { primeira, busca: muitas ? busca.controle.value : '', limite })
+      // Arquivo que o servidor de voz não tem ainda não está na lista, mas é a voz em uso.
+      const valor = atual || 'arquivo'
+      if (voz.arquivo && !vozes.some((v) => v.id === atual)) linhas.unshift({ id: valor, nome: nomeEmUso() ?? 'Voz do arquivo enviado', detalhe: '' })
+      linhas.push({ id: '', nome: 'Nenhuma, só texto', detalhe: '' })
+      busca.no.hidden = !muitas
+      contagem.textContent = !muitas ? '' : total ? `${Math.min(total, limite)} de ${vozes.length} vozes` : 'Nenhuma voz com esse nome.'
+      todas.hidden = total <= limite
+
+      const agora = JSON.stringify(linhas)
+      if (agora !== linhasAntes) {
+        linhasAntes = agora
+        const comFoco = opcoes.contains(document.activeElement) && document.activeElement.value
+        opcoes.replaceChildren(...linhas.map(opcao))
+        if (comFoco !== false) (radios().find((r) => r.value === comFoco) ?? radios()[0]).focus()
+      }
+      if (!gravando) for (const r of radios()) r.checked = r.value === (voz.ligada ? valor : '')
+    }
+    const opcao = (v) =>
+      el(
+        'label',
+        { className: 'voz-opcao' },
+        el('input', { type: 'radio', name: 'voz', value: v.id, onchange: () => void escolherVoz(v) }),
+        el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)),
+      )
+
+    // A seta do teclado passa por várias vozes: uma gravação por vez, e só a última escolha importa.
+    let querida
+    let gravando = false
+    async function escolherVoz(v) {
+      querida = v
+      if (gravando) return
+      gravando = true
+      respostaDaEscolha.limpar()
+      const perdeArquivo = voz.arquivo && !voz.vozAtual
+      let novo
+      let esta
+      let este
+      let erro
+      try {
+        while (querida) {
+          esta = querida
+          querida = undefined
+          este = ++pedido
+          novo = await api('/api/voz', { metodo: 'PUT', corpo: { voz: esta.id }, prazoMs: PRAZO.escolher })
+        }
+      } catch (e) {
+        erro = e
+        querida = undefined
+      }
+      gravando = false
+      if (fechada) return
+      if (erro) {
+        respostaDaEscolha.erro(frase(erro))
+        mostrarLista()
+        return olhar() // só a resposta pode ter se perdido: vale o que o servidor disser agora
+      }
+      if (esta.id) guardarNome(esta)
+      if (este === pedido) receber(novo)
+      else void olhar()
+      if (esta.id) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com a voz ${esta.nome}.`)
+      else respostaDaEscolha.certo(`Salvo. As respostas saem só em texto.${perdeArquivo ? ' Para voltar à voz do arquivo, envie-o de novo.' : ''}`)
+    }
+
+    // ---- Enviar um arquivo ----
+
+    async function enviar() {
+      const [escolhido] = arquivo.files
+      arquivo.value = '' // o mesmo arquivo, escolhido de novo, também conta
+      if (!escolhido || enviando) return
+      respostaDoEnvio.limpar()
+      const recusa = recusaDoArquivo(escolhido)
+      if (recusa) return respostaDoEnvio.erro(recusa)
+      // Arquivo que está só na nuvem do celular falha aqui, e não como falta de contato.
+      if (!(await escolhido.slice(0, 1).arrayBuffer().catch(() => undefined))) return respostaDoEnvio.erro('Este aparelho não conseguiu ler o arquivo. Baixe-o para o aparelho e envie de novo.')
+      enviando = true
+      ocupada++
+      pedirArquivo.setAttribute('aria-disabled', 'true')
+      const antes = voz.arquivo
+      const aviso = espera(`Enviando ${escolhido.name}`, 'Deixe esta tela aberta. Se o VoiceStudio estiver fechado, ligá-lo leva até 3 minutos.')
+      lugarDoEnvio.replaceChildren(aviso.no)
+      vigiar(1_000)
+      let erro
+      try {
+        await api(`/api/voz/arquivo?nome=${encodeURIComponent(escolhido.name)}`, { corpo: escolhido, prazoMs: PRAZO.enviar })
+      } catch (e) {
+        erro = e
+      }
+      aviso.parar()
+      if (fechada) return
+      primeira = undefined // a voz nova vai para a frente da lista
+      await olhar()
+      enviando = false
+      ocupada--
+      lugarDoEnvio.replaceChildren()
+      pedirArquivo.removeAttribute('aria-disabled')
+      const valeu = voz.arquivo && voz.arquivo !== antes && voz.vozAtual
+      if (!erro) respostaDoEnvio.certo(nomeEmUso() ? `Pronto. A voz ${nomeEmUso()} já está em uso.` : 'Pronto. A voz do arquivo já está em uso.')
+      else if (erro.status === 0 && valeu) respostaDoEnvio.certo('A resposta do servidor se perdeu, mas a voz nova já está em uso.')
+      else respostaDoEnvio.erro(`${frase(erro)}${voz.ligada && erro.status ? ' A voz de antes continua em uso.' : ''}`)
+    }
+
+    // ---- Ouvir ----
+
+    let som // endereço do áudio na memória do navegador
+    const soltarSom = () => {
+      if (som) URL.revokeObjectURL(som)
+      som = undefined
+    }
+    /** Só termina quando o servidor de voz termina, mesmo que o dono desista: até lá ele recusaria outra amostra. */
+    async function gravarAmostra() {
+      respostaDaAmostra.limpar()
+      soltarSom()
+      let desistiu = false
+      ocupada++
+      const desistir = botao('Parar de esperar', () => {
+        desistiu = true
+        aviso.parar()
+        pedirAmostra.focus()
+        lugarDaAmostra.replaceChildren()
+        respostaDaAmostra.certo('Você parou de esperar. O servidor de voz ainda termina esta gravação antes de aceitar outra.')
+      }, { discreto: true })
+      const aviso = espera('Gravando a amostra', 'Deixe esta tela aberta. Sem placa de vídeo, uma frase leva minutos.', desistir)
+      lugarDaAmostra.replaceChildren(aviso.no)
+      vigiar(1_000)
+      const nome = nomeEmUso()
+      let gravacao
+      let erro
+      try {
+        gravacao = await api('/api/voz/amostra', { corpo: { texto: fala.controle.value.trim() }, como: 'blob', prazoMs: PRAZO.amostra(ajustes?.segundos ?? 300) })
+      } catch (e) {
+        erro = e
+      }
+      aviso.parar()
+      ocupada--
+      if (fechada) return
+      if (desistiu) respostaDaAmostra.certo('A gravação anterior terminou. Já dá para pedir outra.')
+      else if (erro) {
+        lugarDaAmostra.replaceChildren()
+        respostaDaAmostra.erro(frase(erro))
+      } else tocar(gravacao, `Amostra com ${nome ? `a voz ${nome}` : 'a voz do arquivo'}`)
+      void olhar()
+    }
+    function tocar(gravacao, legenda) {
+      som = URL.createObjectURL(gravacao)
+      const tocador = el('audio', { controls: true, src: som, 'aria-label': legenda })
+      lugarDaAmostra.replaceChildren(el('figure', { className: 'voz-som' }, tocador, el('figcaption', { className: 'nota' }, `${legenda}. É assim que o contato vai ouvir.`)))
+      if (voz.pausadaAte > Date.now()) respostaDaAmostra.certo('A amostra saiu, mas a voz dos agentes continua em pausa. Use "Tentar de novo agora", no alto da tela.')
+      // Nem todo navegador deixa tocar tanto tempo depois do toque no botão; o controle continua ali.
+      tocador.play().catch(() => {})
+    }
+
+    // ---- Servidor de voz ----
+
+    const mudar = botao('Mudar endereço ou chave', editarServidor)
+    const relerAjustes = botao('Tentar de novo', async () => {
+      respostaDoServidor.limpar()
+      try {
+        await lerAjustes()
+        mostrarServidor()
+      } catch (e) {
+        respostaDoServidor.erro(frase(e))
+      }
+    }, { ocupado: 'Tentando…' })
+
+    function mostrarServidor() {
+      formulario = false
+      acender()
+      trocar(
+        lugarDoServidor,
+        ajustes
+          ? [dados([['Endereço', `${ajustes.url}${ajustes.padrao ? ' (na máquina do servidor)' : ''}`], ['Chave', ajustes.temChave ? 'Definida' : 'Não definida']]), el('div', { className: 'acoes' }, mudar)]
+          : [el('p', {}, 'Não deu para ler o endereço e a chave.'), el('div', { className: 'acoes' }, relerAjustes)],
+      )
+    }
+
+    function editarServidor() {
+      respostaDoServidor.limpar()
+      formulario = true
+      acender()
+      const { url, padrao, temChave } = ajustes
+      const endereco = campo({
+        rotulo: 'Endereço',
+        ajuda: 'Vazio, vale o VoiceStudio da máquina do servidor.',
+        controle: el('input', { type: 'text', inputMode: 'url', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, value: padrao ? '' : url, placeholder: padrao ? url : '' }),
+      })
+      const chave = campo({
+        rotulo: temChave ? 'Chave nova' : 'Chave',
+        ajuda: temChave ? 'Já há uma chave definida, que não aparece aqui. Vazio, ela continua.' : 'Só se o servidor de voz pedir. Depois de salva, ela não aparece mais.',
+        controle: el('input', { type: 'password', autocomplete: 'off', maxLength: 500 }),
+      })
+      const apagar = el('input', { type: 'checkbox' })
+      const lugar = el('div')
+      const sair = () => {
+        mostrarServidor()
+        mudar.focus()
+      }
+      const salvar = botao('Salvar', async () => {
+        endereco.erro('')
+        chave.erro('')
+        respostaDoServidor.limpar()
+        const { mudancas, campo: errado, erro } = mudancasDoServidor({ atual: url, padrao, digitado: endereco.controle.value, chave: chave.controle.value, apagarChave: apagar.checked, temChave, arquivo: voz.arquivo })
+        if (erro) {
+          const onde = errado === 'chave' ? chave : endereco
+          onde.erro(erro)
+          return onde.controle.focus()
+        }
+        if (!Object.keys(mudancas).length) return sair()
+        await gravar(mudancas)
+      }, { principal: true, ocupado: 'Salvando…' })
+      salvar.type = 'submit' // Enter em qualquer campo salva
+      const acoes = el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))
+      const voltarAosCampos = () => {
+        lugar.replaceChildren()
+        acoes.hidden = false
+        endereco.controle.focus()
+      }
+
+      async function gravar(mudancas, confirmado = false) {
+        try {
+          guardarAjustes(await api(`/api/ajustes${confirmado ? '?confirma=1' : ''}`, { metodo: 'PATCH', corpo: mudancas }))
+        } catch (e) {
+          // 409: a mudança afrouxa uma trava, e a frase do servidor diz o que fica exposto.
+          if (e.status === 409 && !confirmado) return perguntar(e.message, () => gravar(mudancas, true))
+          if (confirmado) voltarAosCampos()
+          return respostaDoServidor.erro(frase(e))
+        }
+        if (fechada) return
+        sair()
+        respostaDoServidor.certo('Salvo. Já está valendo.')
+        await olhar()
+      }
+      function perguntar(risco, aoConfirmar) {
+        const pergunta = confirmacao({ titulo: 'Trocar o servidor de voz?', texto: risco, confirmar: 'Trocar servidor', ocupado: 'Trocando…', aoConfirmar, aoCancelar: voltarAosCampos })
+        acoes.hidden = true
+        lugar.replaceChildren(pergunta)
+        focar(pergunta)
+        pergunta.scrollIntoView({ block: 'nearest' })
+      }
+
+      lugarDoServidor.replaceChildren(
+        el(
+          'form',
+          { className: 'voz-formulario', noValidate: true, onsubmit: (e) => e.preventDefault() },
+          endereco.no,
+          chave.no,
+          temChave && el('label', { className: 'voz-marcar' }, apagar, el('span', {}, 'Apagar a chave guardada')),
+          acoes,
+          lugar,
+        ),
+      )
+      endereco.controle.focus()
+    }
+
+    // ---- Abrir ----
+
+    const corpo = el('div', {}, esqueleto(4))
+    raiz.append(corpo)
+    async function comecar() {
+      try {
+        // Sem os ajustes, o resto da tela ainda serve.
+        await Promise.all([carregar(), lerAjustes().catch(() => {})])
+      } catch (e) {
+        if (!fechada) trocar(corpo, falha(e, comecar))
+        return
+      }
+      if (fechada) return
+      trocar(corpo, situacao, el('div', { className: 'voz-partes' }, escolher, amostra, envio), el('div', { className: 'voz-fim' }, falhaAnterior, uso, servidor))
+      mostrarServidor()
+    }
+    void comecar()
+
+    const voltou = () => document.hidden || !voz || void olhar()
+    document.addEventListener('visibilitychange', voltou)
+    let caiu = false
+    ouvir('contato', (tem) => {
+      if (tem && caiu && voz) void olhar()
+      caiu = !tem
+    })
+    return {
+      atualizar: (novo) => void (geral = novo),
+      fechar() {
+        fechada = true
+        clearTimeout(vigia)
+        clearTimeout(relogioDaPausa)
+        soltarSom()
+        document.removeEventListener('visibilitychange', voltou)
+      },
+    }
+  },
+}
