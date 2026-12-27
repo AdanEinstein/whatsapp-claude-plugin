@@ -24,7 +24,7 @@
 .opcao input[type="radio"]:checked::before { inline-size: 0.625rem; block-size: 0.625rem; margin: 0; border: 0; border-radius: 50%; background: var(--rail); rotate: none; }
 .opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
-.opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
+.bloco-corpo > .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
 
 /* Com uma pergunta aberta embaixo, o formulário espera. */
 .tela:has(.barra-salvar .confirmacao) :is(.agente-form, .chave) { opacity: 0.55; }
