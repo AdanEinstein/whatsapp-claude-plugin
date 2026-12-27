@@ -21,7 +21,7 @@ import { config, resolveDataDir } from '../src/config.ts'
 import { serverInfo } from '../src/brand.ts'
 import { openPort, serve, startHttp } from '../src/http.ts'
 import { readOrCreateToken } from '../src/token.ts'
-import { decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cli.ts'
+import { decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
@@ -2873,4 +2873,23 @@ test('cli: o que ligar faz diante de cada resposta de /health', () => {
   assert.equal(action(404), 'não é nosso')
   // Entre abrir a porta e carregar o app o nosso servidor responde 503: não é programa alheio.
   assert.equal(action(503), 'esperar')
+})
+
+test('cli: o servidor que iniciar e ligar sobem é o irmão do comando, com a mesma extensão', () => {
+  assert.equal(serverFile(join('/repo', 'src', 'cli.ts')), join('/repo', 'src', 'server.ts'))
+  assert.equal(serverFile(join('/pacote', 'dist', 'cli.js')), join('/pacote', 'dist', 'server.js'))
+})
+
+test('cli: o comando pede Node 23.6 ou mais novo', () => {
+  for (const version of ['18.20.4', '22.18.0', '23.5.0']) assert.equal(nodeSupported(version), false, version)
+  for (const version of ['23.6.0', '23.10.0', '24.0.0', '26.13.1']) assert.equal(nodeSupported(version), true, version)
+})
+
+test('cli: chamado por um atalho com outro nome, como o do npx, o comando roda', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wpp-atalho-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const link = join(dir, 'whatsapp-claude')
+  symlinkSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), link)
+  const out = execFileSync(process.execPath, [link, 'ajuda'], { encoding: 'utf8', env: { ...process.env, WHATSAPP_DATA_DIR: dir } })
+  assert.match(out, /iniciar/)
 })
