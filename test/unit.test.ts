@@ -16,7 +16,9 @@ import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
-import { config, resolveDataDir } from '../src/config.ts'
+import { bindSettings, config, resolveDataDir } from '../src/config.ts'
+import { anthropic } from '../src/llm.ts'
+import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
 import { openPort, serve, startHttp } from '../src/http.ts'
 import { readOrCreateToken } from '../src/token.ts'
@@ -2695,4 +2697,187 @@ test('atividade: áudio respondido só com imagem não é contado como voz que f
   await h.settle()
   assert.deepEqual(h.outcomes(), ['respondida/'])
   assert.equal(h.log[0]!.detail, '')
+})
+
+test('ajustes: na primeira subida o que está no ambiente entra no banco; variável ausente ou vazia não cria nada', () => {
+  const s = openStore(':memory:')
+  assert.deepEqual(seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: '7', WHATSAPP_ALLOWLIST: ' 5511900000001 , ,5511900000002', WHATSAPP_AGENT_MODEL: '' }), [])
+  assert.deepEqual([s.setting('cfg:maxPerMinute'), s.setting('env:maxPerMinute')], ['7', '7'])
+  assert.deepEqual([s.setting('cfg:agentModel'), s.setting('env:agentModel'), s.setting('cfg:ttsUrl')], [undefined, undefined, undefined])
+  assert.equal(readSetting(s, 'maxPerMinute'), 7)
+  assert.deepEqual(readSetting(s, 'allowlist'), ['5511900000001', '5511900000002'])
+  assert.equal(readSetting(s, 'agentModel'), 'claude-opus-5-5')
+  s.close()
+})
+
+test('ajustes: vale a última mudança, venha do dono ou do ambiente', () => {
+  const s = openStore(':memory:')
+  seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: '5' })
+  writeSetting(s, 'maxPerMinute', '9')
+  seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: '5' })
+  assert.equal(readSetting(s, 'maxPerMinute'), 9, 'ambiente igual: fica o que o dono mudou')
+  seedFromEnv(s, {})
+  assert.equal(readSetting(s, 'maxPerMinute'), 9, 'variável ausente não mexe')
+  seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: '7' })
+  assert.equal(readSetting(s, 'maxPerMinute'), 7, 'ambiente mudou: ganha')
+  resetSetting(s, 'maxPerMinute')
+  assert.equal(readSetting(s, 'maxPerMinute'), 5)
+  assert.throws(() => writeSetting(s, 'maxPerMinute', '0'), /número inteiro maior que zero/)
+  assert.throws(() => writeSetting(s, 'toString', 'x'), /Não existe o ajuste/)
+  assert.equal(s.setting('cfg:maxPerMinute'), undefined, 'o recusado não foi gravado')
+  s.close()
+})
+
+test('ajustes: apagar o campo do plugin, ou trocar o "on" por outro texto, tira a permissão', () => {
+  const s = openStore(':memory:')
+  for (const off of ['', 'off', 'false']) {
+    seedFromEnv(s, { WHATSAPP_AGENT: 'on', WHATSAPP_ALLOWLIST: '5511900000001' })
+    assert.equal(readSetting(s, 'agentEnabled'), true)
+    assert.deepEqual(seedFromEnv(s, { WHATSAPP_AGENT: off, WHATSAPP_ALLOWLIST: '' }), [])
+    assert.equal(readSetting(s, 'agentEnabled'), false, `"${off}" desliga`)
+    assert.deepEqual(readSetting(s, 'allowlist'), [])
+  }
+  s.close()
+})
+
+test('ajustes: valor inválido no ambiente não é gravado, não lança e é apontado pelo nome', () => {
+  const s = openStore(':memory:')
+  seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: '8' })
+  const bad = seedFromEnv(s, { WHATSAPP_MAX_PER_MINUTE: 'muitos', WHATSAPP_AGENT_ENGINE: 'gpt', WHATSAPP_TTS_API_KEY: 'chave\npartida', WHATSAPP_MAX_IMAGES: '3' })
+  assert.deepEqual(bad.sort(), ['WHATSAPP_AGENT_ENGINE', 'WHATSAPP_MAX_PER_MINUTE', 'WHATSAPP_TTS_API_KEY'])
+  assert.deepEqual([readSetting(s, 'maxPerMinute'), readSetting(s, 'maxImages')], [8, 3])
+  assert.equal(s.setting('env:maxPerMinute'), '8')
+  assert.throws(() => writeSetting(s, 'ttsApiKey', 'chave partida'), (e: Error) => !e.message.includes('partida'), 'o erro não repete o segredo')
+  s.close()
+})
+
+test('ajustes: describeSettings diz a origem e nunca mostra segredo', () => {
+  const s = openStore(':memory:')
+  seedFromEnv(s, { ANTHROPIC_API_KEY: 'sk-nao-pode-sair', WHATSAPP_WHISPER_LANG: 'en' })
+  writeSetting(s, 'agentModel', 'claude-haiku-5-5')
+  setSecret(s, 'mcp', 'cabecalho-nao-pode-sair')
+  const all = describeSettings(s)
+  assert.deepEqual([all.maxPerMinute.origem, all.whisperLang.origem, all.agentModel.origem], ['padrão', 'ambiente', 'alterado'])
+  assert.deepEqual([all.anthropicApiKey.valor, all.ttsApiKey.valor, all.anthropicApiKey.segredo], [true, false, true])
+  assert.deepEqual([all.allowlist.trava, all.agentModel.trava], [true, false])
+  assert.ok(!JSON.stringify(all).includes('nao-pode-sair'))
+  assert.deepEqual([getSecret(s, 'mcp'), hasSecret(s, 'mcp'), hasSecret(s, 'outro')], ['cabecalho-nao-pode-sair', true, false])
+  s.close()
+})
+
+test('ajustes: a pausa no nome antigo, em horas, entra em minutos; o nome novo ganha', () => {
+  const s = openStore(':memory:')
+  seedFromEnv(s, { WHATSAPP_AGENT_PAUSE_HOURS: '2', WHATSAPP_AGENT_PAUSE_MINUTES: '' })
+  assert.equal(readSetting(s, 'agentPauseMinutes'), 120)
+  assert.deepEqual(seedFromEnv(s, { WHATSAPP_AGENT_PAUSE_HOURS: 'duas' }), ['WHATSAPP_AGENT_PAUSE_HOURS'])
+  seedFromEnv(s, { WHATSAPP_AGENT_PAUSE_HOURS: '2', WHATSAPP_AGENT_PAUSE_MINUTES: '15' })
+  assert.equal(readSetting(s, 'agentPauseMinutes'), 15)
+  s.close()
+})
+
+test('config: com o banco ligado, a mudança vale na leitura seguinte; o motor segue a chave', (t) => {
+  const s = openStore(':memory:')
+  t.after(() => {
+    bindSettings(undefined)
+    s.close()
+  })
+  bindSettings((chave) => s.setting(`cfg:${chave}`))
+  assert.deepEqual([config.retentionDays, config.agentEngine], [30, 'claude'])
+  writeSetting(s, 'retentionDays', '12')
+  writeSetting(s, 'anthropicApiKey', 'k1')
+  assert.deepEqual([config.retentionDays, config.agentEngine], [12, 'api'])
+  writeSetting(s, 'agentEngine', 'claude')
+  assert.equal(config.agentEngine, 'claude', 'o motor escolhido ganha da chave')
+})
+
+test('rateLimit: teto por função muda no meio da janela; saldo nunca é negativo e valor inválido não vale', () => {
+  let max = 1
+  const limit = makeRateLimit(() => max, 1000, () => 0)
+  assert.ok(limit())
+  assert.ok(!limit())
+  max = 3
+  assert.ok(limit())
+  assert.equal(limit.left(), 1)
+  max = 1
+  assert.equal(limit.left(), 0, 'teto baixou para menos do que já foi usado')
+  max = 3
+  assert.equal(limit.left(), 1)
+  max = NaN
+  assert.equal(limit.left(), 1, 'fica o último teto válido')
+  assert.ok(!makeRateLimit(() => 0, 1000)(), 'sem nenhum teto válido, recusa')
+})
+
+test('sendGuard: lista e teto por função valem no envio seguinte', () => {
+  const list = ['5511900000001']
+  let max = 1
+  const guard = makeSendGuard(() => list, () => max, () => 0)
+  assert.ok('error' in guard('5511900000002'))
+  list.push('5511900000002')
+  assert.ok('jid' in guard('5511900000002'))
+  assert.match((guard('5511900000002') as { error: string }).error, /Limite de 1 envios/)
+  max = 2
+  assert.ok('jid' in guard('5511900000002'))
+})
+
+test('agente: lista de permitidos por função muda sem recriar o runner', async (t) => {
+  let allowlist = ['5511900000001']
+  const h = harness(t, { allowlist: () => allowlist })
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'fora da lista')
+  allowlist = [...allowlist, CHAT]
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+})
+
+test('agente: espera e pausa por função são lidas a cada uso', async (t) => {
+  let debounceMs = 60_000
+  let pauseMs = 60_000
+  const h = harness(t, { debounceMs: () => debounceMs, pauseMs: () => pauseMs })
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 0, 'ainda esperando')
+  debounceMs = 8_000
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 1)
+  pauseMs = 1
+  h.receive({ fromMe: true, text: 'eu cuido' })
+  h.advance(1_000)
+  h.receive({})
+  await h.settle()
+  assert.equal(h.sent.length, 2, 'a pausa nova já venceu')
+})
+
+test('voz: ligada depois, a mesma instância passa a falar', async (t) => {
+  let on = false
+  const h = voiceHarness(t, { on: () => on, wasAudio: () => true })
+  h.receive({ text: 'um' })
+  await h.settle()
+  assert.deepEqual([h.sent.length, h.spoken.length], [1, 0])
+  on = true
+  h.receive({ text: 'dois' })
+  await h.settle()
+  assert.deepEqual([h.sent.length, h.spoken], [1, ['re: dois']])
+})
+
+test('anthropic: troca de chave refaz o cliente; chave apagada não volta a valer pelo ambiente', (t) => {
+  const antes = process.env.ANTHROPIC_API_KEY
+  t.after(() => {
+    if (antes === undefined) delete process.env.ANTHROPIC_API_KEY
+    else process.env.ANTHROPIC_API_KEY = antes
+    bindSettings(undefined)
+  })
+  process.env.ANTHROPIC_API_KEY = 'do-ambiente'
+  let key = 'k1'
+  bindSettings((chave) => (chave === 'anthropicApiKey' ? key : undefined))
+  const first = anthropic()
+  assert.equal(anthropic(), first)
+  key = 'k2'
+  const second = anthropic()
+  assert.notEqual(second, first)
+  assert.equal(second.apiKey, 'k2')
+  key = ''
+  assert.equal(anthropic().apiKey, null)
 })
