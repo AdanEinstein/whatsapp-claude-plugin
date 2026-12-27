@@ -11,7 +11,7 @@ import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, as
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
-import { isVoiceFile, voiceFilePath, voiceOn } from './voice.ts'
+import { isVoiceFile, shownTtsUrl, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
 const QR_WAIT_MS = 30_000
@@ -89,7 +89,7 @@ export function buildServer(): McpServer {
         'Configuração em uso neste servidor: modo, motor, listas, limites, áudio e voz. Os ajustes valem na hora. ' +
         '"origemDosAjustes" diz de onde veio cada um: padrão, ambiente ou alterado. Segredos (chave de API, senha ' +
         'HTTP) aparecem só como definidos ou não. As tools não mudam travas (destinatários, destinos, limites, ' +
-        'permissão do modo autônomo): quem muda é o usuário, pelo comando `ajuste`, pelo ambiente (configuração do ' +
+        'permissão do modo autônomo, servidor de voz, endereço do painel): quem muda é o usuário, pelo comando `ajuste`, pelo ambiente (configuração do ' +
         'plugin ou .env, lidos quando o servidor sobe) ou pelo painel.',
     },
     async () => {
@@ -119,7 +119,7 @@ export function buildServer(): McpServer {
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
           voz: {
             ligada: voiceOn(),
-            servidor: voiceOn() ? config.ttsUrl : null,
+            servidor: voiceOn() ? shownTtsUrl() : null,
             voz: isVoiceFile() ? null : config.ttsVoice || null,
             arquivoDeVoz: isVoiceFile() ? voiceFilePath() : null,
             segundosDeEspera: config.ttsTimeoutSeconds,

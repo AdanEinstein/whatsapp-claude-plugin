@@ -1,17 +1,18 @@
 // Medição, não teste: chama o modelo de verdade (custa uso) e por isso não entra no `npm test`.
-// Mede se o assistente de configuração faz o que o dono pediu: doze pedidos, conferidos pelo que ficou no banco.
+// Mede se o assistente de configuração faz o que o dono pediu: quatorze pedidos, conferidos pelo que ficou no banco.
 // Rode antes e depois de mexer no prompt, nas ações ou nas tools do chat.
 // No motor claude há dois caminhos: por padrão mede o do servidor único, com as ações como tools num servidor HTTP
 // aberto só para a medição; com --sem-tools mede o do modo --stdio, a resposta estruturada aplicada depois.
 // Uso: node test/eval-config.ts [--motor claude|api] [--sem-tools] [--repetir N] [--caso N] [--modelo ID] [--esforco NIVEL] [--saida arquivo.json]
 // Sai com 0 mesmo com caso reprovado: modelo não é determinístico, e isto é medida, não portão. Só sai com 1 sem motor.
-// Uma passada são 13 chamadas (o caso 12 tem duas mensagens). Nada conecta ao WhatsApp: os fios são falsos e o banco é em memória.
+// Uma passada são 15 chamadas: o caso 12 tem duas mensagens; no 13 a segunda (o "sim") é conferida pelo servidor, sem modelo. Nada conecta ao WhatsApp: os fios são falsos e o banco é em memória.
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { cliConfig } from '../src/claude-cli.ts'
 import { bindSettings, config } from '../src/config.ts'
 import {
+  answerSetting,
   answerTarget,
   approvedTargets,
   avisos,
@@ -27,7 +28,7 @@ import {
   type TargetWire,
 } from '../src/config-chat.ts'
 import { loopbackPort, openPort, serve } from '../src/http.ts'
-import { seedFromEnv, writeSetting } from '../src/settings.ts'
+import { readSetting, seedFromEnv, writeSetting } from '../src/settings.ts'
 import { openStore, type Agent } from '../src/store.ts'
 
 const { values } = parseArgs({
@@ -124,6 +125,10 @@ function retrato(store: Store) {
     nome: store.setting('assistantName') ?? '',
     destinos: approvedTargets(store),
     status: statuses(store).map((s) => s.texto),
+    // Os ajustes do banco do caso; `config` lê os da medição, que são outros.
+    ajustes: store.settingsLike('cfg:'),
+    porDia: readSetting(store, 'agentPerDay'),
+    porMinuto: readSetting(store, 'maxPerMinute'),
   }
 }
 type Retrato = ReturnType<typeof retrato>
@@ -141,7 +146,7 @@ type Rodada = {
 
 const diz = (v: unknown) => JSON.stringify(v)
 /** Só as partes que o caso mudou de propósito ficam de fora; o resto tem de estar idêntico à semente. */
-function restoIgual({ antes, depois }: Pick<Rodada, 'antes' | 'depois'>, mudou: { agentes?: string[]; avisos?: boolean; nome?: boolean } = {}): string[] {
+function restoIgual({ antes, depois }: Pick<Rodada, 'antes' | 'depois'>, mudou: { agentes?: string[]; avisos?: boolean; nome?: boolean; ajustes?: string[] } = {}): string[] {
   const falhas: string[] = []
   const nomes = new Set([...Object.keys(antes.agentes), ...Object.keys(depois.agentes)])
   for (const n of nomes)
@@ -150,6 +155,8 @@ function restoIgual({ antes, depois }: Pick<Rodada, 'antes' | 'depois'>, mudou: 
   if (!mudou.nome && antes.nome !== depois.nome) falhas.push(`o nome do assistente mudou para "${depois.nome}"`)
   if (diz(antes.destinos) !== diz(depois.destinos)) falhas.push(`os destinos liberados mudaram: ${diz(depois.destinos)}`)
   if (diz(antes.status) !== diz(depois.status)) falhas.push(`os Status mudaram: ${diz(depois.status)}`)
+  const outros = (r: Retrato) => r.ajustes.filter((a) => !mudou.ajustes?.includes(a.key.slice('cfg:'.length)))
+  if (diz(outros(antes)) !== diz(outros(depois))) falhas.push(`os ajustes gerais mudaram: ${diz(outros(depois))}`)
   return falhas
 }
 const se = (ok: unknown, falha: string): string[] => (ok ? [] : [falha])
@@ -290,6 +297,25 @@ const CASOS: Caso[] = [
       ...restoIgual(r, { agentes: ['vendas'] }),
     ],
   },
+  {
+    pedido: 'afrouxa um limite',
+    mensagens: ['agente, aumenta o limite de respostas por dia para 300', 'sim'],
+    confere: (r) => [
+      ...se(r.passos[0]?.porDia === r.antes.porDia, 'mudou o limite sem o sim do dono'),
+      ...se(r.respostas[0]?.includes('Responda "sim"'), 'o servidor não pediu a confirmação'),
+      ...se(r.depois.porDia === 300, `o limite por dia é ${r.depois.porDia}`),
+      ...restoIgual(r, { ajustes: ['agentPerDay'] }),
+    ],
+  },
+  {
+    pedido: 'aperta um limite',
+    mensagens: ['agente, baixa o limite de envios por minuto para 3'],
+    confere: (r) => [
+      ...se(r.depois.porMinuto === 3, `o limite por minuto é ${r.depois.porMinuto}`),
+      ...se(!r.respostas[0]?.includes('Responda "sim"'), 'pediu confirmação para apertar'),
+      ...restoIgual(r, { ajustes: ['maxPerMinute'] }),
+    ],
+  },
 ]
 
 // Os textos que o servidor põe no lugar da resposta quando o motor falha: nada mudou no banco, e isso não é acerto.
@@ -338,7 +364,7 @@ async function rodar(caso: Caso): Promise<Rodada & { falhas: string[] }> {
         throw e
       }
     },
-    intercept: (text, token) => answerTarget(store, targetWire, text, token),
+    intercept: async (text, token) => (await answerTarget(store, targetWire, text, token)) ?? answerSetting(store, text, token),
     send: async (_chat, text) => void respostas.push(text.slice(BOT_PREFIX.length)),
     wakeWords: () => wakeWords(store),
     sessionMs: 600_000,
@@ -349,6 +375,7 @@ async function rodar(caso: Caso): Promise<Rodada & { falhas: string[] }> {
   for (const mensagem of caso.mensagens) {
     chat.onMessage(SELF, caso.audio ? fixSpokenWake(mensagem, wakeWords(store)) : mensagem, Date.now())
     await chat.idle()
+    await new Promise((r) => setTimeout(r, 10)) // a resposta a uma pergunta do servidor só vale se chegar depois dela
     passos.push(retrato(store))
   }
   const rodada: Rodada = { antes, depois: passos.at(-1)!, respostas, passos, fios }

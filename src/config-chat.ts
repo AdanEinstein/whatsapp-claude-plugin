@@ -11,10 +11,10 @@ import { explainEngineError } from './errors.ts'
 import { COMO, makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
-import { writeSetting } from './settings.ts'
-import { voiceOn } from './voice.ts'
+import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
+import { shownTtsUrl, voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
-import { mcpToolName, type Agent } from './store.ts'
+import { API_KEY, HIDDEN_KEY, mcpToolName, type Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
 export const BOT_PREFIX = '🤖 '
@@ -104,6 +104,7 @@ export type AgentStore = {
   deleteAgent(nome: string): boolean
   setting(key: string): string | undefined
   setSetting(key: string, value: string): void
+  deleteSetting(key: string): void
   /** Ferramentas MCP liberadas no servidor. Ausente = nenhuma. */
   allowedMcpTools?(): { servidor: string; ferramenta: string }[]
 }
@@ -177,7 +178,7 @@ export function agentWarnings(
   const blocked = destinos.filter((d) => !permitted.has(toJid(d)))
   if (blocked.length)
     out.push(
-      `O agente não vai escrever para ${blocked.join(', ')}: falta liberar. Grupo seu ou o seu número: peça no chat com você mesmo ("agente, libera o grupo tal para o agente tal"). Outro número: "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`,
+      `O agente não vai escrever para ${blocked.join(', ')}: falta liberar. Grupo seu ou o seu número: peça no chat com você mesmo ("agente, libera o grupo tal para o agente tal"). Outro número: ajuste "Destinos dos agentes" (WHATSAPP_AGENT_DESTINOS), no painel ou pelo comando \`ajuste\`; vale na hora.`,
     )
   const missing = tools.filter((t) => !limits.tools.includes(t))
   if (tools.length && limits.stdio) out.push('O agente não vai usar as ferramentas: elas só funcionam no servidor único por HTTP, e este roda com --stdio.')
@@ -387,6 +388,7 @@ export async function findTarget(store: TargetStore, wire: TargetWire, busca: st
   const aviso = found.length < all.length ? ` Há mais ${all.length - found.length} grupo(s) de nome parecido, que não listei.` : ''
   const opcoes = own ? [{ jid: self!, rotulo: 'o seu próprio número' }] : found.map((g) => ({ jid: g.jid, rotulo: groupLabel(g) }))
   if (!opcoes.length) return 'Nenhum grupo do dono tem esse nome. Peça a ele o nome como aparece no WhatsApp.'
+  store.setSetting('pendingSetting', '') // uma pergunta do servidor por vez
   store.setSetting('pendingTarget', JSON.stringify({ id: randomUUID(), at: now, agente, aviso, perguntou: false, opcoes } satisfies Pending))
   return `Achei ${opcoes.length} destino(s) possível(is). O servidor pergunta ao dono qual é e, com o sim dele, manda a mensagem de teste e libera. Diga só que a pergunta de confirmação vem a seguir; não diga que já liberou.`
 }
@@ -450,6 +452,184 @@ export async function answerTarget(
     return { say, remember: '(o servidor não conseguiu confirmar o destino e pediu ao dono para responder de novo)', asks: p.id }
   }
 }
+
+/*
+ * Os ajustes gerais, a pedido do dono no chat de configuração. As recusas são as mesmas do painel (`checkSetting` e
+ * `saveSettings`), e aqui mais duas: segredo nunca entra, e afrouxar uma trava só com o "sim" do dono a uma pergunta
+ * que o servidor escreve e confere. Aperto vale na hora. O modelo só repassa o pedido.
+ */
+type SettingStore = Pick<AgentStore, 'setting' | 'setSetting' | 'deleteSetting'>
+const settingEntry = (chave: SettingKey): Setting<unknown> => SETTINGS[chave]
+/** Só vale na subida: está em `config`, mas não no registro. */
+const startOnly = (): string[] => Object.keys(config).filter((k) => !Object.hasOwn(SETTINGS, k))
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** O valor de um ajuste como o dono e o modelo o leem: sem segredo, sem caminho de arquivo e sem a senha de um endereço. */
+function shownSetting(chave: SettingKey, valor: unknown): string {
+  const s = settingEntry(chave)
+  if (s.segredo || (valor && s.caminho?.(String(valor)))) return valor ? 'definido' : 'não definido'
+  if (typeof valor === 'boolean') return valor ? 'ligado' : 'desligado'
+  if (Array.isArray(valor)) return valor.length ? valor.join(', ') : 'nenhum (lista vazia)'
+  return chave === 'ttsUrl' ? shownTtsUrl(String(valor)) : String(valor) || 'vazio'
+}
+
+/** Os ajustes para o modelo ver. O que só vale na subida entra só pelo nome. */
+export function listSettings(store: Pick<AgentStore, 'setting'>) {
+  const all = describeSettings(store)
+  return [
+    ...SETTING_KEYS.map((chave) => {
+      const { rotulo, valor, trava, segredo } = all[chave]
+      return { chave, rotulo, valor: shownSetting(chave, valor), trava, mudaPeloChat: !segredo && !settingEntry(chave).caminho?.(''), soNaSubida: false }
+    }),
+    ...startOnly().map((chave) => ({ chave, soNaSubida: true })),
+  ]
+}
+
+const pendingSettingShape = z.object({
+  /** Identifica esta pergunta, como em `pendingShape`. */
+  id: z.string(),
+  at: z.number(),
+  chave: z.string().refine((chave) => Object.hasOwn(SETTINGS, chave)),
+  valor: z.string(),
+  perguntou: z.boolean(),
+  /** O valor em uso que a pergunta mostrou ao dono (JSON): se ele mudou desde então, o "sim" já não vale. */
+  antes: z.string().default(''),
+})
+type PendingSetting = z.infer<typeof pendingSettingShape>
+function pendingSetting(store: Pick<AgentStore, 'setting'>, now: number): PendingSetting | undefined {
+  try {
+    const p = pendingSettingShape.safeParse(JSON.parse(store.setting('pendingSetting') || 'null'))
+    return p.success && now - p.data.at < PENDING_TTL_MS ? p.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const ON = /^(on|ligad[oa]|ligar?|true|sim)$/
+const OFF = /^(off|desligad[oa]|desligar?|false|nao)$/
+
+/**
+ * Muda um ajuste a pedido do dono no chat. Apertar vale na hora. Afrouxar uma trava não é aplicado aqui: fica
+ * pendente, e quem pergunta e confere o "sim" é o servidor. Devolve o que dizer ao modelo.
+ */
+export function changeSetting(store: SettingStore, chave: string, valor: string, now = Date.now()): string {
+  if (!Object.hasOwn(SETTINGS, chave))
+    return startOnly().includes(chave) ? 'Esse só muda no ambiente, e o servidor precisa reiniciar.' : `Não existe o ajuste "${chave}". Use ver_ajustes para ver os nomes.`
+  const key = chave as SettingKey
+  const s = settingEntry(key)
+  if (s.segredo)
+    return 'Segredo não entra pelo chat, e nenhum ajuste mudou. Ele se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se o dono escreveu a chave nesta conversa, avise que a mensagem ficou no histórico do WhatsApp: é melhor apagá-la e trocar a chave. Não repita a chave.'
+  let texto = valor.trim()
+  // Antes da conferência comum: o que é sempre caminho não muda por aqui nem para voltar ao padrão.
+  if (s.caminho?.(texto)) return `${s.rotulo}: ${E_CAMINHO}`
+  if (typeof s.padrao === 'boolean' && texto) {
+    // O registro lê como desligado tudo que não é "on": um "ligado" vindo do modelo desligaria.
+    const dito = plain(texto)
+    if (!ON.test(dito) && !OFF.test(dito)) return `${s.rotulo}: use "on" ou "off".`
+    texto = ON.test(dito) ? 'on' : 'off'
+  }
+  if (key === 'ttsUrl' && shownTtsUrl(texto) !== texto) return 'Endereço com usuário e senha não entra pelo chat, e nenhum ajuste mudou: defina no painel ou pelo comando `ajuste` no terminal.'
+  try {
+    checkSetting(key, texto)
+  } catch (e) {
+    return e instanceof Error ? e.message : `${s.rotulo}: valor inválido.`
+  }
+  const waiting = pendingSetting(store, now)
+  // Um pedido novo para o mesmo ajuste substitui o que esperava o "sim".
+  if (waiting?.chave === key) store.setSetting('pendingSetting', '')
+  const antes = readSetting(store, key)
+  const depois = settingValue(key, texto)
+  // Endereço de voz com senha gravada: o mesmo endereço sem ela não é mudança, e gravá-lo a apagaria.
+  if (same(antes, depois) || (key === 'ttsUrl' && shownSetting(key, antes) === shownSetting(key, depois))) return 'Já está assim.'
+  // As recusas do servidor de voz vêm antes da pergunta: o dono não confirma o que não vai valer.
+  const voice = voiceRefusal(voiceServerRefusal(store, key === 'ttsUrl' ? { ttsUrl: texto || null } : {}))
+  if (voice) return voice
+  if (s.trava && (s.afrouxa?.(antes, depois) ?? true)) {
+    // Uma pergunta por vez: a que ainda nem foi feita não pode sumir sem o dono saber.
+    const target = pendingTarget(store, now)
+    const lost = waiting && waiting.chave !== key && !waiting.perguntou ? `a mudança de "${settingEntry(waiting.chave as SettingKey).rotulo}"` : target && !target.perguntou ? 'a liberação do destino' : ''
+    const dropped = lost && ` Só cabe uma confirmação por vez: ${lost} foi deixada de lado; diga ao dono para pedi-la de novo depois.`
+    store.setSetting('pendingTarget', '')
+    store.setSetting('pendingSetting', JSON.stringify({ id: randomUUID(), at: now, chave: key, valor: texto, perguntou: false, antes: '' } satisfies PendingSetting))
+    return `Isso afrouxa uma trava. O servidor pergunta ao dono e só aplica com o sim dele. Diga só que a pergunta de confirmação vem a seguir; não diga que já mudou.${dropped}`
+  }
+  const refused = applySetting(store, key, texto)
+  if (refused) return refused
+  const chatOff = key === 'agentEnabled' ? ' Avise o dono: com isso este chat também para de responder, e religar é pelo painel ou pelo comando `ajuste agentEnabled on` no terminal.' : ''
+  return `Ajuste "${s.rotulo}" agora é ${shownSetting(key, readSetting(store, key))}. Vale a partir de já.${chatOff}`
+}
+
+/** Grava com as mesmas recusas do painel. Devolve o motivo se não deu. */
+function applySetting(store: SettingStore, chave: SettingKey, valor: string): string | undefined {
+  return voiceRefusal(saveSettings(store, new Map([[chave, checkSetting(chave, valor)]])))
+}
+const voiceRefusal = (motivo: string | undefined): string | undefined =>
+  motivo && `${motivo} Isso se faz no painel ou pelo comando \`ajuste\`, nunca por este chat: não peça a chave ao dono.`
+
+/** A pergunta de confirmação, escrita pelo servidor e feita uma vez só. */
+export function settingQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, now = Date.now()): string | undefined {
+  const p = pendingSetting(store, now)
+  if (!p || p.perguntou) return undefined
+  const chave = p.chave as SettingKey
+  const antes = readSetting(store, chave)
+  store.setSetting('pendingSetting', JSON.stringify({ ...p, perguntou: true, antes: JSON.stringify(antes) } satisfies PendingSetting))
+  const { rotulo, risco } = settingEntry(chave)
+  return `Você pediu para mudar "${rotulo}" de ${shownSetting(chave, antes)} para ${shownSetting(chave, settingValue(chave, p.valor))}.${risco ? ` ${risco}` : ''} Responda "sim" para valer.`
+}
+
+/** Junta à resposta do modelo a pergunta do servidor sobre um ajuste, se houver. */
+export function withSettingQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, reply: string): string | Said {
+  const question = settingQuestion(store)
+  const id = question ? pendingSetting(store, Date.now())?.id : undefined
+  return question && id
+    ? { say: `${reply}\n\n${question}`, remember: `${reply}\n\n(o servidor perguntou ao dono se confirma a mudança de ajuste)`, asks: id }
+    : reply
+}
+
+/** A pergunta do servidor que estiver pendente, sobre um destino ou sobre um ajuste: nunca há as duas. */
+export function withServerQuestion(store: Pick<AgentStore, 'setting' | 'setSetting'>, reply: string, targets: boolean): string | Said {
+  const out = targets ? withTargetQuestion(store, reply) : reply
+  return typeof out === 'string' ? withSettingQuestion(store, out) : out
+}
+
+/**
+ * A mensagem do dono logo depois da pergunta sobre um ajuste: é o único lugar que aplica o afrouxamento de uma trava.
+ * Mesmo contrato de `answerTarget`: qualquer coisa que não seja um sim ou um não encerra a pergunta e segue para o assistente.
+ */
+export function answerSetting(store: SettingStore, text: string, token?: string, now = Date.now()): Said | undefined {
+  const p = pendingSetting(store, now)
+  if (!p?.perguntou || (token !== undefined && p.id !== token)) return undefined
+  store.setSetting('pendingSetting', '')
+  // O modelo lembra o que aconteceu de verdade: sem `remember`, o histórico falaria da confirmação de um destino.
+  const tell = (say: string): Said => ({ say, remember: `(o servidor respondeu ao dono) ${say}` })
+  const said = plain(text).trim().replace(/[\s.!]+$/, '')
+  if (NO.test(said)) return tell('Certo, não mudei nada.')
+  if (!YES.test(said)) return undefined
+  const chave = p.chave as SettingKey
+  const { rotulo } = settingEntry(chave)
+  if (JSON.stringify(readSetting(store, chave)) !== p.antes) return tell(`Não mudei nada: "${rotulo}" já não tem o valor que eu mostrei na pergunta. Peça de novo.`)
+  try {
+    const refused = applySetting(store, chave, p.valor)
+    if (refused) return tell(refused)
+  } catch (e) {
+    return tell(`Não mudei nada: ${e instanceof Error ? e.message : e}`)
+  }
+  return tell(`Feito: "${rotulo}" agora é ${shownSetting(chave, readSetting(store, chave))}.`)
+}
+
+/*
+ * Chave da Anthropic colada na conversa: o servidor a reconhece pelo formato e responde sem chamar o modelo, que assim
+ * nunca a vê, não a repete e não a guarda num aviso ou nas instruções de um agente. Em messages.db ela também já entrou oculta (`hideSecrets`). Nas mensagens seguintes ela segue
+ * escondida no histórico. A chave de outro serviço não tem formato conhecido: para ela valem a recusa da tool e o prompt.
+ */
+const PASTED_KEY =
+  'Sua mensagem tem uma chave de API. Não a usei em nenhum ajuste nem a guardei neste servidor, mas a mensagem continua no histórico do WhatsApp, no seu celular: apague-a e troque a chave. Chave se define no painel, em Ajustes, ou pelo comando `ajuste` no terminal. Se havia outro pedido, mande de novo sem a chave.'
+export const withoutKeys =
+  (ask: ConfigDeps['ask']): ConfigDeps['ask'] =>
+  async (turns) => {
+    const clean = turns.map((t) => ({ ...t, content: t.content.replace(API_KEY, HIDDEN_KEY) }))
+    return clean.at(-1)?.content === turns.at(-1)?.content ? ask(clean) : PASTED_KEY
+  }
 
 /*
  * Escrever primeiro a um contato, a pedido do dono no chat de configuração. O assistente não escreve a ninguém:
@@ -1021,6 +1201,21 @@ export const configTools = (store: AgentStore, status?: StatusWire, targets?: Ta
     inputSchema: z.object({ id: z.string() }),
     run: async ({ id }) => removeAviso(store, id),
   }),
+  configTool({
+    name: 'ver_ajustes',
+    description: 'Lista os ajustes gerais do servidor, com a chave, o nome e o valor em uso. Segredo e caminho de arquivo aparecem só como definidos ou não.',
+    inputSchema: z.object({}),
+    run: async () => json(listSettings(store)),
+  }),
+  configTool({
+    name: 'mudar_ajuste',
+    description: 'Muda um ajuste geral do servidor. Apertar uma trava vale na hora; afrouxar pede confirmação, que o servidor faz. Segredo não se muda por aqui.',
+    inputSchema: z.object({
+      chave: z.string().max(60).describe('A chave do ajuste, como em ver_ajustes'),
+      valor: z.string().max(4000).describe('O valor novo. Lista: os itens separados por vírgula, e ela substitui a lista inteira (para acrescentar, mande os atuais e o novo). Ligar ou desligar: "on" ou "off". Vazio = volta ao padrão'),
+    }),
+    run: async ({ chave, valor }) => changeSetting(store, chave, valor),
+  }),
   ...(status ? statusTools(store, status) : []),
   ...(targets ? targetTools(store, targets) : []),
   ...(sender ? sendTools(store, sender.wire, sender.show) : []),
@@ -1128,7 +1323,8 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Respostas em áudio: com a voz ligada neste servidor (está dito no fim deste texto), o agente responde com mensagem de voz, na voz do dono. Por padrão, quem manda áudio recebe áudio e quem escreve recebe texto. Para mudar isso num agente (responder sempre em áudio, nunca em áudio, ou só em certa situação), escreva nas instruções dele: não há campo para isso. Em áudio vai uma mensagem só e curta; resposta longa ou em várias mensagens sai escrita, e gerar o áudio pode levar de segundos a minutos. Para um envio a pedido do dono sair em áudio ("manda um áudio pro João..."), diga isso no pedido que você passa ao agente. Com a voz desligada, diga ao dono que ela se liga na configuração do plugin, com o arquivo de voz (.ovsvoice) exportado do VoiceStudio, e não prometa áudio.
 - Reações com emoji: o agente reage sozinho, de vez em quando, só nas conversas em que o próprio dono costuma reagir e com os emojis que ele usa ali. Não há o que configurar; para proibir, escreva "não reaja" nas instruções do agente.
 - Escrever a um contato: você não escreve a ninguém, mas o agente de um contato escreve. Quando o dono pedir para mandar mensagem a alguém, use enviar_pelo_agente com o contato como ele falou (o nome que está na agenda dele, ou o número), o que ele quer que seja dito e, se ele citou, o nome do agente. Só funciona para quem está na lista de contatos de um agente ligado e que não seja silencioso; quem procura o contato e confere isso é o servidor, então não peça número nem ID antes de tentar. O agente redige no tom dele e envia na hora, sem outra confirmação: só use quando o dono pediu o envio nesta conversa, e passe o pedido fiel ao que ele disse, sem acrescentar preço, prazo ou promessa. Se ficou dúvida sobre para quem ou sobre o que dizer (áudio mal transcrito, pedido vago), pergunte antes de enviar. Você não vê o texto que o agente escreveu: o servidor o mostra ao dono junto da sua resposta, então não o repita nem invente; diga só para quem foi e por qual agente. Se nada foi enviado, repasse o motivo como veio. Um pedido, um envio: nunca reenvie o que a conversa já mostra como enviado, a não ser que o dono peça de novo.
-- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos, do Status e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
+- Ajustes gerais (destinatários permitidos, limites, modelo padrão, pausa, retenção e os demais): use ver_ajustes para ver os nomes e os valores e mudar_ajuste para mudar. Só mude o que o dono pediu, com o valor que ele deu; se ficou dúvida sobre o valor (áudio mal transcrito, número estranho), pergunte antes. Quando a tool disser que o servidor vai pedir confirmação, diga só que a pergunta vem a seguir e não faça outra pergunta nessa resposta: a próxima mensagem do dono responde ao servidor. Só cabe uma confirmação por vez. Para calar os agentes, use set_agent_active, e não o ajuste agentEnabled, que desliga também este chat. Chave de API e outras senhas não se mudam por aqui: mande o dono ao painel. Se ele escrever uma na conversa, não a repita nem a guarde em lugar nenhum, e avise que a mensagem ficou no histórico do WhatsApp.
+- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos, do Status, dos ajustes gerais e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>
@@ -1142,7 +1338,7 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
   // O que os agentes enviaram a pedido do dono nesta resposta. Uma conversa só, em fila: zera a cada pergunta.
   const shown: string[] = []
   const tools = agentTools(store, status, targets, sender && { wire: sender, show: (text) => void shown.push(text) })
-  return async (turns: Turn[]): Promise<string | Said | undefined> => {
+  return withoutKeys(async (turns) => {
     shown.length = 0
     try {
       const { modelo, esforco } = assistantRun()
@@ -1163,11 +1359,11 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
           : `O modelo parou antes de terminar (${res.stop_reason}). Confira com "lista o que tem" o que chegou a ser feito.`
       }
       const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
-      return withShown(targets ? withTargetQuestion(store, reply) : reply, shown)
+      return withShown(withServerQuestion(store, reply, !!targets), shown)
     } catch (e) {
       if (!shown.length) throw e
       logger.error(e)
       return withShown(`Erro ao falar com o Claude depois deste envio, que saiu. ${explainEngineError(e)}`, shown)
     }
-  }
+  })
 }

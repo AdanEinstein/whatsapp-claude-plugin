@@ -11,8 +11,8 @@ import { claudeReply, makeAgentRunner } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, setAutonomous, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
-import { hideAccessCode, innerContent, messageText, timestampSeconds } from './store.ts'
+import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, setAutonomous, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { hideSecrets, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
@@ -205,8 +205,8 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({
     ask: (turns) => (config.agentEngine === 'claude' ? askCli(turns) : askApi(turns)),
-    // O "sim" do dono à pergunta de qual grupo liberar é conferido pelo servidor, sem passar pelo modelo.
-    intercept: (text, token) => answerTarget(store, targetWire, text, token),
+    // O "sim" do dono a uma pergunta do servidor (qual grupo liberar, ou afrouxar uma trava) é conferido aqui, sem o modelo.
+    intercept: async (text, token) => (await answerTarget(store, targetWire, text, token)) ?? answerSetting(store, text, token),
     send: (chat, text) => sendText(chat, text, 'config'),
     wakeWords: () => wakeWords(store),
     sessionMs: 10 * 60_000,
@@ -228,7 +228,7 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
         // O link do painel não depende do modo autônomo: quem responde é o servidor, sem modelo.
         const link = answerPanelAsk(text, ts, { wakeWords: wakeWords(store), accessLink: painel?.accessLink })
         // No erro, o texto sai com o código oculto: ele não vai para log nenhum.
-        if (link) void sendText(chat, BOT_PREFIX + link, 'config').catch((e) => logger.error(`link do painel não enviado: ${hideAccessCode(String(e))}`))
+        if (link) void sendText(chat, BOT_PREFIX + link, 'config').catch((e) => logger.error(`link do painel não enviado: ${hideSecrets(String(e))}`))
         else if (config.agentEnabled) configChat.onMessage(chat, text, ts, receivedAt)
       } else if (config.agentEnabled) runner.onMessage(m, live) // proibido no servidor: nem agente nem chat de configuração
     }
