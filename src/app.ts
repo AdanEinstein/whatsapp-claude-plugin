@@ -17,7 +17,11 @@ import { seedFromEnv } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
+import { catalog } from './tools.ts'
 export { buildServer } from './tools.ts'
+
+// Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
+const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
 
 /** O painel web com as dependências de produção. Só existe em HTTP. */
 export const buildPainel = (port: () => number, bearerOk: (authorization: string) => boolean) =>
@@ -37,6 +41,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
+    dados: { store, targets: targetWire, catalog },
   })
 
 export async function start(): Promise<void> {
@@ -104,8 +109,6 @@ export async function start(): Promise<void> {
       warm: () => void ensureSpeechServer().catch(() => undefined),
     },
   })
-  // Liberar um destino manda uma mensagem de teste nele; sai com o prefixo 🤖, como tudo que o chat de configuração envia.
-  const targetWire: TargetWire = { groups: listGroups, send: (jid, text) => sendText(jid, text, 'config'), self: selfJid }
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
   const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
   const askCli = cliConfig(store, statusWire, targetWire, sendWire)
