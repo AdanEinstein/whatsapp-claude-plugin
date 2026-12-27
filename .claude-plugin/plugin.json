@@ -74,7 +74,8 @@
     "WhatsApp Claude Plugin": {
       "command": "node",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/src/server.ts"
+        "${CLAUDE_PLUGIN_ROOT}/src/server.ts",
+        "--stdio"
       ],
       "env": {
         "WHATSAPP_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
