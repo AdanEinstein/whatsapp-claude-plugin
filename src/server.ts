@@ -20,8 +20,8 @@ if (config.stdio) {
   const server = await claimPort()
   // Depois da porta: quem sai sem ela não deixa nem o token na pasta.
   const token = config.httpToken || readOrCreateToken(config.dataDir)
-  const { buildServer, start } = await import('./app.ts')
-  serve(server, { token, buildServer, onShutdown: () => process.exit(0) })
+  const { bridge, buildServer, start } = await import('./app.ts')
+  serve(server, { token, buildServer, bridge: bridge.handle, onShutdown: () => process.exit(0) })
   logger.warn(`servidor no ar por HTTP na porta ${config.port}; dados em ${config.dataDir}`)
   await start()
 }

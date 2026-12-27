@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
+import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
 import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
@@ -16,15 +17,25 @@ import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, 
 
 export { buildServer } from './tools.ts'
 
+const fileServers = () => readMcpFile(config.agentMcpConfig)
+/** O portão MCP, um por processo. Só atende depois que server.ts o liga à porta. */
+export const bridge = makeBridge({ fileServers, store, connect: makeConnect({ fileServers, store }) })
+
 export async function start(): Promise<void> {
   // Só o nome da variável: o valor pode ser segredo.
   for (const variavel of seedFromEnv(store, process.env)) logger.error(`${variavel} com valor inválido: ignorada, vale o valor anterior`)
   bindSettings((chave) => store.setting('cfg:' + chave))
 
   if (config.agentEnabled && config.agentMcpConfig && !existsSync(config.agentMcpConfig))
-    logger.warn(`WHATSAPP_AGENT_MCP_CONFIG aponta para ${config.agentMcpConfig}, que não existe: agentes com ferramentas vão falhar`)
+    logger.warn(`WHATSAPP_AGENT_MCP_CONFIG aponta para ${config.agentMcpConfig}, que não existe: os agentes ficam sem as ferramentas dele`)
   if (config.agentEnabled && isVoiceFile() && !existsSync(voiceFilePath()))
     logger.warn(`WHATSAPP_TTS_VOICE aponta para ${voiceFilePath()}, que não existe: as respostas vão em texto`)
+  // Sem porta nossa (--stdio), ou com ela só noutra interface, o `claude -p` não tem como chegar ao portão.
+  const base = config.stdio ? undefined : bridgeBase(config.host, config.port)
+  const agentBridge = base ? { openRun: bridge.openRun, configFile: (run: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(run, base) } : undefined
+  if (agentBridge) void bridge.migrate() // sem esperar: a primeira execução espera por ela, a conexão não
+  else if (store.agents().some((a) => a.ferramentas))
+    logger.warn('há agentes com ferramentas, mas elas só funcionam no servidor único por HTTP em 127.0.0.1 (sem --stdio): por aqui eles respondem sem elas')
   // O id que o servidor de fala deu à voz do arquivo fica no banco: ela é importada uma vez, não a cada subida.
   const voiceId = makeVoiceId({ get: () => store.setting('ttsVoiceImport'), set: (value) => store.setSetting('ttsVoiceImport', value) })
   // Montado sempre, com o modo autônomo ligado ou não: quem decide se alguém responde é lido a cada uso.
@@ -34,7 +45,7 @@ export async function start(): Promise<void> {
     history: (chat) => store.peek(chat, 20),
     // Os destinos liberados no chat de configuração mudam sem reiniciar: lidos a cada resposta.
     ask: (system, history, agent) =>
-      config.agentEngine === 'claude' ? cliReply(system, history, agent, serverTargets(store)) : claudeReply(system, history, agent),
+      config.agentEngine === 'claude' ? cliReply(system, history, agent, serverTargets(store), agentBridge) : claudeReply(system, history, agent),
     send: sendText,
     debounceMs: () => config.agentDebounceSeconds * 1000,
     pauseMs: () => config.agentPauseMinutes * 60_000,

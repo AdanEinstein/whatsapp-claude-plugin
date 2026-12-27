@@ -592,6 +592,12 @@ export function makeBridge(deps: BridgeDeps) {
   return { catalog, allowedFor, allow, setFixed, setServerOn, addHttpServer, removeHttpServer, view, openRun, list, call, migrate, handle, close }
 }
 
+/** O endereço do portão visto desta máquina; ausente = o servidor só escuta noutra interface, e a ponte recusa quem não é local. */
+export function bridgeBase(host: string, port: number): string | undefined {
+  const local = { '127.0.0.1': '127.0.0.1', '0.0.0.0': '127.0.0.1', '::': '127.0.0.1', localhost: 'localhost', '::1': '[::1]' }[host]
+  return local && `http://${local}:${port}`
+}
+
 /**
  * A configuração do `claude -p` para uma execução: um servidor por nome original, apontando para o portão, com o
  * token no cabeçalho. Arquivo 0600 em pasta própria: na linha de comando o token apareceria em `ps`.
