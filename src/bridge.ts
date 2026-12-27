@@ -100,6 +100,8 @@ export type ServerView = {
     /** Texto de terceiro, cortado; `descricaoCortada` = há mais do que o dono está vendo. */
     descricao: string
     descricaoCortada: boolean
+    /** O esquema dos argumentos como a origem o descreve: texto de terceiro. */
+    esquema: Record<string, unknown>
     /** Da descrição e do esquema mostrados: devolvida a `allow`, garante que se libera o que foi visto. */
     impressao: string
     liberada: boolean
@@ -447,6 +449,7 @@ export function makeBridge(deps: BridgeDeps) {
           nomeCompleto: fullName(t),
           descricao: t.descricao.slice(0, 500),
           descricaoCortada: t.descricao.length > 500,
+          esquema: JSON.parse(t.esquema) as Record<string, unknown>,
           impressao: fingerprint(t.descricao, t.esquema),
           liberada: !!t.liberada,
           mudou: !!t.mudou,

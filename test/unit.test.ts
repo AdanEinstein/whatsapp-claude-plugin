@@ -3660,3 +3660,42 @@ test('salvar um agente avisa da ferramenta que o servidor não liberou, lendo o 
     s.close()
   }
 })
+
+test('ponte: servidor de origem por HTTP de verdade, cadastrado no painel ou no arquivo, com o cabeçalho secreto', async () => {
+  // A origem é outra ponte: só responde a quem manda o cabeçalho certo.
+  const origem = bridgeHarness()
+  await origem.release('drive', 'buscar')
+  const dela = await origem.run('mcp__drive__buscar')
+  const { server } = await bridgeServer(origem.bridge)
+  const s = openStore(':memory:')
+  const url = `${baseUrl(server)}/ponte/drive`
+  const fileServers = () => ({ doarquivo: { type: 'http', url: '${URL_A}', headers: { Authorization: 'Bearer ${TOKEN_A}' } } })
+  const bridge = makeBridge({ store: s, fileServers, connect: makeConnect({ store: s, fileServers, env: { URL_A: url, TOKEN_A: dela.token } }) })
+  try {
+    bridge.addHttpServer({ nome: 'notas', url, cabecalho: `Authorization: Bearer ${dela.token}` })
+    // Cadastrado no painel não lê o ambiente: o texto vai como está, e a origem recusa.
+    bridge.addHttpServer({ nome: 'esperto', url, cabecalho: 'Authorization: Bearer ${TOKEN_A}' })
+    for (const nome of ['doarquivo', 'notas', 'esperto']) bridge.setServerOn(nome, true)
+    const vista = await bridge.view()
+    assert.deepEqual(vista.servidores.map((x) => [x.nome, x.erro, x.ferramentas.map((t) => t.nome)]), [
+      ['doarquivo', null, ['buscar']],
+      ['esperto', 'O servidor recusou a credencial.', []],
+      ['notas', null, ['buscar']],
+    ])
+    assert.deepEqual(Object.keys((vista.servidores[2]!.ferramentas[0]!.esquema as { properties: object }).properties), ['pasta', 'termo'])
+    for (const nome of ['doarquivo', 'notas']) bridge.allow(nome, 'buscar', true)
+    const { token } = await bridge.openRun({ agente: 'loja', ferramentas: ['mcp__doarquivo__buscar', 'mcp__notas__buscar'] })
+    for (const nome of ['doarquivo', 'notas']) assert.match(said(await bridge.call(token, nome, 'buscar', { termo: nome })), /ok/)
+    assert.deepEqual(origem.calls.map((c) => c.args), [{ termo: 'doarquivo' }, { termo: 'notas' }])
+    dela.close()
+    assert.deepEqual(await bridge.call(token, 'notas', 'buscar', {}), { isError: true, content: [{ type: 'text', text: 'A ferramenta falhou.' }] })
+    const depois = await bridge.view()
+    assert.deepEqual(depois.servidores.map((x) => x.erro), Array(3).fill('O servidor recusou a credencial.'))
+    assert.ok(!JSON.stringify([vista, depois]).includes(dela.token))
+  } finally {
+    bridge.close()
+    closeServer(server)
+    s.close()
+    origem.s.close()
+  }
+})
