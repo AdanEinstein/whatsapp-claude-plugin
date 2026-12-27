@@ -2,24 +2,33 @@
 // O servidor grava a lista inteira de uma vez, e o chat de configuração mexe na mesma lista: toda gravação relê antes.
 import { api, ErroDaApi } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
-import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, somarMinutos, validadePorExtenso, validar } from './avisos-lib.js'
+import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, mesclar, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, somarMinutos, validadePorExtenso, validar } from './avisos-lib.js'
 
 const CONFERIR_MS = 15_000 // aviso que vence com a tela aberta sai dela
 const ESPERA_NOMES_MS = 1_000 // a lista não espera a agenda mais do que isto
 const ESPERA_BUSCA_MS = 300
 const MOSTRAR = 8 // contatos achados de uma vez
 
+// Sobrevivem à saída da tela: um toque em "Início" por engano não pode custar o que o dono escreveu.
+const conhecidos = new Map() // endereço → contato da agenda
+let pendentes = {} // { novo, edicao: { aviso, rascunho } }
+
+const trocarTexto = (no, texto) => no.textContent === texto || (no.textContent = texto) // reescrever igual desfaz a seleção do dono
+/** Põe o recado e garante que ele esteja à vista. */
+function dizer(resposta, tom, oQue) {
+  resposta[tom](oQue)
+  resposta.no.scrollIntoView({ block: 'nearest' })
+}
 const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-const maiuscula = (texto) => texto[0].toLocaleUpperCase('pt-BR') + texto.slice(1)
 
 /** Uma opção com caixa ou bolinha. `detalhe` em letra de apoio. */
 function opcao({ tipo, grupo, rotulo, detalhe, marcada, aoMudar }) {
-  const controle = el('input', { type: tipo, name: grupo, checked: marcada, onchange: () => aoMudar(controle.checked) })
+  const controle = el('input', { type: tipo, name: grupo, checked: marcada, onchange: () => aoMudar?.(controle.checked) })
   return { controle, no: el('label', { className: 'aviso-opcao' }, controle, el('span', {}, rotulo, detalhe && el('span', { className: 'nota' }, detalhe))) }
 }
 
 /** Busca na agenda: digite, toque no nome. `aoEscolher(contato)` devolve a frase do que houve. */
-function buscaDeContato({ aoEscolher, jaEscolhido }) {
+function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
   const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search' })
   const c = campo({ rotulo: 'Procurar na agenda', ajuda: 'Pelo nome ou pelo número.', controle: entrada })
   const achados = el('ul', { className: 'lista aviso-achados' })
@@ -71,19 +80,33 @@ function buscaDeContato({ aoEscolher, jaEscolhido }) {
   }
   entrada.addEventListener('input', () => {
     const dito = entrada.value.trim()
+    aoDigitar()
     clearTimeout(espera)
     vez++
     if (dito.length < 2) return limpar()
     espera = setTimeout(() => procurar(dito), ESPERA_BUSCA_MS)
   })
   entrada.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return
-    e.preventDefault() // Enter aqui procura; não guarda o aviso
+    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return
+    e.preventDefault() // Enter aqui procura, ou escolhe o único achado; não guarda o aviso
+    const unico = achados.children.length === 1 && achados.querySelector('button')
+    if (unico) return unico.click()
     clearTimeout(espera)
     const dito = entrada.value.trim()
     if (dito.length >= 2) void procurar(dito)
   })
-  return { no: el('div', { className: 'aviso-busca' }, c.no, situacao, achados), entrada }
+  const no = el('div', { className: 'aviso-busca' }, c.no, situacao, achados)
+  // Setas andam entre o campo e os achados, como em toda busca.
+  no.addEventListener('keydown', (e) => {
+    const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    if (!passo) return
+    const paradas = [entrada, ...achados.querySelectorAll('button')]
+    const proxima = paradas[paradas.indexOf(document.activeElement) + passo]
+    if (!proxima) return
+    e.preventDefault()
+    proxima.focus()
+  })
+  return { no, entrada }
 }
 
 export const tela = {
@@ -99,14 +122,19 @@ export const tela = {
     let fechada = false
     let fila = Promise.resolve()
     let editando // a linha com o formulário aberto
-    const conhecidos = new Map() // endereço → contato da agenda
+    let naoCarregou = false
+    let lidaEm = 0
+    let modoAutonomo = estado.modoAutonomo
+    let tirado // o lugar do último aviso tirado, com "Desfazer"
+    const semContato = new Set() // endereços que não estão na agenda: não adianta perguntar de novo
     const linhas = new Map() // id → linha
 
     const agora = () => somarMinutos(relogio.agora, Math.floor((Date.now() - relogio.em) / 60_000))
     const validade = (expira) => validadePorExtenso(expira, agora()) + (expira && outroFuso ? ', no horário do servidor' : '')
     const nomesDe = (contatos) => pessoasDe(contatos, conhecidos).map((p) => p.nomeNaFrase)
+    const dizerEscopoDe = ({ agentes: nomes, contatos }) => escopoPorExtenso(nomes, nomesDe(contatos), agentes)
 
-    const desdeJa = (feito, { expira }) => `${feito}. Vale desde já, ${expira ? validade(expira) : 'até você tirar'}.`
+    const guardado = (feito, { expira }) => recadoDeGuardado(feito, expira && validade(expira), { modoAutonomo, agentes })
 
     // ---- Servidor ----
 
@@ -122,13 +150,14 @@ export const tela = {
     const guardarContato = (contato) => contato.jids.forEach((jid) => conhecidos.set(jid, contato))
     /** Acha na agenda o nome de cada endereço gravado. O que falhar fica com o número, e a próxima leitura tenta de novo. */
     async function lerNomes(lista) {
-      const faltam = [...new Set(lista.flatMap((a) => a.para.contatos.map(endereco)))].filter((jid) => !conhecidos.has(jid))
+      const faltam = [...new Set(lista.flatMap((a) => a.para.contatos.map(endereco)))].filter((jid) => !conhecidos.has(jid) && !semContato.has(jid))
       const levar = async () => {
         for (let jid; (jid = faltam.pop()); ) {
           if (conhecidos.has(jid)) continue // veio com o outro endereço da mesma pessoa
-          const achados = await api(`/api/contatos?busca=${encodeURIComponent(jid.split('@')[0])}`).catch(() => [])
-          const contato = achados.find((c) => c.jids.includes(jid))
+          const achados = await api(`/api/contatos?busca=${encodeURIComponent(jid.split('@')[0])}`).catch(() => undefined)
+          const contato = achados?.find((c) => c.jids.includes(jid))
           if (contato) guardarContato(contato)
+          else if (achados) semContato.add(jid)
         }
       }
       await Promise.all([levar(), levar(), levar(), levar()])
@@ -152,29 +181,33 @@ export const tela = {
 
     // ---- Formulário, o mesmo para guardar e para editar ----
 
-    /** `aviso`: o que está sendo editado; sem ele, o formulário guarda um novo. */
-    function formulario({ aviso, aoSalvar, aoCancelar }) {
+    /** `aviso`: o que está sendo editado; sem ele, o formulário guarda um novo. `antes`: o rascunho de uma visita anterior. */
+    function formulario({ aviso, antes, aoSalvar, aoCancelar }) {
+      const comeco = antes ?? (aviso ? { ...aviso, agentes: aviso.para.agentes, contatos: aviso.para.contatos, soAgentes: aviso.para.agentes.length > 0, soContatos: aviso.para.contatos.length > 0 } : { texto: '', expira: '', agentes: [], contatos: [], id: novoId() })
       let original = aviso
-      let id = aviso?.id ?? novoId()
-      let atalho = aviso ? undefined : 'nunca'
-      let contatos = aviso?.para.contatos ?? []
-      let marcados = aviso?.para.agentes ?? []
+      let visto // a versão de fora que o dono já soube que vai substituir
+      let { id, contatos, agentes: marcados } = comeco
+      let atalho = comeco.expira ? undefined : 'nunca'
       const grupo = `escopo-${id}`
 
       // Texto
       const texto = campo({
         rotulo: 'O que os agentes devem saber',
-        ajuda: 'Eles leem exatamente isto. Em vez de “hoje” ou “amanhã”, escreva a data.',
-        controle: el('textarea', { rows: 2, value: aviso?.texto ?? '' }),
+        ajuda: 'Em vez de “hoje” ou “amanhã”, escreva a data.',
+        controle: el('textarea', { rows: 2, value: comeco.texto }),
       })
       const conta = el('span', { className: 'nota aviso-conta', id: `${texto.controle.id}-conta` })
       texto.controle.setAttribute('aria-describedby', `${texto.controle.getAttribute('aria-describedby')} ${conta.id}`)
       texto.no.classList.add('aviso-campo-texto')
       texto.no.append(conta)
-      const contar = () => (conta.textContent = `${texto.controle.value.trim().length} de ${MAX_TEXTO}`)
+      const contar = () => {
+        const tamanho = texto.controle.value.trim().length
+        conta.classList.toggle('aviso-passou', tamanho > MAX_TEXTO)
+        conta.textContent = tamanho > MAX_TEXTO ? `${tamanho - MAX_TEXTO} a mais` : `${tamanho} de ${MAX_TEXTO}`
+      }
 
       // Validade
-      const expira = campo({ rotulo: 'Vale até', controle: el('input', { type: 'datetime-local', max: '9999-12-31T23:59', value: aviso?.expira ?? '' }) })
+      const expira = campo({ rotulo: 'Até quando vale', controle: el('input', { type: 'datetime-local', max: '9999-12-31T23:59', value: comeco.expira }) })
       const botoes = Object.entries({ hora: 'Por 1 hora', dia: 'Fim do dia', nunca: 'Sem prazo' }).map(([nome, rotulo]) => {
         const no = botao(rotulo, () => usarAtalho(nome))
         no.dataset.atalho = nome
@@ -182,7 +215,9 @@ export const tela = {
       })
       const eco = el('p', { className: 'nota', 'aria-live': 'polite' })
       expira.controle.before(el('div', { className: 'aviso-atalhos', role: 'group', 'aria-label': 'Atalhos da validade' }, botoes))
-      expira.controle.after(eco)
+      // A hora muda a cada minuto: fora da região viva, para o leitor de tela não falar sozinho.
+      const horaDeLa = el('p', { className: 'nota' })
+      expira.controle.after(eco, horaDeLa)
       function dizerValidade() {
         const { value, validity } = expira.controle
         const base = validity.badInput
@@ -193,8 +228,9 @@ export const tela = {
               ? `Vale ${validadePorExtenso(value.slice(0, 16), agora())}.`
               : 'Esse horário já passou.'
         eco.hidden = expira.controle.hasAttribute('aria-invalid')
-        const dito = outroFuso ? `${base} A hora é a do servidor, onde agora são ${agora().slice(11)}.` : base
-        if (eco.textContent !== dito) eco.textContent = dito
+        trocarTexto(eco, base)
+        horaDeLa.hidden = !outroFuso || (!value && !validity.badInput)
+        trocarTexto(horaDeLa, `A hora é a do servidor, onde agora são ${agora().slice(11)}.`)
         const ativo = validity.badInput ? undefined : value ? atalho : 'nunca'
         for (const no of botoes) no.setAttribute('aria-pressed', String(no.dataset.atalho === ativo))
       }
@@ -208,9 +244,9 @@ export const tela = {
 
       // Para quem
       const resumo = el('span', { className: 'nota' })
-      const erroAgentes = el('p', { className: 'campo-erro', role: 'status' })
-      const erroContatos = el('p', { className: 'campo-erro', role: 'status' })
-      const caixas = el('div', { className: 'aviso-dentro' })
+      const erroAgentes = el('p', { className: 'campo-erro', role: 'status', id: `${grupo}-erro-agentes` })
+      const erroContatos = el('p', { className: 'campo-erro', role: 'status', id: `${grupo}-erro-contatos` })
+      const caixas = el('div')
       const escolhidos = el('ul', { className: 'lista aviso-escolhidos' })
       const dentroContatos = el('div', { className: 'aviso-dentro' })
       const mostrarErro = (no, dito) => no.replaceChildren(...(dito ? [icone('atencao'), dito] : []))
@@ -218,17 +254,19 @@ export const tela = {
       const alternar = (todos, alguns, dentro, erro) => {
         const mudar = () => {
           dentro.hidden = !alguns.controle.checked
-          mostrarErro(erro, '')
+          erro('')
           dizerEscopo()
         }
         for (const o of [todos, alguns]) o.controle.addEventListener('change', mudar)
         return mudar
       }
-      const nada = () => {}
-      const todosAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Todos os agentes', marcada: !marcados.length, aoMudar: nada })
-      const algunsAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Só alguns agentes', marcada: marcados.length > 0, aoMudar: nada })
-      const todasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Todas as conversas', marcada: !contatos.length, aoMudar: nada })
-      const algumasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Só com certos contatos', marcada: contatos.length > 0, aoMudar: nada })
+      const todosAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Todos os agentes', marcada: !comeco.soAgentes })
+      const algunsAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Só alguns agentes', marcada: !!comeco.soAgentes })
+      const todasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Todas as conversas', marcada: !comeco.soContatos })
+      const algumasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Só com certos contatos', marcada: !!comeco.soContatos })
+
+      const semAgentes = el('span', { className: 'nota' }, 'você ainda não criou nenhum')
+      algunsAgentes.no.lastChild.append(semAgentes)
 
       function desenharAgentes() {
         const nomes = agentes?.map((a) => a.nome) ?? []
@@ -245,26 +283,29 @@ export const tela = {
               dizerEscopo()
             },
           }).no
+        // Sem nenhum agente não há o que marcar: guardar para todos vale para os que forem criados.
+        algunsAgentes.controle.disabled = agentes?.length === 0 && !sumidos.length
+        semAgentes.hidden = !algunsAgentes.controle.disabled
         trocar(caixas, [
           !agentes && el('p', { className: 'nota' }, 'A lista de agentes não carregou.'),
           !agentes && botao('Carregar os agentes', async () => {
             await lerAgentes()
             desenharAgentes()
           }, { ocupado: 'Carregando…' }),
-          agentes?.length === 0 && !sumidos.length && el('p', { className: 'nota' }, 'Você ainda não criou nenhum agente. Guarde para todos: vale para os que você criar.'),
           ...(agentes ?? []).map((a) => caixa(a.nome, !a.ativo && 'desligado')),
           ...sumidos.map((nome) => caixa(nome, agentes && 'não existe mais')),
         ])
       }
 
       const busca = buscaDeContato({
+        aoDigitar: () => erroDosContatos(''),
         jaEscolhido: (contato) => contato.jids.some((jid) => contatos.some((dito) => endereco(dito) === jid)),
         aoEscolher(contato) {
           const { titulo } = pessoa(contato)
           if (contatos.length + contato.jids.length > MAX_ENDERECOS) return `${titulo} não coube: este aviso já tem o máximo de contatos. Guarde outro aviso para os demais.`
           guardarContato(contato)
           contatos = [...contatos, ...contato.jids]
-          mostrarErro(erroContatos, '')
+          erroDosContatos('')
           desenharContatos()
           return `${titulo} entrou na lista.`
         },
@@ -274,34 +315,41 @@ export const tela = {
         escolhidos.hidden = !pessoas.length
         escolhidos.replaceChildren(
           ...pessoas.map(({ titulo, detalhe, jids }, i) => {
-            const tirar = botao('Remover', () => {
+            const tirar = botao('Tirar', () => {
               contatos = contatos.filter((jid) => !jids.includes(jid))
               desenharContatos()
               ;(escolhidos.querySelectorAll('button')[Math.min(i, pessoas.length - 2)] ?? busca.entrada).focus()
             }, { discreto: true })
-            tirar.setAttribute('aria-label', `Remover ${titulo}`)
+            tirar.setAttribute('aria-label', `Tirar ${titulo} deste aviso`)
             return el('li', { className: 'aviso-escolhido' }, el('span', {}, titulo, detalhe && el('span', { className: 'nota' }, detalhe)), tirar)
           }),
         )
         dizerEscopo()
       }
-      dentroContatos.append(escolhidos, busca.no)
+      function erroDosContatos(dito) {
+        mostrarErro(erroContatos, dito)
+        if (dito) busca.entrada.setAttribute('aria-invalid', 'true')
+        else busca.entrada.removeAttribute('aria-invalid')
+      }
+      busca.entrada.setAttribute('aria-describedby', `${busca.entrada.getAttribute('aria-describedby')} ${erroContatos.id}`)
+      dentroContatos.append(escolhidos, erroContatos, busca.no)
+      const dentroAgentes = el('div', { className: 'aviso-dentro' }, caixas, erroAgentes)
 
       function dizerEscopo() {
         const a = algunsAgentes.controle.checked
         const c = algumasConversas.controle.checked
-        resumo.textContent = (a && !marcados.length) || (c && !contatos.length) ? 'Falta escolher.' : a || c ? escopoPorExtenso(a ? marcados : [], c ? nomesDe(contatos) : []) : 'Todos os agentes, com qualquer contato'
+        trocarTexto(resumo, (a && !marcados.length) || (c && !contatos.length) ? 'Falta escolher.' : dizerEscopoDe({ agentes: a ? marcados : [], contatos: c ? contatos : [] }))
       }
       const paraQuem = el(
         'details',
         { className: 'aviso-escopo' },
         el('summary', {}, el('span', {}, 'Para quem serve'), resumo, icone('seta')),
         el('div', { className: 'aviso-filtros' },
-          el('fieldset', {}, el('legend', {}, 'Quais agentes sabem disto'), todosAgentes.no, algunsAgentes.no, caixas, erroAgentes),
-          el('fieldset', {}, el('legend', {}, 'Em quais conversas eles usam'), todasConversas.no, algumasConversas.no, dentroContatos, erroContatos)),
+          el('fieldset', { 'aria-describedby': erroAgentes.id }, el('legend', {}, 'Quais agentes sabem disto'), todosAgentes.no, algunsAgentes.no, dentroAgentes),
+          el('fieldset', { 'aria-describedby': erroContatos.id }, el('legend', {}, 'Em quais conversas eles usam'), todasConversas.no, algumasConversas.no, dentroContatos)),
       )
-      const mudarAgentes = alternar(todosAgentes, algunsAgentes, caixas, erroAgentes)
-      const mudarContatos = alternar(todasConversas, algumasConversas, dentroContatos, erroContatos)
+      const mudarAgentes = alternar(todosAgentes, algunsAgentes, dentroAgentes, (dito) => mostrarErro(erroAgentes, dito))
+      const mudarContatos = alternar(todasConversas, algumasConversas, dentroContatos, erroDosContatos)
 
       // Enviar
       const rascunho = () => ({
@@ -324,7 +372,7 @@ export const tela = {
         // O erro já diz o que o eco diria.
         eco.hidden = !!erros.expira
         mostrarErro(erroAgentes, erros.agentes)
-        mostrarErro(erroContatos, erros.contatos)
+        erroDosContatos(erros.contatos)
         if (erros.agentes || erros.contatos) paraQuem.open = true
         const primeiro = erros.texto ? texto.controle : erros.expira ? expira.controle : erros.agentes ? (caixas.querySelector('input') ?? algunsAgentes.controle) : erros.contatos ? busca.entrada : undefined
         primeiro?.focus()
@@ -336,8 +384,7 @@ export const tela = {
       enviar.type = 'submit'
 
       /** A mudança na lista relida, ou a recusa com o que fazer. */
-      function mudar(lista) {
-        const item = montar(rascunho(), id)
+      function mudar(lista, item) {
         const atual = lista.find((a) => a.id === id)
         if (atual && igual(atual, item)) return // já está lá: a resposta de antes se perdeu, ou nada mudou
         if (original && !atual) {
@@ -345,28 +392,43 @@ export const tela = {
           throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardar como novo, toque em Salvar outra vez.')
         }
         if (original && !igual(atual, original)) {
-          original = atual
-          throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você editava. Agora ele diz: “${atual.texto}” Para ficar com a sua versão, toque em Salvar outra vez.`)
+          const { item: juntos, conflito } = mesclar(original, item, atual)
+          if (conflito && !(visto && igual(visto, atual))) {
+            visto = atual
+            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você editava. Lá está assim: “${atual.texto}” (${validade(atual.expira)}; ${dizerEscopoDe(atual.para)}). Para trocar pelo que você mudou aqui, toque em Salvar outra vez.`)
+          }
+          item = juntos
         }
         if (!atual && lista.length >= MAX_AVISOS) throw new ErroDaApi(409, `Já há ${MAX_AVISOS} avisos guardados. Tire um da lista e tente de novo: o que você escreveu continua aqui.`)
         return atual ? lista.map((a) => (a === atual ? item : a)) : [...lista, item]
       }
       async function guardar() {
         resposta.limpar()
-        if (mostrarErros(validar(rascunho(), agora(), agentes?.map((a) => a.nome)))) return
+        const r = rascunho()
+        if (mostrarErros(validar(r, agora(), agentes?.map((a) => a.nome)))) return
+        // Enquanto grava, nada muda no formulário: o que entrasse agora não iria no pedido e se perderia na volta.
+        if (campos.contains(document.activeElement)) enviar.focus({ preventScroll: true })
+        campos.inert = true
+        cancelar?.setAttribute('aria-disabled', 'true')
+        let erros
         try {
           const lista = await gravar((atuais) => {
-            if (mostrarErros(validar(rascunho(), agora()))) throw new ErroDaApi(400, '') // o relógio do servidor andou
-            return mudar(atuais)
+            erros = validar(r, agora()) // com o relógio do servidor relido
+            return Object.keys(erros).length ? undefined : mudar(atuais, montar(r, id))
           })
           if (fechada) return
+          campos.inert = false
+          if (mostrarErros(erros)) return
           const salvo = lista.find((a) => a.id === id)
           if (salvo) concluir(salvo)
           else mostrarErros({ expira: 'Esse horário passou antes de o servidor guardar. Escolha outro.' })
         } catch (e) {
           if (fechada) return
           pintar()
-          if (e.message || !(e instanceof ErroDaApi)) resposta.erro(e)
+          dizer(resposta, 'erro', e)
+        } finally {
+          campos.inert = false
+          cancelar?.removeAttribute('aria-disabled')
         }
       }
       function concluir(salvo) {
@@ -375,12 +437,16 @@ export const tela = {
       }
       function limpar() {
         id = novoId()
-        texto.controle.value = ''
-        contatos = []
-        marcados = []
-        todosAgentes.controle.checked = todasConversas.controle.checked = true
+        preencher({ texto: '', expira: '', agentes: [], contatos: [] })
         paraQuem.open = false
-        usarAtalho('nunca')
+      }
+      function preencher(r) {
+        texto.controle.value = r.texto
+        ;({ contatos, agentes: marcados } = r)
+        for (const [todos, alguns, so] of [[todosAgentes, algunsAgentes, r.soAgentes], [todasConversas, algumasConversas, r.soContatos]]) (so ? alguns : todos).controle.checked = true
+        usarAtalho('nunca') // limpa a data, inclusive a que ficou pela metade
+        expira.controle.value = r.expira
+        if (r.expira) atalho = undefined
         desenharTudo()
       }
       function desenharTudo() {
@@ -394,8 +460,8 @@ export const tela = {
 
       texto.controle.addEventListener('input', () => {
         contar()
-        if (texto.controle.hasAttribute('aria-invalid')) texto.erro(validar(rascunho(), agora()).texto)
-        if (resposta.no.dataset.tom === 'certo') resposta.limpar()
+        if (texto.controle.hasAttribute('aria-invalid') && !validar(rascunho(), agora()).texto) texto.erro('')
+        if (resposta.no.dataset.tom) resposta.limpar()
       })
       expira.controle.addEventListener('input', () => {
         atalho = undefined
@@ -403,18 +469,30 @@ export const tela = {
         dizerValidade()
       })
       // Data pela metade não gera `input`: sem isto a tela diria "sem prazo" com o dia já digitado.
-      for (const tipo of ['keyup', 'blur']) expira.controle.addEventListener(tipo, dizerValidade)
+      expira.controle.addEventListener('keyup', dizerValidade)
+      expira.controle.addEventListener('blur', () => {
+        const { value } = expira.controle
+        if (value && !aindaVale(value, agora())) expira.erro(validar(rascunho(), agora()).expira)
+        dizerValidade()
+      })
+      const campos = el('div', { className: 'aviso-campos' }, texto.no, expira.no, paraQuem)
+      const cancelar = aoCancelar && botao('Cancelar', aoCancelar)
       const no = el(
         'form',
         { className: 'aviso-formulario', noValidate: true, onsubmit: (e) => e.preventDefault() },
         aviso && el('h3', { className: 'aviso-titulo' }, 'Editar aviso'),
-        texto.no,
-        expira.no,
-        paraQuem,
-        el('div', { className: 'acoes' }, enviar, aoCancelar && botao('Cancelar', aoCancelar)),
+        campos,
+        el('div', { className: 'acoes' }, enviar, cancelar),
         resposta.no,
       )
-      no.addEventListener('keydown', (e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && enviar.click())
+      no.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviar.click()
+        // Esc fecha a edição em que nada mudou; no campo de busca, ele só limpa a busca.
+        else if (e.key === 'Escape' && cancelar && !campos.inert && !(e.target === busca.entrada && busca.entrada.value)) {
+          if (mudou()) dizer(resposta, 'erro', 'Você mudou este aviso. Toque em Salvar, ou em Cancelar para descartar.')
+          else aoCancelar()
+        }
+      })
       desenharTudo()
       return {
         no,
@@ -422,6 +500,11 @@ export const tela = {
         enviar,
         texto: texto.controle,
         mudou,
+        /** O rascunho para a próxima visita, com o `id`: se o pedido que saiu valeu, ele não é guardado duas vezes. */
+        exportar: () => ({ ...rascunho(), id }),
+        preencher,
+        /** O aviso em edição; some se ele foi tirado por fora, e aí o rascunho é de um aviso novo. */
+        original: () => original,
         /** O relógio ou a agenda mudaram: refaz o que é dito, sem tocar no que o dono digitou. */
         conferir() {
           dizerValidade()
@@ -432,8 +515,10 @@ export const tela = {
         acertarAtalho: () => atalho && usarAtalho(atalho),
         /** Um pedido sem resposta pode ter valido: se o aviso apareceu na lista, está guardado. */
         chegou(lista) {
-          const salvo = !aviso && lista.find((a) => a.id === id)
-          if (salvo && enviar.getAttribute('aria-disabled') !== 'true') concluir(salvo)
+          const salvo = !aviso && !campos.inert && lista.find((a) => a.id === id)
+          if (!salvo) return
+          if (igual(salvo, montar(rascunho(), id))) return concluir(salvo)
+          resposta.erro('O que você escreveu antes foi guardado. Para trocar pelo que está aqui agora, toque em Guardar.')
         },
       }
     }
@@ -447,19 +532,20 @@ export const tela = {
       const quem = el('span')
       const lugar = el('div')
       const resposta = recado()
-      const editar = botao('Editar', abrirEdicao, { discreto: true })
+      const editar = botao('Editar', () => abrirEdicao(), { discreto: true })
       const tirar = botao('Tirar', perguntar, { discreto: true })
       for (const b of [editar, tirar]) b.setAttribute('aria-describedby', id)
-      const miolo = el('div', { className: 'aviso-miolo' }, texto, el('p', { className: 'nota aviso-dados' }, ate, quem), el('div', { className: 'aviso-acoes' }, editar, tirar))
+      const acoes = el('div', { className: 'aviso-acoes' }, editar, tirar)
+      const miolo = el('div', { className: 'aviso-miolo' }, texto, el('p', { className: 'nota aviso-dados' }, ate, quem), acoes)
       const no = el('li', { className: 'aviso' }, miolo, lugar, resposta.no)
-      const esta = { no, resposta, editar, pintar: pintarLinha, fechar }
+      const esta = { no, resposta, editar, pintar: pintarLinha, fechar, abrirEdicao }
       let atual = aviso
 
       function pintarLinha(novo) {
         atual = novo
-        texto.textContent = novo.texto
-        ate.textContent = novo.expira ? `Vale ${validade(novo.expira)}` : 'Sem prazo'
-        quem.textContent = escopoPorExtenso(novo.para.agentes, nomesDe(novo.para.contatos), agentes?.map((a) => a.nome))
+        trocarTexto(texto, novo.texto)
+        trocarTexto(ate, novo.expira ? `Vale ${validade(novo.expira)}` : 'Sem prazo')
+        trocarTexto(quem, dizerEscopoDe(novo.para))
         esta.formulario?.conferir()
       }
       function fechar() {
@@ -471,16 +557,17 @@ export const tela = {
         umAmbar()
         if (tinhaFoco) editar.focus({ preventScroll: true })
       }
-      function abrirEdicao() {
+      function abrirEdicao(antes) {
         if (editando?.formulario.mudou()) {
-          editando.formulario.resposta.erro('Salve ou cancele esta edição antes de abrir outra.')
           editando.formulario.texto.focus()
+          dizer(editando.formulario.resposta, 'erro', 'Salve ou cancele esta edição antes de abrir outra.')
           return
         }
         editando?.fechar()
         limparRecados()
         esta.formulario = formulario({
-          aviso: atual,
+          aviso: antes?.aviso ?? atual,
+          antes: antes?.rascunho,
           aoCancelar: () => {
             fechar()
             pintar()
@@ -489,16 +576,16 @@ export const tela = {
             fechar()
             pintar()
             const linha = linhas.get(salvo.id) ?? esta
-            linha.resposta.certo(desdeJa('Salvo', salvo))
             linha.no.scrollIntoView({ block: 'nearest' })
             linha.editar.focus({ preventScroll: true })
+            dizer(linha.resposta, 'certo', guardado('Salvo', salvo))
           },
         })
         editando = esta
         miolo.hidden = true
         lugar.replaceChildren(esta.formulario.no)
         umAmbar()
-        esta.formulario.texto.focus()
+        if (!antes) esta.formulario.texto.focus()
       }
       function perguntar() {
         limparRecados()
@@ -512,21 +599,22 @@ export const tela = {
             try {
               await gravar((lista) => (lista.some((a) => a.id === atual.id) ? lista.filter((a) => a.id !== atual.id) : undefined))
               if (fechada) return
-              pintar({ focarDepoisDe: esta })
-              recadoDaLista.certo('Aviso tirado.')
+              mostrarTirado(esta, atual)
             } catch (e) {
               if (fechada) return
               fecharPergunta()
               pintar()
-              resposta.erro(e)
+              dizer(resposta, 'erro', e)
             }
           },
           aoCancelar: fecharPergunta,
         })
         function fecharPergunta() {
           lugar.replaceChildren()
+          acoes.hidden = false
           tirar.focus({ preventScroll: true })
         }
+        acoes.hidden = true // a pergunta tem os botões dela; editar no meio dela perderia a edição
         lugar.replaceChildren(pergunta)
         focar(pergunta)
         pergunta.scrollIntoView({ block: 'nearest' })
@@ -534,32 +622,63 @@ export const tela = {
       return esta
     }
 
+    /** No lugar do aviso tirado fica o "Desfazer", até a próxima ação: a resposta aparece onde o dono está olhando. */
+    function mostrarTirado(linha, aviso) {
+      const resposta = recado()
+      const desfazer = botao('Desfazer', async () => {
+        try {
+          await gravar((lista) => {
+            if (lista.some((a) => a.id === aviso.id)) return
+            if (lista.length >= MAX_AVISOS) throw new ErroDaApi(409, `Já há ${MAX_AVISOS} avisos guardados. Tire outro para este voltar.`)
+            return [...lista, aviso]
+          })
+          if (fechada) return
+          limparRecados()
+          pintar()
+          const volta = linhas.get(aviso.id)
+          if (!volta) return dizer(novo.resposta, 'erro', 'O prazo desse aviso acabou, e ele não voltou.')
+          volta.no.scrollIntoView({ block: 'nearest' })
+          volta.editar.focus({ preventScroll: true })
+          dizer(volta.resposta, 'certo', 'O aviso voltou.')
+        } catch (e) {
+          if (!fechada) dizer(resposta, 'erro', e)
+        }
+      }, { ocupado: 'Desfazendo…' })
+      tirado?.remove()
+      tirado = el('li', { className: 'aviso-tirado' }, resposta.no, desfazer)
+      linha.no.before(tirado)
+      pintar()
+      resposta.certo('Aviso tirado.')
+      desfazer.focus({ preventScroll: true })
+      tirado.scrollIntoView({ block: 'nearest' })
+    }
+
     const novo = formulario({
+      antes: pendentes.novo,
       aoSalvar(salvo) {
+        limparRecados()
         pintar()
-        recadoDaLista.limpar()
-        novo.resposta.certo(desdeJa('Guardado', salvo))
+        dizer(novo.resposta, 'certo', guardado('Guardado', salvo))
       },
     })
-    const cheio = el('div', { className: 'quadro', hidden: true }, el('p', {}, `Já há ${MAX_AVISOS} avisos guardados, e é o máximo. Para guardar outro, tire um da lista.`))
+    const cheio = el('div', { className: 'quadro', hidden: true, tabIndex: -1 }, el('p', {}, `Já há ${MAX_AVISOS} avisos guardados, e é o máximo. Para guardar outro, tire um da lista.`))
     const contagem = el('span', { className: 'nota' })
     const topoDaLista = el('div', { className: 'aviso-topo' }, el('h2', { tabIndex: -1 }, 'Guardados'), contagem)
-    const recadoDaLista = recado()
     const ul = el('ul', { className: 'lista' })
     const semNada = vazio({
       titulo: 'Nenhum aviso guardado',
       texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Por exemplo:',
-      acao: el('ul', { className: 'aviso-exemplos' }, el('li', {}, '“Na véspera de Natal, 24/12, fecho às 15h.”'), el('li', {}, '“Não faço entrega aos domingos.”')),
+      acao: el('ul', { className: 'aviso-exemplos' }, el('li', {}, '“Na sexta, 18/12, estou em reunião até as 15h.”'), el('li', {}, '“Não faço entrega aos domingos.”')),
     })
     const quadroDaLista = el('section', { className: 'aviso-lista', 'aria-label': 'Avisos guardados' })
     const corpo = el('div', { className: 'aviso-colunas' }, el('div', { className: 'aviso-novo' }, cheio, novo.no), quadroDaLista)
-    const problema = el('div')
-    raiz.append(problema, corpo)
+    raiz.append(corpo)
 
     /** Uma lâmpada por tela: com uma edição aberta, o âmbar é do botão dela. */
-    const umAmbar = () => novo.enviar.classList.toggle('principal', !editando)
+    const umAmbar = () => novo.enviar.classList.toggle('principal', !editando && !naoCarregou)
     function limparRecados() {
-      recadoDaLista.limpar()
+      tirado?.remove()
+      tirado = undefined
       for (const l of linhas.values()) l.resposta.limpar()
     }
 
@@ -571,14 +690,13 @@ export const tela = {
     }
 
     /** Acerta a tela com `avisos` e o relógio. A linha que está sendo editada fica, mesmo que o aviso tenha saído. */
-    function pintar({ focarDepoisDe } = {}) {
+    function pintar() {
       if (!avisos) return
       const vivos = emOrdem(avisos.filter((a) => aindaVale(a.expira, agora())))
       const ids = new Set(vivos.map((a) => a.id))
-      const seguinte = focarDepoisDe?.no.nextElementSibling ?? focarDepoisDe?.no.previousElementSibling
       for (const [id, linha] of linhas) {
         if (ids.has(id) || linha === editando) continue
-        const tinhaFoco = linha !== focarDepoisDe && linha.no.contains(document.activeElement)
+        const tinhaFoco = linha.no.contains(document.activeElement)
         linhas.delete(id)
         sair(linha)
         if (tinhaFoco) topoDaLista.firstChild.focus({ preventScroll: true })
@@ -591,20 +709,18 @@ export const tela = {
       const ordem = vivos.map((a) => linhas.get(a.id).no)
       if (editando && !ordem.includes(editando.no)) ordem.splice(Math.max(0, [...ul.children].indexOf(editando.no)), 0, editando.no)
       ordem.forEach((no, i) => {
-        const nosLugares = [...ul.children].filter((c) => !('saindo' in c.dataset))
+        const nosLugares = [...ul.children].filter((c) => c !== tirado && !('saindo' in c.dataset))
         if (nosLugares[i] !== no) ul.insertBefore(no, nosLugares[i] ?? null)
       })
-      const mostrar = linhas.size ? [topoDaLista, recadoDaLista.no, ul] : [recadoDaLista.no, semNada]
-      if (mostrar.some((no, i) => quadroDaLista.children[i] !== no) || quadroDaLista.children.length !== mostrar.length) quadroDaLista.replaceChildren(...mostrar)
-      contagem.textContent = `${vivos.length} de ${MAX_AVISOS}`
+      const mostrar = linhas.size ? [topoDaLista, ul] : tirado ? [ul, semNada] : [semNada]
+      if (mostrar.some((no, i) => quadroDaLista.children[i] !== no) || quadroDaLista.children.length !== mostrar.length) trocar(quadroDaLista, mostrar)
+      trocarTexto(contagem, `${vivos.length} de ${MAX_AVISOS}`)
       cheio.hidden = vivos.length < MAX_AVISOS
-      novo.no.classList.toggle('aviso-fechado', !cheio.hidden && !novo.mudou())
+      const fechar = !cheio.hidden && !novo.mudou()
+      const perdeFoco = fechar && novo.no.contains(document.activeElement)
+      novo.no.classList.toggle('aviso-fechado', fechar)
+      if (perdeFoco) cheio.focus({ preventScroll: true })
       novo.conferir()
-      if (focarDepoisDe) {
-        const linha = [...linhas.values()].find((l) => l.no === seguinte)
-        if (linha) linha.editar.focus({ preventScroll: true })
-        else focar(quadroDaLista)
-      }
     }
 
     // ---- Leitura ----
@@ -612,37 +728,53 @@ export const tela = {
     async function carregar() {
       const primeira = !avisos
       const antes = JSON.stringify(agentes)
-      if (primeira && !problema.firstChild) quadroDaLista.replaceChildren(esqueleto(3))
+      if (primeira && !naoCarregou) quadroDaLista.replaceChildren(esqueleto(3))
       try {
         const [lida] = await Promise.all([api('/api/avisos'), lerRelogio(), lerAgentes()])
         const nomes = lerNomes(lida.avisos)
         if (primeira) await Promise.race([nomes, new Promise((r) => setTimeout(r, ESPERA_NOMES_MS))])
         if (fechada) return
         avisos = lida.avisos
-        problema.replaceChildren()
-        corpo.hidden = false
+        lidaEm = Date.now()
+        naoCarregou = false
+        umAmbar()
         if (primeira) novo.acertarAtalho()
         if (JSON.stringify(agentes) !== antes) novo.agentesChegaram()
         pintar()
         novo.chegou(avisos)
+        if (primeira) retomarEdicao()
         void nomes.then(() => fechada || pintar())
       } catch (e) {
         if (fechada || !primeira) return // com a lista na tela, a casca já avisa que não há contato
-        corpo.hidden = true // o que o dono digitou fica guardado, só não aparece
-        trocar(problema, falha(e, carregar))
+        naoCarregou = true
+        umAmbar()
+        trocar(quadroDaLista, falha(e, carregar))
       }
+    }
+    /** A edição que ficou aberta na visita anterior volta aberta. Se o aviso já saiu, ela volta como texto novo. */
+    function retomarEdicao() {
+      const { edicao } = pendentes
+      pendentes = {}
+      if (!edicao) return
+      const linha = edicao.aviso && linhas.get(edicao.aviso.id)
+      if (linha) return linha.abrirEdicao(edicao)
+      if (!novo.mudou()) novo.preencher(edicao.rascunho)
     }
     /** Relê sem alarde, na mesma fila das gravações: uma leitura atrasada não desfaz o que acabou de ser gravado. */
     const reler = () => void (fila = fila.then(carregar))
 
     const voltou = () => document.hidden || reler()
     document.addEventListener('visibilitychange', voltou)
-    ouvir('contato', (tem) => tem && reler())
+    ouvir('contato', (tem) => tem && Date.now() - lidaEm > 2_000 && reler())
     const conferir = setInterval(() => pintar(), CONFERIR_MS)
     reler()
     return {
+      atualizar: (agoraE) => void (modoAutonomo = agoraE.modoAutonomo),
       fechar() {
         fechada = true
+        // Antes de a lista chegar, a edição da visita anterior ainda não foi retomada: continua pendente.
+        const edicao = avisos ? editando?.formulario.mudou() && { aviso: editando.formulario.original(), rascunho: editando.formulario.exportar() } : pendentes.edicao
+        pendentes = { novo: novo.mudou() ? novo.exportar() : undefined, edicao }
         clearInterval(conferir)
         document.removeEventListener('visibilitychange', voltou)
       },

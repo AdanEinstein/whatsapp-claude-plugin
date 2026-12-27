@@ -60,11 +60,13 @@ export function enumerar(nomes, teto = 3) {
 
 /**
  * Para quem o aviso serve. `agentes`: nomes; `pessoas`: nomes já resolvidos. Os dois filtros se somam.
- * `existentes`: os agentes de agora; um aviso só de agentes apagados não chega a ninguém, e a frase diz.
+ * `deAgora`: os agentes que existem, `{ nome, ativo }`. Se nenhum dos escolhidos atende, a frase diz por quê.
  */
-export function escopoPorExtenso(agentes, pessoas, existentes) {
-  if (!agentes.length && !pessoas.length) return 'Para todos'
-  const quem = agentes.length && `Só ${agentes.length === 1 ? 'o agente' : 'os agentes'} ${enumerar(agentes)}${existentes && !agentes.some((nome) => existentes.includes(nome)) ? (agentes.length === 1 ? ', que não existe mais' : ', que não existem mais') : ''}`
+export function escopoPorExtenso(agentes, pessoas, deAgora) {
+  if (!agentes.length && !pessoas.length) return 'Todos os agentes e contatos'
+  const achados = deAgora?.filter((a) => agentes.includes(a.nome))
+  const parado = !achados || achados.some((a) => a.ativo) ? '' : achados.length ? (agentes.length === 1 ? ', que está desligado' : ', que estão desligados') : agentes.length === 1 ? ', que não existe mais' : ', que não existem mais'
+  const quem = agentes.length && `Só ${agentes.length === 1 ? 'o agente' : 'os agentes'} ${enumerar(agentes)}${parado}`
   const onde = pessoas.length && `nas conversas com ${enumerar(pessoas)}`
   return quem && onde ? `${quem}, e só ${onde}` : quem || `Só ${onde}`
 }
@@ -130,6 +132,29 @@ export const montar = (r, id) => ({ texto: r.texto, expira: r.expira, para: { ag
 export const igual = (a, b) => {
   const essencia = ({ texto, expira, para }) => JSON.stringify([texto, expira, para.agentes, para.contatos])
   return essencia(a) === essencia(b)
+}
+
+/**
+ * O aviso editado, quando ele mudou em outro lugar nesse meio-tempo: o que o dono não tocou fica como está lá, para uma
+ * edição de texto não desfazer um escopo restringido por fora. `conflito`: os dois mexeram no mesmo campo, de jeitos diferentes.
+ */
+export function mesclar(original, meu, atual) {
+  const mesmo = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const item = { ...meu }
+  let conflito = false
+  for (const campo of ['texto', 'expira', 'para']) {
+    if (mesmo(meu[campo], original[campo])) item[campo] = atual[campo]
+    else if (!mesmo(atual[campo], original[campo]) && !mesmo(atual[campo], meu[campo])) conflito = true
+  }
+  return { item, conflito }
+}
+
+/** Quando os agentes passam a usar o que foi guardado, e até quando. `validade`: já por extenso; vazia = sem prazo. */
+export function recadoDeGuardado(feito, validade, { modoAutonomo, agentes }) {
+  const ate = validade || 'até você tirar'
+  if (agentes?.length === 0) return `${feito}. Vale ${ate}, e os agentes usam quando você criar um.`
+  if (!modoAutonomo) return `${feito}. Vale ${ate}, mas o modo autônomo está desligado: os agentes só usam quando você ligar.`
+  return `${feito}. Vale desde já, ${ate}.`
 }
 
 /** A ordem da tela: o que vence antes vem antes; depois os sem prazo, do mais novo para o mais antigo. */

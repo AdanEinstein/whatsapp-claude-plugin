@@ -4,7 +4,7 @@ process.env.TZ = 'Pacific/Kiritimati' // UTC+14
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { avisosShape, saveAvisos, avisos as lerAvisos } from '../src/config-chat.ts'
-import { aindaVale, ATALHOS, emOrdem, endereco, enumerar, escopoPorExtenso, igual, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, validadePorExtenso, validar } from '../painel/telas/avisos-lib.js'
+import { aindaVale, ATALHOS, emOrdem, endereco, enumerar, escopoPorExtenso, igual, mesclar, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, validadePorExtenso, validar } from '../painel/telas/avisos-lib.js'
 
 const AGORA = '2026-12-18T14:20' // sexta
 const rascunho = (r = {}) => ({ texto: 'Em reunião.', expira: '', incompleta: false, soAgentes: false, agentes: [], soContatos: false, contatos: [], ...r })
@@ -62,13 +62,15 @@ test('validação do escopo: pedir "só alguns" sem escolher ninguém é erro, n
 })
 
 test('escopo por extenso: todos, um agente, vários contatos, e os dois filtros juntos', () => {
-  assert.equal(escopoPorExtenso([], []), 'Para todos')
+  assert.equal(escopoPorExtenso([], []), 'Todos os agentes e contatos')
   assert.equal(escopoPorExtenso(['padaria'], []), 'Só o agente padaria')
   assert.equal(escopoPorExtenso(['padaria', 'suporte'], []), 'Só os agentes padaria e suporte')
   assert.equal(escopoPorExtenso([], ['Ana', 'Bia', 'Caio']), 'Só nas conversas com Ana, Bia e Caio')
   assert.equal(escopoPorExtenso(['padaria'], ['Ana']), 'Só o agente padaria, e só nas conversas com Ana')
-  assert.equal(escopoPorExtenso(['velho'], [], ['padaria']), 'Só o agente velho, que não existe mais')
-  assert.equal(escopoPorExtenso(['velho', 'padaria'], [], ['padaria']), 'Só os agentes velho e padaria')
+  const deAgora = [{ nome: 'padaria', ativo: true }, { nome: 'aluguel', ativo: false }]
+  assert.equal(escopoPorExtenso(['velho'], [], deAgora), 'Só o agente velho, que não existe mais')
+  assert.equal(escopoPorExtenso(['aluguel'], [], deAgora), 'Só o agente aluguel, que está desligado')
+  assert.equal(escopoPorExtenso(['velho', 'padaria'], [], deAgora), 'Só os agentes velho e padaria')
   assert.equal(enumerar(['a', 'b', 'c', 'd', 'e']), 'a, b e mais 3')
 })
 
@@ -88,6 +90,23 @@ test('pessoas do aviso: os dois endereços do mesmo contato são uma pessoa, e o
   assert.deepEqual(pessoas.map((p) => p.titulo), ['Ana', '+55 11 90000-0003'])
   assert.deepEqual(pessoas.flatMap((p) => p.jids), ['5511900000002', '77@lid', '5511900000003@s.whatsapp.net'])
   assert.equal(endereco('+55 11 90000-0002'), '5511900000002@s.whatsapp.net')
+})
+
+test('edição com mudança por fora: o campo que o dono não tocou fica como está no servidor, e o escopo nunca se alarga calado', () => {
+  const original = montar(rascunho(), 'a')
+  const restrito = { ...original, para: { agentes: ['padaria'], contatos: [] } }
+  assert.deepEqual(mesclar(original, { ...original, texto: 'Outro.' }, restrito), { item: { ...restrito, texto: 'Outro.' }, conflito: false })
+  assert.deepEqual(mesclar(original, { ...original, texto: 'Meu.' }, { ...original, texto: 'De lá.' }), { item: { ...original, texto: 'Meu.' }, conflito: true })
+  assert.equal(mesclar(original, { ...original, texto: 'Igual.' }, { ...original, texto: 'Igual.' }).conflito, false)
+  assert.equal(mesclar(original, { ...original, para: { agentes: ['suporte'], contatos: [] } }, restrito).conflito, true)
+})
+
+test('recado de guardado: só diz "desde já" quando há agente para usar', () => {
+  const agentes = [{ nome: 'padaria', ativo: true }]
+  assert.equal(recadoDeGuardado('Guardado', '', { modoAutonomo: true, agentes }), 'Guardado. Vale desde já, até você tirar.')
+  assert.match(recadoDeGuardado('Salvo', 'até hoje, às 18:00', { modoAutonomo: false, agentes }), /^Salvo\. Vale até hoje, às 18:00, mas o modo autônomo está desligado/)
+  assert.match(recadoDeGuardado('Guardado', '', { modoAutonomo: true, agentes: [] }), /quando você criar um/)
+  assert.match(recadoDeGuardado('Guardado', '', { modoAutonomo: true, agentes: undefined }), /desde já/)
 })
 
 test('ordem: o que vence antes vem antes; sem prazo por último, do mais novo para o mais antigo', () => {
