@@ -3439,6 +3439,15 @@ test('ponte: liberação inicial interrompida termina com os nomes da primeira s
   s.close()
 })
 
+test('ponte: servidor travado não segura a resposta ao cliente', async () => {
+  const { s, state, release } = bridgeHarness()
+  await release('drive', 'buscar')
+  const travada = makeBridge({ store: s, fileServers: () => state.file, connect: () => new Promise<Upstream>(() => {}), openWaitMs: 20 })
+  const aberta = await travada.openRun({ agente: 'loja', ferramentas: ['mcp__drive__buscar'] })
+  assert.deepEqual([aberta.tools, aberta.fora[0]!.motivo], [[], 'o servidor de origem não respondeu'])
+  s.close()
+})
+
 test('ponte: servidor por HTTP entra desligado, o cabeçalho nunca sai, e tirar apaga tudo dele', async () => {
   const { s, bridge, state } = bridgeHarness()
   const segredo = 'Bearer SEGREDO-DO-CABECALHO'

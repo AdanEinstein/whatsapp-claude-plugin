@@ -39,6 +39,8 @@ const MAX_TOOLS = 500
 const MAX_PAGES = 20
 const CONNECT_TIMEOUT_MS = 30_000
 const CALL_TIMEOUT_MS = 60_000
+/** Quanto a resposta ao cliente espera pelos servidores de origem; o que não ficou pronto serve para a próxima. */
+const OPEN_WAIT_MS = 15_000
 const MAX_STDERR_LINE = 500
 
 /** Frase escrita aqui, para o dono: pode ir para a tela. Qualquer outro erro é texto de terceiro e não sai do portão. */
@@ -68,6 +70,7 @@ export type BridgeDeps = {
   /** Abre a ligação com um servidor de origem. Em produção usa o SDK do MCP (`makeConnect`); nos testes, um falso. */
   connect: (name: string) => Promise<Upstream>
   now?: () => number
+  openWaitMs?: number
 }
 
 /** `chat` é opcional: quem gera a resposta (`cliReply`) não sabe de que conversa ela é. */
@@ -461,10 +464,13 @@ export function makeBridge(deps: BridgeDeps) {
    * servidores de origem se o que está liberado continua igual; servidor fora do ar fica sem as ferramentas dele.
    */
   async function openRun({ ferramentas }: RunRequest): Promise<BridgeRun> {
-    await ready
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<false>((resolve) => (timer = setTimeout(resolve, deps.openWaitMs ?? OPEN_WAIT_MS, false)))
+    await Promise.race([ready, late])
     const before = pairsFor(ferramentas)
     const up = new Set<string>()
-    await Promise.all([...new Set(before.map((p) => p.servidor))].map(async (nome) => void ((await sync(nome)) && up.add(nome))))
+    await Promise.all([...new Set(before.map((p) => p.servidor))].map(async (nome) => void ((await Promise.race([sync(nome), late])) && up.add(nome))))
+    clearTimeout(timer)
     const pairs = pairsFor(ferramentas).filter((p) => up.has(p.servidor))
     const tools = toNames(pairs)
     const changed = new Set(toNames(store.mcpTools().filter((t) => t.mudou)))
