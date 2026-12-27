@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from './config.ts'
 import { startHttp } from './http.ts'
 import { logger } from './logger.ts'
+import { readOrCreateToken } from './token.ts'
 import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
@@ -21,7 +22,7 @@ process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node
 if (config.stdio) {
   await buildServer().connect(new StdioServerTransport())
 } else {
-  startHttp({ port: config.port, host: config.host, token: config.httpToken, buildServer })
+  startHttp({ port: config.port, host: config.host, token: config.httpToken || readOrCreateToken(config.dataDir), buildServer })
 }
 
 if (config.agentEnabled) {
