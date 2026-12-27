@@ -375,6 +375,10 @@ export function makeBridge(deps: BridgeDeps) {
    * de origem trocou a descrição nesse meio-tempo, a liberação é recusada.
    */
   function allow(servidor: string, ferramenta: string, liberada: boolean, impressao?: string): void {
+    setAllowed(servidor, ferramenta, liberada, impressao)
+    settle(servidor)
+  }
+  function setAllowed(servidor: string, ferramenta: string, liberada: boolean, impressao?: string): void {
     const row = toolRow(servidor, ferramenta)
     if (!liberada) return store.setMcpTool({ ...row, liberada: 0 })
     const current = fingerprint(row.descricao, row.esquema)
@@ -404,6 +408,7 @@ export function makeBridge(deps: BridgeDeps) {
   function setServerOn(nome: string, ligado: boolean): void {
     syncFile()
     store.setMcpServer({ ...serverRow(nome), ligado: +ligado })
+    settle(nome)
     if (!ligado) {
       drop(nome)
       errors.delete(nome)
@@ -530,40 +535,55 @@ export function makeBridge(deps: BridgeDeps) {
     }
   }
 
+  /** O que falta da liberação inicial. */
+  const pending = (): string[] => JSON.parse(store.setting('bridgeSnapshot') ?? '[]') as string[]
+  /** O dono decidiu sobre este servidor: a liberação inicial que ainda faltava não passa por cima dele. */
+  function settle(servidor: string): void {
+    if (store.setting('bridgeSnapshot') === undefined) return
+    store.setSetting('bridgeSnapshot', JSON.stringify(pending().filter((f) => !f.startsWith(mcpToolName(servidor, '')))))
+  }
+
   /**
-   * Quem já usava ferramentas não as perde ao atualizar: na primeira subida, e só nela, libera o que os agentes já
-   * listavam e existe no arquivo do dono. Depois da marca nada é liberado sozinho, nem com servidor fora do ar
-   * naquela hora: um agente alterado por uma sessão induzida ganharia ferramenta no reinício seguinte.
+   * Quem já usava ferramentas não as perde ao atualizar: libera o que os agentes listavam na primeira subida e existe
+   * no arquivo do dono. O retrato desses nomes é gravado antes de qualquer espera e depois só encolhe. Se um servidor do
+   * arquivo não respondeu, a próxima subida tenta de novo só com o que sobrou do retrato; o que os agentes passaram a
+   * listar depois nunca entra, senão um agente alterado por uma sessão induzida ganharia ferramenta no reinício.
    */
   function migrate(): Promise<void> {
     if (store.setting('bridgeMigrated')) return ready
-    // O retrato é gravado antes de qualquer espera: interrompida no meio, a próxima subida termina com ele, e não com o
-    // que os agentes listarem até lá.
-    const snapshot = store.setting('bridgeSnapshot') ?? JSON.stringify(store.agents().flatMap((a) => names(a.ferramentas)))
-    store.setSetting('bridgeSnapshot', snapshot)
-    const wanted = new Set(JSON.parse(snapshot) as string[])
+    if (store.setting('bridgeSnapshot') === undefined)
+      store.setSetting('bridgeSnapshot', JSON.stringify([...new Set(store.agents().flatMap((a) => names(a.ferramentas)))]))
+    const wanted = pending()
     const run = async () => {
-      if (wanted.size) {
+      const offline: string[] = []
+      if (wanted.length) {
         const erro = syncFile()
         if (erro) logger.warn({ motivo: erro }, 'ponte: problema no arquivo de MCPs')
         const released: string[] = []
         const { servers } = readFile()
         const cited = store.mcpServers().filter(
-          (s) => s.tipo === 'arquivo' && Object.hasOwn(servers, s.nome) && [...wanted].some((w) => w.startsWith(mcpToolName(s.nome, ''))),
+          (s) => s.tipo === 'arquivo' && Object.hasOwn(servers, s.nome) && wanted.some((w) => w.startsWith(mcpToolName(s.nome, ''))),
         )
         await Promise.all(
           cited.map(async (s) => {
-            const mine = (await sync(s.nome)) ? store.mcpTools(s.nome).filter((t) => wanted.has(fullName(t))) : []
-            if (!mine.length) return drop(s.nome)
-            for (const t of mine) allow(s.nome, t.ferramenta, true)
+            if (!(await sync(s.nome))) return void offline.push(...wanted.filter((w) => w.startsWith(mcpToolName(s.nome, ''))))
+            const left = new Set(pending()) // relido: o dono pode ter decidido durante a espera
+            const mine = store.mcpTools(s.nome).filter((t) => left.has(fullName(t)))
+            if (!mine.length) return serverRow(s.nome).ligado ? undefined : drop(s.nome)
+            for (const t of mine) setAllowed(s.nome, t.ferramenta, true)
             store.setMcpServer({ ...s, ligado: 1 })
             released.push(...mine.map(fullName))
           }),
         )
-        const missing = [...wanted].filter((w) => !released.includes(w))
+        const later = new Set(pending().filter((w) => offline.includes(w) && !released.includes(w)))
+        const missing = wanted.filter((w) => !released.includes(w) && !later.has(w))
         if (released.length)
           logger.warn({ ferramentas: released }, 'ponte: liberadas, só desta vez, as ferramentas que os agentes já usavam; imagem devolvida por ferramenta não chega mais ao agente')
         if (missing.length) logger.warn({ ferramentas: missing }, 'ponte: ferramentas de agentes que não foram achadas e ficaram bloqueadas')
+        if (later.size) {
+          store.setSetting('bridgeSnapshot', JSON.stringify([...later]))
+          return logger.warn({ ferramentas: [...later] }, 'ponte: o servidor destas ferramentas não respondeu; a próxima subida tenta liberá-las de novo')
+        }
       }
       store.setSetting('bridgeMigrated', '1')
       store.deleteSetting('bridgeSnapshot')

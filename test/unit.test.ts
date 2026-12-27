@@ -3409,22 +3409,48 @@ test('ponte: quem já usava ferramentas continua com elas ao atualizar, e só co
   s.close()
 })
 
-test('ponte: a liberação inicial é uma só, mesmo sem agente ou com o servidor fora do ar naquela hora', async () => {
-  for (const down of [false, true]) {
-    const { s, bridge, state } = bridgeHarness()
-    if (down) {
-      state.down.add('drive')
-      s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
-    }
-    await bridge.migrate()
-    state.down.clear()
-    // Uma sessão induzida grava a ferramenta depois: o próximo reinício não pode liberar.
-    s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
-    await bridge.migrate()
-    assert.deepEqual(s.allowedMcpTools(), [], String(down))
-    assert.equal(s.mcpServers().some((x) => x.ligado), false)
-    s.close()
-  }
+test('ponte: sem agente com ferramenta na primeira subida, nada é liberado depois', async () => {
+  const { s, bridge } = bridgeHarness()
+  await bridge.migrate()
+  assert.equal(s.setting('bridgeMigrated'), '1')
+  // Uma sessão induzida grava a ferramenta depois: o próximo reinício não pode liberar.
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [])
+  assert.equal(s.mcpServers().some((x) => x.ligado), false)
+  s.close()
+})
+
+test('ponte: servidor fora do ar na primeira subida é tentado de novo, só com os nomes daquela hora', async () => {
+  const { s, bridge, state } = bridgeHarness({ drive: [tool('buscar'), tool('apagar')], agenda: [tool('criar'), tool('ver')] })
+  state.down.add('drive')
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__sumiu, mcp__agenda__criar, mcp__agenda__sumiu, mcp__fora__x' })
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [{ servidor: 'agenda', ferramenta: 'criar' }])
+  assert.deepEqual(JSON.parse(s.setting('bridgeSnapshot')!), ['mcp__drive__buscar', 'mcp__drive__sumiu'], 'só sobra o do servidor que não respondeu')
+  assert.equal(s.setting('bridgeMigrated'), undefined)
+  // Entre as subidas: o agente muda, e o dono bloqueia o que a primeira tinha liberado.
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar, mcp__agenda__ver, mcp__agenda__criar' })
+  bridge.allow('agenda', 'criar', false)
+  await bridge.migrate()
+  assert.equal(JSON.parse(s.setting('bridgeSnapshot')!).length, 2, 'ainda fora do ar: o retrato não cresce')
+  state.down.clear()
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [{ servidor: 'drive', ferramenta: 'buscar' }])
+  assert.deepEqual([s.setting('bridgeMigrated'), s.setting('bridgeSnapshot')], ['1', undefined])
+  s.close()
+})
+
+test('ponte: o que o dono decidiu na tela vale mais que a liberação inicial que faltava', async () => {
+  const { s, bridge, state, release } = bridgeHarness()
+  state.down.add('drive')
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar' })
+  await bridge.migrate()
+  state.down.clear()
+  await release('drive', 'buscar') // viu as duas e só liberou uma
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [{ servidor: 'drive', ferramenta: 'buscar' }])
+  s.close()
 })
 
 test('ponte: liberação inicial interrompida termina com os nomes da primeira subida, não com os de agora', async () => {
