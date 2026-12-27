@@ -1,7 +1,9 @@
 // Medição, não teste: chama o modelo de verdade (custa uso) e por isso não entra no `npm test`.
 // Mede se o assistente de configuração faz o que o dono pediu: doze pedidos, conferidos pelo que ficou no banco.
 // Rode antes e depois de mexer no prompt, nas ações ou nas tools do chat.
-// Uso: node test/eval-config.ts [--motor claude|api] [--repetir N] [--caso N] [--modelo ID] [--esforco NIVEL] [--saida arquivo.json]
+// No motor claude há dois caminhos: por padrão mede o do servidor único, com as ações como tools num servidor HTTP
+// aberto só para a medição; com --sem-tools mede o do modo --stdio, a resposta estruturada aplicada depois.
+// Uso: node test/eval-config.ts [--motor claude|api] [--sem-tools] [--repetir N] [--caso N] [--modelo ID] [--esforco NIVEL] [--saida arquivo.json]
 // Sai com 0 mesmo com caso reprovado: modelo não é determinístico, e isto é medida, não portão. Só sai com 1 sem motor.
 // Uma passada são 13 chamadas (o caso 12 tem duas mensagens). Nada conecta ao WhatsApp: os fios são falsos e o banco é em memória.
 import { execFileSync } from 'node:child_process'
@@ -24,12 +26,14 @@ import {
   type StatusWire,
   type TargetWire,
 } from '../src/config-chat.ts'
+import { loopbackPort, openPort, serve } from '../src/http.ts'
 import { seedFromEnv, writeSetting } from '../src/settings.ts'
 import { openStore, type Agent } from '../src/store.ts'
 
 const { values } = parseArgs({
   options: {
     motor: { type: 'string' },
+    'sem-tools': { type: 'boolean', default: false },
     repetir: { type: 'string', default: '1' },
     caso: { type: 'string' },
     modelo: { type: 'string' },
@@ -61,6 +65,18 @@ if (motor === 'api') {
     semMotor(`o comando "${config.claudeBin}" não roda nesta máquina.`)
   }
 } else semMotor(`motor desconhecido "${motor}": use claude ou api.`)
+
+// O endereço das ações, como no servidor de verdade; o /mcp não faz parte da medição.
+const servidor = motor === 'claude' && !values['sem-tools'] ? await openPort(0, '127.0.0.1') : undefined
+if (servidor)
+  serve(servidor, {
+    token: 'token-de-teste-da-medicao'.padEnd(64, '0'),
+    buildServer: () => {
+      throw new Error('a medição não usa o /mcp')
+    },
+  })
+const porta = servidor && loopbackPort(servidor)
+const caminho = motor === 'api' || porta ? 'tools' : 'resposta estruturada'
 
 // Relógio fixo em 10h de hoje: "saio às 13h e volto às 18h" não pode depender da hora em que a medição é rodada.
 const DEZ_HORAS = new Date().setHours(10, 0, 0, 0)
@@ -309,7 +325,7 @@ async function rodar(caso: Caso): Promise<Rodada & { falhas: string[] }> {
 
   const erros: string[] = []
   const respostas: string[] = []
-  const ask = (motor === 'claude' ? cliConfig : claudeConfig)(store, statusWire, targetWire, sendWire)
+  const ask = motor === 'claude' ? cliConfig(store, statusWire, targetWire, sendWire, porta) : claudeConfig(store, statusWire, targetWire, sendWire)
   const chat = makeConfigChat({
     ask: async (turns) => {
       chamadas++
@@ -346,7 +362,7 @@ async function rodar(caso: Caso): Promise<Rodada & { falhas: string[] }> {
 const ajuste = (chave: string) => (config as unknown as Record<string, string | undefined>)[chave]
 const modelo = ajuste('assistantModel') || config.agentModel
 const esforco = ajuste('assistantEffort') || 'o padrão do motor'
-console.log(`motor: ${motor}; modelo: ${modelo}; esforço: ${esforco}; repetições: ${repetir}`)
+console.log(`motor: ${motor}; caminho: ${caminho}; modelo: ${modelo}; esforço: ${esforco}; repetições: ${repetir}`)
 
 const escolhidos = CASOS.map((c, i) => [i + 1, c] as const).filter(([n]) => !values.caso || n === Number(values.caso))
 const registro: unknown[] = []
@@ -371,5 +387,7 @@ for (const [n, caso] of escolhidos) {
 }
 const total = escolhidos.length * repetir
 console.log(`acertos: ${acertos} de ${total}`)
-console.log(diz({ motor, modelo, esforco, repetir, acertos, total, reprovados, chamadas }))
+console.log(diz({ motor, caminho, modelo, esforco, repetir, acertos, total, reprovados, chamadas }))
 if (values.saida) writeFileSync(values.saida, JSON.stringify(registro, null, 2))
+servidor?.closeAllConnections()
+servidor?.close()
