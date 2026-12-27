@@ -1,5 +1,6 @@
 // Painel de palhetas: troca o texto por células fixas e vira as letras. Sem este script a página
-// continua legível: o texto já está no HTML.
+// continua legível: o texto já está no HTML. A letra de cada palheta fica no atributo `data-c` e é
+// desenhada pelo CSS: assim o texto da página, para buscador e leitor de tela, é só o texto de verdade.
 (() => {
   const lang = document.documentElement.lang
   // `?still` mostra a página parada, como com movimento reduzido: serve para captura de tela.
@@ -19,11 +20,11 @@
 
   // Vira uma célula até a letra `ch`, passando por algumas letras no caminho.
   function flip(cell, ch, delay) {
-    if (cell.textContent === ch) return
-    if (still) return void (cell.textContent = ch)
+    if ((cell.dataset.c ?? '') === ch) return
+    if (still) return void (cell.dataset.c = ch)
     let hops = ch ? 2 + Math.floor(Math.random() * 3) : 0
     const tick = () => {
-      cell.textContent = hops ? GLYPHS[Math.floor(Math.random() * GLYPHS.length)] : ch
+      cell.dataset.c = hops ? GLYPHS[Math.floor(Math.random() * GLYPHS.length)] : ch
       cell.animate([{ transform: 'rotateX(-88deg)', filter: 'brightness(0.5)' }, { transform: 'none', filter: 'none' }], { duration: 90, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' })
       if (hops--) setTimeout(tick, 70)
     }
@@ -60,7 +61,7 @@
         cells.forEach((cell, i) => {
           const ch = (line[i] ?? '').trim()
           if (first) flip(cell, ch, (r * cols + i) * 18)
-          else cell.textContent = ch
+          else cell.dataset.c = ch
         })
       })
     }

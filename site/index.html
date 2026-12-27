@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WhatsApp + Claude: plugin do Claude Code para WhatsApp, com atendente automático</title>
-<meta name="description" content="Plugin do Claude Code e servidor MCP para WhatsApp, de código aberto. O Claude lê e responde suas mensagens com a sua aprovação, ou atende sozinho, com áudio, imagens e avisos em grupo.">
+<title>Claude no WhatsApp: plugin do Claude Code e servidor MCP</title>
+<meta name="description" content="Plugin do Claude Code e servidor MCP para WhatsApp, de código aberto. O Claude responde com a sua aprovação ou atende sozinho, com áudio e imagens.">
 <link rel="canonical" href="https://adaneinstein.github.io/whatsapp-claude-plugin/">
 <link rel="alternate" hreflang="pt-BR" href="https://adaneinstein.github.io/whatsapp-claude-plugin/">
 <link rel="alternate" hreflang="en" href="https://adaneinstein.github.io/whatsapp-claude-plugin/en/">
@@ -12,6 +12,7 @@
 <meta name="theme-color" content="#072f35">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="pt_BR">
+<meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="WhatsApp + Claude: o Claude lê e responde o seu WhatsApp">
 <meta property="og:description" content="Plugin do Claude Code e servidor MCP, de código aberto. Responde com a sua aprovação ou atende sozinho, como um atendente que você configura conversando.">
 <meta property="og:url" content="https://adaneinstein.github.io/whatsapp-claude-plugin/">
@@ -23,10 +24,10 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="assets/favicon.ico" sizes="any">
 <link rel="preload" href="assets/fonts/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css">
-<script defer src="board.js"></script>
+<link rel="stylesheet" href="styles.css?v=2">
+<script defer src="board.js?v=2"></script>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"WhatsApp + Claude","description":"Plugin do Claude Code e servidor MCP para WhatsApp: o Claude lê e responde mensagens, com atendente automático, áudio e imagens.","url":"https://adaneinstein.github.io/whatsapp-claude-plugin/","codeRepository":"https://github.com/AdanEinstein/whatsapp-claude-plugin","programmingLanguage":"TypeScript","license":"https://opensource.org/licenses/MIT","inLanguage":"pt-BR"}
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"WhatsApp + Claude","description":"Plugin do Claude Code e servidor MCP para WhatsApp: o Claude lê e responde mensagens, com atendente automático, áudio e imagens.","url":"https://adaneinstein.github.io/whatsapp-claude-plugin/","codeRepository":"https://github.com/AdanEinstein/whatsapp-claude-plugin","programmingLanguage":"TypeScript","license":"https://opensource.org/licenses/MIT","inLanguage":"pt-BR","isAccessibleForFree":true,"keywords":"plugin Claude Code, servidor MCP, WhatsApp, atendente automático, chatbot com IA","author":{"@type":"Person","name":"AdanEinstein","url":"https://github.com/AdanEinstein"}}
 </script>
 </head>
 <body>
@@ -79,8 +80,8 @@
 
   <section class="band deep" id="o-que-faz">
     <div class="wrap">
-      <h2>O que ele faz</h2>
-      <p>Do rascunho que espera a sua aprovação ao atendente que responde sozinho.</p>
+      <h2>O que o Claude faz no seu WhatsApp</h2>
+      <p>Um servidor MCP (Model Context Protocol) que dá ao Claude as ferramentas para ler, responder e atender: do rascunho que espera a sua aprovação ao chatbot que responde sozinho.</p>
       <dl class="sched">
         <div><dt>Lê e responde por você</dt><dd>Peça "vê o que chegou no meu WhatsApp": ele lista as conversas não lidas, escreve um rascunho e só envia depois que você aprovar.</dd></div>
         <div><dt>Atende sozinho</dt><dd>Crie um atendente com as suas instruções e ele responde os clientes na hora, dia e noite.</dd></div>
@@ -118,7 +119,7 @@
   <section class="band deep" id="atendentes">
     <div class="wrap">
       <h2>Cada atendente com o seu público</h2>
-      <p>Para quem atende clientes: um atendente para a loja inteira, outro só para alguns contatos, cada um com instruções, horário e modelo próprios.</p>
+      <p>Para quem atende clientes: um atendente automático de WhatsApp, com inteligência artificial, para a loja inteira, outro só para alguns contatos, cada um com instruções, horário e modelo próprios.</p>
       <div class="board">
         <div class="board-in">
           <table style="--s:21;--l:42">
@@ -157,7 +158,7 @@
 
   <section class="band deep" id="instalar">
     <div class="wrap">
-      <h2>Instalar</h2>
+      <h2>Como instalar o plugin</h2>
       <p>Dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo depois.</p>
       <div class="tracks">
         <div>

@@ -56,6 +56,7 @@ figure { margin: 0; }
   letter-spacing: 0;
   text-transform: uppercase;
 }
+.cell::before { content: attr(data-c); } /* a letra: fora do texto da página */
 .cell::after { content: ""; position: absolute; inset-inline: 0; top: calc(50% - 0.5px); height: 1px; background: rgb(0 0 0 / 0.9); }
 [data-tone="amber"] .cell { color: var(--amber); }
 [data-tone="risk"] .cell { color: var(--risk); }
@@ -78,7 +79,8 @@ figure { margin: 0; }
 /* O título é a primeira linha do painel: palhetas de ponta a ponta. O script mede a largura e define --cw. */
 .headline { display: grid; gap: calc(var(--cw, 2rem) * 0.12); font-size: clamp(2.4rem, 6.4vw, 5.5rem); }
 .headline > span:not(.sr) { display: block; line-height: 0; }
-.headline .cell::before { content: ""; position: absolute; inset-inline: -1px; top: calc(50% - 4px); height: 8px; background: linear-gradient(90deg, #34363c 0 3px, transparent 3px calc(100% - 3px), #34363c calc(100% - 3px)); }
+/* Pinos da dobradiça nas palhetas grandes. */
+.headline .cell { background: linear-gradient(#34363c, #34363c) left center / 3px 8px no-repeat, linear-gradient(#34363c, #34363c) right center / 3px 8px no-repeat, linear-gradient(#1c1d21 50%, #111215 50%); }
 .lede { margin-block: clamp(0.8rem, 1.6vw, 1.1rem) clamp(1rem, 2vw, 1.5rem); font-size: clamp(1.05rem, 1.5vw, 1.3rem); color: var(--ink-2); max-width: 72ch; }
 
 .board, .well { background: var(--flap); border: clamp(6px, 0.8vw, 12px) solid var(--rail); border-radius: 8px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 28px 50px -28px rgb(0 0 0 / 0.75); }
@@ -128,7 +130,7 @@ figure { margin: 0; }
 /* Seções */
 .band { padding-block: clamp(4rem, 9vw, 7.5rem) clamp(3rem, 7vw, 6rem); border-top: 1px solid rgb(0 0 0 / 0.3); }
 .band.deep { background: var(--teal-deep); }
-.band h2 + p { margin-block-start: 1.1rem; font-size: clamp(1.1rem, 1.4vw, 1.25rem); color: var(--ink-2); }
+.band h2 + p { margin-block-start: 1.1rem; font-size: clamp(1.1rem, 1.4vw, 1.25rem); color: var(--ink-2); max-width: 58ch; }
 .note { margin-block-start: 0.9rem; color: var(--ink-2); }
 
 /* O que ele faz: tabela de horários, sem cartões */

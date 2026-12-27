@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://adaneinstein.github.io/whatsapp-claude-plugin/">Página do projeto</a> ·
   <a href="#o-que-ele-faz">O que faz</a> ·
   <a href="#antes-de-começar">Antes de começar</a> ·
   <a href="#começar">Começar</a> ·
