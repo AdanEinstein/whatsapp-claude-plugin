@@ -5,12 +5,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { config } from './config.ts'
+import { explainEngineError } from './errors.ts'
 import { makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
-import type { Agent } from './store.ts'
+import { mcpToolName, type Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
 export const BOT_PREFIX = '🤖 '
@@ -93,6 +94,8 @@ export type AgentStore = {
   deleteAgent(nome: string): boolean
   setting(key: string): string | undefined
   setSetting(key: string, value: string): void
+  /** Ferramentas MCP liberadas no servidor. Ausente = nenhuma. */
+  allowedMcpTools?(): { servidor: string; ferramenta: string }[]
 }
 
 /** Liga ou desliga um agente sem tocar nos outros campos. `undefined` = não existe agente com esse nome. */
@@ -109,7 +112,14 @@ export const agentInput = z.object(agentShape)
 export type AgentInput = z.infer<typeof agentInput>
 
 /** O que este servidor deixa um agente fazer fora da conversa do cliente. Os testes passam o seu. */
-export type OpenLimits = { engine: string; mcpConfig: string; targets: readonly string[] }
+export type OpenLimits = {
+  engine: string
+  /** Nomes `mcp__servidor__tool` liberados no servidor. */
+  tools: readonly string[]
+  targets: readonly string[]
+  /** Servidor por sessão (`--stdio`): sem o portão MCP, ferramenta nenhuma funciona. */
+  stdio?: boolean
+}
 const items = (s = ''): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 /**
@@ -127,10 +137,11 @@ export function approvedTargets(store: Pick<AgentStore, 'setting'>): string[] {
 /** Tudo para onde um agente pode escrever além do cliente: a lista do servidor e o que o dono liberou no chat. */
 export const serverTargets = (store: Pick<AgentStore, 'setting'>): string[] => [...config.agentTargets, ...approvedTargets(store)]
 /** Os limites deste servidor. Com `store`, inclui os destinos liberados no chat. */
-export const serverLimits = (store?: Pick<AgentStore, 'setting'>): OpenLimits => ({
+export const serverLimits = (store?: Pick<AgentStore, 'setting' | 'allowedMcpTools'>): OpenLimits => ({
   engine: config.agentEngine,
-  mcpConfig: config.agentMcpConfig,
+  tools: (store?.allowedMcpTools?.() ?? []).map((t) => mcpToolName(t.servidor, t.ferramenta)),
   targets: store ? serverTargets(store) : config.agentTargets,
+  stdio: config.stdio,
 })
 
 /**
@@ -158,15 +169,16 @@ export function agentWarnings(
     out.push(
       `O agente não vai escrever para ${blocked.join(', ')}: falta liberar. Grupo seu ou o seu número: peça no chat com você mesmo ("agente, libera o grupo tal para o agente tal"). Outro número: "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`,
     )
-  if (tools.length && !limits.mcpConfig)
-    out.push('O agente não vai usar as ferramentas: falta apontar o arquivo de MCPs em "MCPs dos agentes" do plugin (WHATSAPP_AGENT_MCP_CONFIG) e reiniciar.')
+  const missing = tools.filter((t) => !limits.tools.includes(t))
+  if (tools.length && limits.stdio) out.push('O agente não vai usar as ferramentas: elas só funcionam no servidor único por HTTP, e este roda com --stdio.')
+  else if (missing.length) out.push(`O agente não vai usar ${missing.join(', ')}: falta liberar no painel, em Ferramentas.`)
   if (blocked.length === destinos.length) out.push(...mute)
   return out
 }
 
 /** Salva o agente e devolve a frase para quem pediu, com o que não vai funcionar neste servidor. */
 export function saveAgent(
-  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'allowedMcpTools'>,
   a: AgentInput,
   limits: OpenLimits = serverLimits(store),
   targetPending = false,
@@ -182,7 +194,7 @@ export function saveAgent(
  * Junta o gravado com o pedido e valida o agente inteiro: nenhum padrão entra, porque nenhum campo falta.
  */
 export function updateAgent(
-  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'allowedMcpTools'>,
   patch: z.infer<z.ZodObject<typeof agentPatchShape>>,
   limits: OpenLimits = serverLimits(store),
 ): string | undefined {
@@ -246,7 +258,7 @@ export const findShape = {
   busca: z.string().min(2).max(60).describe('O nome do grupo como o dono falou, ex. "avisos"; ou "eu", para o próprio número dele'),
   agente: z.string().max(60).default('').describe('Nome do agente que vai avisar nesse destino; vazio = só libera o destino'),
 }
-type TargetStore = Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'setSetting'>
+type TargetStore = Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'setSetting' | 'allowedMcpTools'>
 
 /**
  * Libera um destino para os agentes, a pedido do dono no chat de configuração: manda uma mensagem de teste e,
@@ -844,13 +856,13 @@ export function makeConfigChat(d: ConfigDeps) {
       if (asked) awaiting = undefined // uma pergunta, uma resposta
       const direct = asked ? await d.intercept?.(text, asked.token) : undefined
       const out = direct ?? (await d.ask(turns))
-      reply = (typeof out === 'string' ? out : out?.say)?.trim() || 'Não consegui responder agora.'
+      reply = (typeof out === 'string' ? out : out?.say)?.trim() || 'O modelo não devolveu resposta. Repita o pedido com outras palavras.'
       // O que o servidor tratou direto com o dono traz o nome de um grupo: o modelo fica só com o resumo.
       remember = typeof out === 'object' ? out.remember : direct !== undefined ? '(o servidor tratou com o dono a confirmação do destino)' : reply
       asks = typeof out === 'object' ? out.asks : undefined
     } catch (e) {
       logger.error(e)
-      reply = remember = 'Erro ao falar com o Claude; veja o log do servidor.'
+      reply = remember = `Não consegui: ${explainEngineError(e)}`
     }
     turns.push({ role: 'assistant', content: remember })
     turns = turns.slice(-MAX_TURNS)
@@ -1015,7 +1027,8 @@ const RULES = `Você configura agentes autônomos de WhatsApp para o dono desta 
 
 Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Novo agente nasce com ativo=false, a não ser que o dono peça para já ligar.
-- Antes de ligar um agente ou apagar um, diga o que vai fazer e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
+- Antes de ligar um agente, diga quem ele vai responder e espere o dono confirmar, a não ser que ele já tenha pedido exatamente isso nesta conversa.
+- Apagar não tem volta: antes de apagar um agente, diga qual é e espere o "sim" do dono, sempre, mesmo quando o pedido foi claro.
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
 - Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
 - Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Deixar contatos vazio faz o agente atender todo mundo: só faça isso se o dono pediu, e confirme antes.
@@ -1043,6 +1056,9 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>
   `Seu nome é "${name}": é assim que o dono chama você, e é assim que você se apresenta.\n\n${RULES}\n\nAgora é ${when}.\nVoz neste servidor: ${voice ? 'ligada' : 'desligada'}.\nAvisos e lembranças guardados (os vencidos já saíram):\n${JSON.stringify(notes)}`
 
+/** Modelo e esforço do chat de configuração, próprios: configurar é mais difícil que atender. */
+export const assistantRun = () => ({ modelo: config.assistantModel || config.agentModel, esforco: config.assistantEffort })
+
 /** `ask` de produção: Claude com as tools acima, e só elas, com a chave em uso. */
 export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: TargetWire, sender?: SendWire) => {
   // O que os agentes enviaram a pedido do dono nesta resposta. Uma conversa só, em fila: zera a cada pergunta.
@@ -1051,8 +1067,10 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
   return async (turns: Turn[]): Promise<string | Said | undefined> => {
     shown.length = 0
     try {
+      const { modelo, esforco } = assistantRun()
       const res = await anthropic().beta.messages.toolRunner({
-        model: config.agentModel,
+        model: modelo,
+        output_config: { effort: esforco },
         max_tokens: 16000,
         max_iterations: 8,
         system: systemPrompt(assistantName(store), avisos(store)),
@@ -1062,14 +1080,16 @@ export const claudeConfig = (store: AgentStore, status?: StatusWire, targets?: T
       if (res.stop_reason !== 'end_turn') {
         logger.warn({ stop: res.stop_reason }, 'chat de configuração: resposta incompleta ou recusada')
         // Mensagem que já saiu para um contato não pode sumir atrás de um "não consegui responder".
-        return shown.length ? withShown('Não consegui terminar a resposta, mas este envio saiu.', shown) : undefined
+        return shown.length
+          ? withShown('Não consegui terminar a resposta, mas este envio saiu.', shown)
+          : `O modelo parou antes de terminar (${res.stop_reason}). Confira com "lista o que tem" o que chegou a ser feito.`
       }
       const reply = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
       return withShown(targets ? withTargetQuestion(store, reply) : reply, shown)
     } catch (e) {
       if (!shown.length) throw e
       logger.error(e)
-      return withShown('Erro ao falar com o Claude depois deste envio, que saiu; veja o log do servidor.', shown)
+      return withShown(`Erro ao falar com o Claude depois deste envio, que saiu. ${explainEngineError(e)}`, shown)
     }
   }
 }
