@@ -692,6 +692,13 @@ const fileServer = z.object({
   headers: z.record(z.string(), z.string()).default({}),
 })
 
+// Segredos do próprio plugin: nenhum servidor MCP precisa deles, e a chave da Claude API já não chegava a eles antes da
+// ponte. Os campos do plugin entram inteiros porque alguns repetem esses segredos.
+const PLUGIN_SECRETS = /^(ANTHROPIC_API_KEY|WHATSAPP_MCP_TOKEN|WHATSAPP_TTS_API_KEY|CLAUDE_PLUGIN_OPTION_.*)$/i
+/** O ambiente que um servidor por comando herda: o do plugin (proxy, certificados, credenciais por caminho), sem os segredos dele. */
+export const childEnv = (env: Record<string, string | undefined>): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && !PLUGIN_SECRETS.test(e[0])))
+
 /** Passa cada linha adiante, cortada. O resto de uma linha comprida é descartado na chegada, sem acumular na memória. */
 export function cutLines(stream: Readable, max: number, onLine: (line: string) => void): void {
   let line = ''
@@ -746,8 +753,8 @@ export function makeConnect(deps: {
       throw new BridgeError('A entrada deste servidor no arquivo de MCPs não serve: precisa de "command" ou de "url" (tipo http).')
     const s = parsed.data
     if (!s.command) return http(expand(s.url!), expandAll(s.headers))
-    // O SDK passa ao processo só um ambiente mínimo (HOME, PATH e poucos mais) e o `env` declarado: os segredos do plugin não vão junto.
-    const transport = new StdioClientTransport({ command: s.command, args: s.args.map(expand), env: expandAll(s.env), cwd: tmpdir(), stderr: 'pipe' })
+    // Sozinho, o SDK passaria só HOME, PATH e poucos mais: quem depende de variável herdada pararia de funcionar.
+    const transport = new StdioClientTransport({ command: expand(s.command), args: s.args.map(expand), env: { ...childEnv(env), ...expandAll(s.env) }, cwd: tmpdir(), stderr: 'pipe' })
     cutLines(transport.stderr as Readable, MAX_STDERR_LINE, (linha) => logger.debug({ servidor: nome, linha }, 'ponte: saída de erro do servidor MCP'))
     return transport
   }

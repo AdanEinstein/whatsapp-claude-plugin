@@ -3576,18 +3576,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 })
 `
 
-test('ponte: servidor por comando de verdade, com variáveis, ambiente mínimo e religação', async () => {
+test('ponte: servidor por comando de verdade, com variáveis, ambiente sem os segredos do plugin e religação', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ponte-stdio-'))
   const s = openStore(':memory:')
   const script = join(dir, 'falso.mjs')
   writeFileSync(script, FAKE_MCP)
-  process.env.PONTE_TESTE_SEGREDO = 'segredo-do-plugin'
   const fileServers = () => ({
-    falso: { command: process.execPath, args: [script, '${PASTA:-publico}'], env: { CHAVE: '${CHAVE_DO_DONO}' } },
+    falso: { command: '${NODE_DO_DONO}', args: [script, '${PASTA:-publico}'], env: { CHAVE: '${CHAVE_DO_DONO}' } },
     semvar: { command: process.execPath, args: ['${NAO_EXISTE}'] },
     sumido: { command: join(dir, 'nao-existe') },
   })
-  const connect = makeConnect({ fileServers, store: s, env: { CHAVE_DO_DONO: 'abc' }, callTimeoutMs: 1_500 })
+  const segredos = { ANTHROPIC_API_KEY: 'x', WHATSAPP_MCP_TOKEN: 'x', WHATSAPP_TTS_API_KEY: 'x', CLAUDE_PLUGIN_OPTION_CLAUDE_API_KEY: 'x' }
+  const connect = makeConnect({ fileServers, store: s, env: { CHAVE_DO_DONO: 'abc', NODE_DO_DONO: process.execPath, HTTPS_PROXY: 'http://proxy.test', CHAVE: 'herdada', ...segredos }, callTimeoutMs: 1_500 })
   const bridge = makeBridge({ fileServers, store: s, connect })
   try {
     for (const nome of ['falso', 'semvar', 'sumido']) bridge.setServerOn(nome, true)
@@ -3601,7 +3601,8 @@ test('ponte: servidor por comando de verdade, com variáveis, ambiente mínimo e
     const eco = async () => JSON.parse(said(await call('eco')).split('\n')[1]!)
     const um = await eco()
     assert.deepEqual([um.args, um.env.CHAVE, um.recebido], [['publico'], 'abc', { x: 'oi' }])
-    assert.equal(um.env.PONTE_TESTE_SEGREDO, undefined, 'o ambiente do plugin não vai para o servidor')
+    assert.equal(um.env.HTTPS_PROXY, 'http://proxy.test', 'variável comum do plugin vai')
+    assert.deepEqual(Object.keys(segredos).filter((k) => k in um.env), [], 'segredo do plugin não vai')
     assert.equal(said(await call('recusar')), 'A ferramenta falhou.')
     assert.equal((await eco()).pid, um.pid, 'erro respondido pela origem não derruba a ligação')
     assert.equal(said(await call('morrer')), 'A ferramenta falhou.')
@@ -3609,7 +3610,6 @@ test('ponte: servidor por comando de verdade, com variáveis, ambiente mínimo e
     assert.notEqual(dois.pid, um.pid)
     assert.equal(said(await call('calar')), 'A ferramenta falhou.', 'tempo limite')
   } finally {
-    delete process.env.PONTE_TESTE_SEGREDO
     bridge.close()
     s.close()
     rmSync(dir, { recursive: true, force: true })
