@@ -1,0 +1,80 @@
+/* Um agente: o formulário em blocos com fios, e a barra de salvar presa embaixo. */
+.tela-topo h1 { overflow-wrap: anywhere; }
+.agente-form { display: grid; margin-block-start: var(--e5); }
+.bloco-agente, .bloco-corpo { display: grid; gap: var(--e4); }
+.bloco-agente { min-inline-size: 0; margin: 0; padding: var(--e5) 0; border: 0; border-block-start: 1px solid var(--rule); }
+.agente-form > .bloco-agente:first-child { border: 0; padding-block-start: 0; }
+.bloco-agente > legend { float: left; padding: 0; }
+.bloco-agente > legend + * { clear: both; }
+.bloco-agente > .nota:first-of-type { margin-block-start: calc(-1 * var(--e2)); }
+.bloco-agente > *, .bloco-agente h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.bloco-corpo > *, .avancado-corpo > * { min-inline-size: 0; max-inline-size: 44rem; }
+.bloco-avisos { display: grid; gap: var(--e3); }
+.bloco-corpo > :is(.bloco-avisos, .bloco-erro, .nota):empty, .avancado-corpo > :empty { display: none; }
+
+.campo textarea { display: block; min-block-size: 12rem; max-block-size: min(32rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
+.contador { max-inline-size: none; margin-block-start: var(--e1); text-align: end; font-variant-numeric: tabular-nums; }
+
+.opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
+/* Marcado é tinta, como a chave: o âmbar é só do botão de salvar. */
+.opcao input { appearance: none; display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
+.opcao input[type="radio"] { border-radius: 50%; }
+.opcao input:checked { border-color: var(--ink); background: var(--ink); }
+.opcao input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-start: -0.2rem; border: solid var(--rail); border-width: 0 3px 3px 0; rotate: 45deg; }
+.opcao input[type="radio"]:checked::before { inline-size: 0.625rem; block-size: 0.625rem; margin: 0; border: 0; border-radius: 50%; background: var(--rail); rotate: none; }
+.opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
+.opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
+
+.faixa-de-horas { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e4); padding-inline-start: calc(1.5rem + var(--e3)); }
+.faixa-de-horas select { min-block-size: 3rem; margin-inline-start: var(--e1); padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
+
+.seletor { display: grid; gap: var(--e3); padding-inline-start: calc(1.5rem + var(--e3)); }
+.seletor .lista { margin-block-start: var(--e2); }
+.escolhidos li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-block-size: 3.5rem; padding-block: var(--e1); }
+.quem { min-inline-size: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.quem .linha-texto { display: block; }
+.escolhidos .botao { min-inline-size: var(--toque); }
+.achado { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; inline-size: 100%; min-block-size: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+button.achado { cursor: pointer; }
+.achado-acao { font-size: var(--t-nota); color: var(--ink-2); }
+button.achado .achado-acao { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (hover: hover) { button.achado:hover { background: var(--teal-deep); } }
+
+.avancado { display: block; }
+.avancado summary { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); min-block-size: var(--toque); list-style: none; cursor: pointer; }
+.avancado summary::-webkit-details-marker { display: none; }
+.avancado summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
+.avancado[open] summary .icone { rotate: -90deg; }
+.avancado-corpo { display: grid; gap: var(--e5); padding-block-start: var(--e4); }
+.so-leitura h3 { margin: 0 0 var(--e1); font: 400 var(--t-texto)/1.5 var(--text); }
+.so-leitura > :not(h3) { color: var(--ink-2); overflow-wrap: anywhere; }
+.bloco-corpo > .botao.discreto { justify-self: start; }
+.simples { padding-inline-start: 1.2em; }
+
+/* A barra fica à vista enquanto o formulário rola, por cima da navegação do celular. */
+.barra-salvar { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--margem)); margin-block-end: calc(-1 * var(--e6)); padding: var(--e3) var(--margem); padding-block-end: max(var(--e3), env(safe-area-inset-bottom)); background: var(--rail); }
+body:not(.uma-area) .barra-salvar { inset-block-end: calc(3.5rem + env(safe-area-inset-bottom)); padding-block-end: var(--e3); }
+.barra-acoes { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); }
+.barra-acoes > div { min-inline-size: 0; overflow-wrap: anywhere; }
+.barra-acoes > .botao { flex: none; }
+.barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
+.barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }
+.barra-salvar .quadro { max-block-size: 70dvh; margin: 0; padding: var(--e2) 0; overflow-y: auto; }
+.barra-salvar .de-risco { padding: var(--e4); }
+html:has(.barra-salvar) { scroll-padding-block-end: 10rem; }
+/* Com largura, o assunto fica à esquerda e o que se mexe à direita. */
+@media (min-width: 72rem) {
+  .bloco-agente:not(.avancado) { grid-template: auto auto 1fr / 15rem minmax(0, 1fr); column-gap: var(--e7); }
+  .bloco-corpo { grid-area: 1 / 2 / -1 / 3; }
+  .avancado-corpo { padding-inline-start: calc(15rem + var(--e7)); }
+}
+@media (min-width: 56rem) {
+  .barra-salvar { margin-block-end: calc(-1 * var(--e7)); }
+  body:not(.uma-area) .barra-salvar { inset-block-end: 0; }
+}
+@media (forced-colors: active) {
+  .opcao input:checked { border-width: 4px; }
+  .opcao input:checked::before { background: Highlight; forced-color-adjust: none; }
+}
+@media (prefers-reduced-motion: reduce) { .avancado summary .icone { transition: none; } }

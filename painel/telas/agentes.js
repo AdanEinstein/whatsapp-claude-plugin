@@ -1,0 +1,141 @@
+// Agentes: a lista, com a chave de cada um. Tocar no nome abre a tela dele (agente.js).
+import { api } from '../api.js'
+import { el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
+import { agendaDaTela } from './agente-contatos.js'
+import { avisoCurto, fraseDaSobreposicao, itens, resumo, sobreposicoes } from './agentes-lib.js'
+import { aviso, chaveDoAgente, enderecoDoAgente } from './agentes-pecas.js'
+
+const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
+
+export const tela = {
+  rota: 'agentes',
+  titulo: 'Agentes',
+  folha: true,
+  tarefas: () => [
+    { ordem: 300, titulo: 'Ligar ou desligar um agente', texto: 'Vale na hora.', href: '#/agentes' },
+    { ordem: 310, titulo: 'Editar um agente', texto: 'O que ele faz, quem atende e quando.', href: '#/agentes' },
+  ],
+  abrir(raiz, { estado, parametros, ouvir }) {
+    let atual = estado
+    let agentes
+    const agenda = agendaDaTela()
+    let linhas = [] // as chaves na tela
+    let pedido = 0
+    let fechada = false
+    const topo = el('div')
+    const corpo = el('div', {}, esqueleto(4))
+    const resposta = recado()
+    raiz.append(resposta.no, topo, corpo)
+    const apagado = parametros.get('apagado')
+    if (apagado) {
+      history.replaceState(null, '', '#/agentes') // recarregar a página não repete o recado
+      resposta.certo(`O agente "${apagado}" foi apagado.`)
+    }
+
+    const ligados = () => agentes?.filter((a) => a.ativo).length ?? 0
+    const avisaNoTopo = () => !atual.modoAutonomo && ligados() > 0
+
+    let antes
+    function desenharTopo() {
+      const agora = avisaNoTopo() ? 'pede' : agentes?.length && !atual.modoAutonomo ? 'nota' : ''
+      if (agora === antes) return
+      antes = agora
+      trocar(
+        topo,
+        agora === 'pede' && linha({ titulo: 'Nenhum agente responde agora', texto: 'O modo autônomo está desligado. Toque para ligar.', href: '#/autonomo', pede: true }),
+        agora === 'nota' && el('p', { className: 'nota' }, 'O modo autônomo está desligado: um agente só responde depois que você ligar os dois. ', el('a', { href: '#/autonomo' }, 'Ver o modo autônomo')),
+      )
+    }
+
+    function desenharLinha(nome, avisos) {
+      const agente = () => agentes.find((a) => a.nome === nome)
+      const a = agente()
+      const controle = chaveDoAgente({
+        rotulo: `Agente ${nome}`,
+        agente,
+        estado: () => atual,
+        outraLuz: avisaNoTopo,
+        aoComecar() {
+          resposta.limpar()
+          for (const outra of linhas) outra.limpar()
+        },
+        aoSalvar(novo) {
+          agentes = agentes.map((x) => (x.nome === nome ? novo : x))
+          desenharTopo()
+          mostrarAvisos()
+        },
+        aoSumir() {
+          resposta.erro(`O agente "${nome}" não existe mais: foi apagado por outro lugar.`)
+          void carregar(true)
+        },
+      })
+      linhas.push(controle)
+      return el('li', { className: 'agente' }, linha({ titulo: nome, texto: resumo(a), href: enderecoDoAgente(nome) }), controle.no, avisos, controle.lugar)
+    }
+
+    let mostrarAvisos = () => {}
+    function desenhar() {
+      linhas = []
+      if (!agentes.length)
+        return trocar(
+          corpo,
+          vazio({
+            titulo: 'Nenhum agente ainda',
+            texto: 'Um agente responde sozinho no seu WhatsApp, como você ensinar: tira dúvidas da loja, passa o horário, anota recado. Você diz o que ele faz, quem ele atende e quando. Ele nasce desligado e só responde depois que você ligar.',
+            acao: criar('Criar o primeiro agente', true),
+          }),
+        )
+      const lugares = new Map(agentes.map((a) => [a.nome, el('div', { className: 'agente-avisos' })]))
+      mostrarAvisos = () => {
+        const disputas = sobreposicoes(agentes, agenda.gemeos)
+        for (const a of agentes) {
+          const frases = [...a.avisos.map(avisoCurto), ...disputas.filter((d) => d.nome === a.nome).map((d) => fraseDaSobreposicao(d, d.contatos.map((c) => agenda.descrever(c).nome)))]
+          lugares.get(a.nome)?.replaceChildren(...frases.map((f) => aviso(f)))
+        }
+      }
+      mostrarAvisos()
+      trocar(corpo, el('ul', { className: 'lista agentes' }, agentes.map((a) => desenharLinha(a.nome, lugares.get(a.nome)))), el('div', { className: 'acoes' }, criar('Criar agente')))
+    }
+
+    /** A mesma pessoa pode estar num agente pelo número e noutro pelo LID: só a agenda sabe. E o aviso fica melhor com o nome. */
+    async function nomear() {
+      const doLid = agentes.filter((a) => a.ativo).flatMap((a) => itens(a.contatos)).filter((c) => c.endsWith('@lid'))
+      await agenda.conhecer(doLid)
+      await agenda.conhecer(sobreposicoes(agentes, agenda.gemeos).flatMap((d) => (d.contatos.length > 2 ? [] : d.contatos)))
+      if (!fechada) mostrarAvisos()
+    }
+
+    /** `sempre`: redesenha mesmo com uma pergunta aberta. Sem isso, não atropela o que o dono está fazendo. */
+    async function carregar(sempre = false) {
+      const este = ++pedido
+      try {
+        const { agentes: novos } = await api('/api/agentes')
+        if (fechada || este !== pedido || (!sempre && linhas.some((l) => l.ocupado()))) return
+        if (!sempre && JSON.stringify(novos) === JSON.stringify(agentes)) return
+        agentes = novos
+        desenharTopo()
+        desenhar()
+        void nomear()
+      } catch (e) {
+        if (fechada || este !== pedido || agentes) return // com a lista na tela, quem avisa é a casca
+        trocar(corpo, falha(e, () => carregar()))
+      }
+    }
+
+    // O chat e as sessões do Claude mudam os mesmos agentes: na volta à tela, confere.
+    const voltou = () => !document.hidden && void carregar()
+    document.addEventListener('visibilitychange', voltou)
+    ouvir('contato', (tem) => tem && void carregar())
+    void carregar()
+    return {
+      atualizar(novo) {
+        atual = novo
+        desenharTopo()
+      },
+      fechar() {
+        fechada = true
+        document.removeEventListener('visibilitychange', voltou)
+      },
+    }
+  },
+}

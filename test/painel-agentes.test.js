@@ -1,0 +1,113 @@
+// A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { avisoCurto, campoDoAviso, erroDoServidor, fraseDaSobreposicao, horasDe, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { inHours, pickAgent } from '../src/agent.ts'
+import { agentInput, agentWarnings } from '../src/config-chat.ts'
+import { toJid } from '../src/guard.ts'
+
+const agente = (mais = {}) => ({ nome: 'loja', instrucoes: 'Atende.', ativo: true, contatos: '', horario: '', imagens: false, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: false, entregas: '', ...mais })
+const mexer = (a, mais) => mudancas(a, { ...paraFormulario(a), ...mais })
+
+test('mudanças: só o que o dono tocou; nada tocado, nada a enviar', () => {
+  const a = agente({ contatos: '5511900000001, 5511900000002@s.whatsapp.net', horario: '08-18', destinos: 'a@g.us , b@g.us', ferramentas: 'mcp__a__b', entregas: 'texto' })
+  assert.deepEqual(mexer(a, {}), {}, 'escrita diferente do mesmo valor não é mudança')
+  assert.deepEqual(mexer(a, { instrucoes: 'Outra.' }), { instrucoes: 'Outra.' })
+  assert.deepEqual(mexer(a, { imagens: true, ate: 20 }), { imagens: true, horario: '8-20' })
+  assert.deepEqual(mexer(a, { contatos: ['5511900000001'] }), { contatos: '5511900000001' })
+  assert.deepEqual(mexer(a, { todos: true }), { contatos: '' }, 'abrir a todos só quando o dono escolhe')
+  for (const campo of ['contatos', 'ferramentas', 'entregas', 'nome', 'ativo']) assert.ok(!(campo in mexer(a, { modelo: 'x', sempre: true, silencioso: true })), campo)
+})
+
+test('agente novo: nasce com os padrões seguros e com campos que o servidor aceita', () => {
+  const f = { ...paraFormulario(), nome: 'novo', instrucoes: 'Oi' }
+  assert.equal(f.todos, false, 'atender todos é escolha do dono, nunca o padrão')
+  assert.ok(validar(f, true).contatos)
+  const enviado = agentInput.strict().parse({ nome: f.nome, ...paraEnvio({ ...f, contatos: ['5511900000001'] }) })
+  assert.deepEqual([enviado.ativo, enviado.destinos, enviado.ferramentas, enviado.entregas, enviado.horario], [false, '', '', '', ''])
+})
+
+test('validação: nome, instruções e "Só estes" sem ninguém, que para o servidor seria todos', () => {
+  const certo = { ...paraFormulario(agente({ contatos: '1' })) }
+  assert.deepEqual(validar(certo, false), {})
+  assert.deepEqual(Object.keys(validar({ ...certo, nome: ' ', instrucoes: '  ', contatos: [] }, true)), ['nome', 'instrucoes', 'contatos'])
+  assert.deepEqual(validar({ ...certo, nome: '' }, false), {}, 'na edição o nome não muda')
+  assert.deepEqual(validar({ ...certo, contatos: [], todos: true }, false), {})
+  assert.deepEqual(validar({ ...certo, instrucoes: 'x'.repeat(8_000) }, false), {})
+  assert.match(validar({ ...certo, instrucoes: 'x'.repeat(8_001) }, false).instrucoes, /1 caractere /)
+  assert.ok(validar({ ...certo, nome: 'x'.repeat(61) }, true).nome)
+})
+
+test('horário: a mesma regra do servidor, e a volta para os dois seletores', () => {
+  for (const h of ['', '8-18', '22-6', '8-8', '0-24', '22-0', '22-24', '24-6'])
+    assert.deepEqual(horasDe(h), Array.from({ length: 24 }, (_, i) => i).filter((i) => inHours(h, i)), h)
+  const volta = (horario) => { const { sempre, das, ate } = paraFormulario(agente({ horario })); return [sempre, das, ate] }
+  assert.deepEqual([volta(''), volta('8-18'), volta('22-6')], [[true, 8, 18], [false, 8, 18], [false, 22, 6]])
+  assert.match(notaDoHorario('22-6'), /até as 6h do dia seguinte/)
+  assert.match(notaDoHorario('8-8'), /hora nenhuma/)
+  for (const h of ['', '8-18', '22-0', '22-24']) assert.equal(notaDoHorario(h), '', h)
+})
+
+test('resumo: para quem responde, por extenso', () => {
+  assert.equal(resumo(agente()), 'Responde a todos, sempre')
+  assert.equal(resumo(agente({ contatos: '1', horario: '8-18' })), 'Atende 1 contato, 8h às 18h')
+  assert.equal(resumo(agente({ contatos: '1, 2,3', horario: '22-6' })), 'Atende 3 contatos, 22h às 6h')
+  assert.equal(resumo(agente({ silencioso: true })), 'Só observa todos, sempre')
+  assert.equal(resumo(agente({ contatos: ',' })), 'Atende nenhum contato, sempre')
+})
+
+test('confirmação: ligar um agente que atende todos sempre pergunta; baixar a exposição nunca', () => {
+  const [ligado, desligado] = [agente(), agente({ ativo: false })]
+  assert.equal(pedeConfirmacao(desligado, ligado), 'responde')
+  assert.equal(pedeConfirmacao({ ...desligado, silencioso: true }, { ...ligado, silencioso: true }), 'observa')
+  assert.equal(pedeConfirmacao({ ...ligado, contatos: '1' }, ligado), 'responde', 'abrir a todos um agente ligado')
+  assert.equal(pedeConfirmacao({ ...ligado, silencioso: true }, ligado), 'responde', 'deixar de só observar')
+  assert.equal(pedeConfirmacao(undefined, ligado), 'responde')
+  for (const [antes, depois] of [[ligado, desligado], [desligado, { ...ligado, contatos: '1' }], [ligado, { ...ligado, instrucoes: 'x' }], [ligado, { ...ligado, silencioso: true }], [{ ...desligado, contatos: '1' }, desligado]])
+    assert.equal(pedeConfirmacao(antes, depois), '')
+})
+
+test('sobreposição: diz quem vale, e é o mesmo que o servidor escolhe', () => {
+  const [a, b] = ['5511900000001', '5511900000002']
+  const lista = [agente({ nome: 'velho', contatos: `${a},${b}`, horario: '8-18' }), agente({ nome: 'geral' }), agente({ nome: 'novo', contatos: `${paraJid(a)},5511900000003` }), agente({ nome: 'geral 2' })]
+  assert.deepEqual(sobreposicoes(lista), [{ nome: 'novo', vale: 'velho', contatos: [paraJid(a)] }, { nome: 'geral 2', vale: 'geral', contatos: [] }])
+  assert.equal(pickAgent(lista, toJid(a), 10).nome, 'velho')
+  assert.equal(pickAgent(lista, 'outro@s.whatsapp.net', 10).nome, 'geral')
+  assert.deepEqual(sobreposicoes(lista.map((x) => ({ ...x, ativo: x.nome === 'novo' }))), [], 'desligado não disputa')
+  assert.deepEqual(sobreposicoes([lista[0], { ...lista[2], horario: '18-8' }]), [], 'horários que não se cruzam')
+  const lid = [agente({ nome: 'velho', contatos: a }), agente({ nome: 'novo', contatos: '77@lid' })]
+  assert.deepEqual(sobreposicoes(lid), [])
+  assert.equal(sobreposicoes(lid, (jid) => (jid === '77@lid' ? [paraJid(a)] : []))[0].vale, 'velho', 'a mesma pessoa pelo outro endereço')
+  const tres = [agente({ nome: 'x', contatos: a }), agente({ nome: 'y', contatos: a }), agente({ nome: 'z', contatos: a })]
+  assert.deepEqual(sobreposicoes(tres).map((d) => [d.nome, d.vale]), [['y', 'x'], ['z', 'x']], 'cada contato perde para um só')
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [a] }), /^"x" é mais antigo e também atende \+55 11 90000-0001:/)
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: ['1', '2', '3'] }), /3 contatos deste agente/)
+  assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [] }), /atende todos/)
+})
+
+test('avisos do servidor: cada um vai para o seu campo, na forma de ler', () => {
+  const limites = { engine: 'claude', tools: [], targets: [] }
+  const campos = (a, l = limites) => agentWarnings(a, l).map(campoDoAviso)
+  assert.deepEqual(campos({ silencioso: true }), ['silencioso'])
+  assert.deepEqual(campos({ destinos: '5511900000001', ferramentas: 'mcp__a__b' }), ['destinos', 'ferramentas'])
+  assert.deepEqual(campos({ ferramentas: 'mcp__a__b' }, { ...limites, stdio: true }), ['ferramentas'])
+  assert.deepEqual(campos({ destinos: '1@g.us', silencioso: true }, { ...limites, engine: 'api' }), ['destinos', 'silencioso'])
+  assert.equal(campoDoAviso('algo novo'), '', 'aviso desconhecido não some: a tela o mostra mesmo assim')
+  const [destino, ferramenta] = agentWarnings({ destinos: '120363000000009999@g.us, 5511900000001', ferramentas: 'mcp__minha_agenda__criar_evento' }, limites)
+  assert.equal(avisoCurto(destino), 'O agente não vai escrever para grupo com final 9999, +55 11 90000-0001: falta liberar.')
+  assert.match(lerAviso(ferramenta), /usar criar_evento \(minha_agenda\): falta/)
+})
+
+test('erro do servidor: separa o campo da frase', () => {
+  assert.deepEqual(erroDoServidor('Campo "modelo": está num formato que não vale.'), { campo: 'modelo', texto: 'Está num formato que não vale.' })
+  assert.deepEqual(erroDoServidor('Não existe agente com esse nome.'), { campo: '', texto: 'Não existe agente com esse nome.' })
+})
+
+test('contatos: o endereço é o do servidor, e o número digitado sem o país tem as duas leituras', () => {
+  for (const c of ['+55 (11) 90000-0001', '123@lid', ' 120@g.us ']) assert.equal(paraJid(c), toJid(c))
+  assert.deepEqual([mostrarEndereco('5511900000001'), mostrarEndereco('120363000000001234@g.us'), mostrarEndereco('999991234@lid')], ['+55 11 90000-0001', 'grupo com final 1234', 'contato com final 1234'])
+  assert.deepEqual(numerosDigitados('11 90000-0001'), ['5511900000001', '11900000001'])
+  assert.deepEqual(numerosDigitados('+1 415 555 0000'), ['14155550000'])
+  assert.deepEqual(numerosDigitados('5511900000001'), ['5511900000001'])
+  for (const nada of ['ana', '12345', 'rua 1190000-0001', '1'.repeat(16)]) assert.deepEqual(numerosDigitados(nada), [])
+})
