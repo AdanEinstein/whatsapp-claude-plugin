@@ -6347,3 +6347,73 @@ test('claude -p sem tools: o assistente sabe que ali não muda ajuste, e a respo
   assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'claude-cli.ts'), 'utf8'), /neste modo do servidor o chat não muda ajustes/)
   s.close()
 })
+
+// ---- Painel: atividade (plano 023) ----
+
+const decisao = (o: Partial<ActivityEntry> & Pick<ActivityEntry, 'ts'>): ActivityEntry => ({ chat: '5511900000001@s.whatsapp.net', agent: 'loja', outcome: 'respondida', reason: '', detail: '', ...o })
+
+test('painel atividade: exige sessão, só lê, e a linha tem uma lista fechada de campos, sem texto de mensagem', async (t) => {
+  const { ask, api, store, origin } = await openData(t)
+  assert.equal((await ask('/api/atividade', { origin })).status, 401)
+  assert.equal((await api('POST', '/api/atividade', {}))[0], 405)
+  const chat = '5511900000001@s.whatsapp.net'
+  store.saveContact({ id: chat, lid: '77@lid', name: 'Ana' })
+  store.save({ key: { remoteJid: chat, id: 'm1' }, message: { conversation: 'texto da conversa' }, messageTimestamp: 1 }, true)
+  store.recordActivity(decisao({ ts: 1_000, chat: '77@lid', outcome: 'em_pausa', reason: 'pausa', detail: 'até 14:32', msModel: 5 }))
+  const [status, body] = await api('GET', '/api/atividade')
+  assert.deepEqual([status, body], [
+    200,
+    { linhas: [{ id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32', respondidaDepois: false }], proximo: null },
+  ])
+  assert.equal(store.unreadChats().length, 1, 'olhar a atividade não marca nada como lido')
+  for (const query of ['situacao=outra', 'limite=0', 'limite=201', 'antes=ontem', 'texto=1']) assert.equal((await api('GET', `/api/atividade?${query}`))[0], 400, query)
+})
+
+test('painel atividade: pagina pelo horário, filtra por situação e a linha repetida vale pela hora nova', async (t) => {
+  const { api, store } = await openData(t)
+  const chat = (n: number) => `55119000000${10 + n}@s.whatsapp.net`
+  for (let i = 0; i < 8; i++) store.recordActivity(decisao({ ts: 1_000 + i, chat: chat(i), ...(i % 4 === 0 && { outcome: 'sem_resposta', reason: 'erro_motor' }) }))
+  store.recordActivity(decisao({ ts: 5_000, chat: chat(0), outcome: 'sem_resposta', reason: 'erro_motor' })) // a mesma linha, de novo
+  const ids: number[] = []
+  let antes = ''
+  for (let page = 0; page < 9; page++) {
+    const [, { linhas, proximo }] = await api('GET', `/api/atividade?limite=3${antes}`)
+    ids.push(...linhas.map((l: { id: number }) => l.id))
+    if (!proximo) break
+    antes = `&antes=${proximo}`
+  }
+  assert.deepEqual(ids, [1, 8, 7, 6, 5, 4, 3, 2])
+  const [, primeira] = await api('GET', '/api/atividade?situacao=sem_resposta&limite=1')
+  const [, segunda] = await api('GET', `/api/atividade?situacao=sem_resposta&limite=1&antes=${primeira.proximo}`)
+  assert.deepEqual([primeira.linhas[0].id, segunda.linhas[0].id, segunda.proximo], [1, 5, null])
+})
+
+test('painel atividade: o erro cru do motor não sai, e a conversa respondida depois é dita', async (t) => {
+  const { api, store, raw } = await openData(t)
+  store.saveContact({ id: '5511900000002@s.whatsapp.net', lid: '88@lid', name: 'Bia' })
+  store.recordActivity(decisao({ ts: 1, chat: '5511900000002@s.whatsapp.net', outcome: 'sem_resposta', reason: 'erro_envio', detail: '1 anexo não saiu; Erro do motor: falhou ao enviar "segredo"' }))
+  store.recordActivity(decisao({ ts: 2, outcome: 'sem_resposta', reason: 'erro_motor', detail: 'O modelo demorou demais e a resposta foi cancelada.' }))
+  store.recordActivity(decisao({ ts: 3, chat: '88@lid' }))
+  const [, { linhas }] = await api('GET', '/api/atividade')
+  assert.deepEqual(linhas.map((l: { detalhe: string; respondidaDepois: boolean }) => [l.detalhe, l.respondidaDepois]), [
+    ['', false],
+    ['O modelo demorou demais e a resposta foi cancelada.', false],
+    ['1 anexo não saiu', true],
+  ])
+  assert.doesNotMatch(raw.join(), /segredo/)
+})
+
+test('painel atividade: a aba aberta recebe a decisão nova, a repetida e a pausa que mudou, e nada do que já havia', async (t) => {
+  const { store, own, origin } = await openData(t)
+  store.recordActivity(decisao({ ts: 1_000, outcome: 'calado', reason: 'instrucoes' }))
+  const events = await openEvents(origin, own.cookie)
+  t.after(events.close)
+  assert.equal((await events.next())?.type, 'estado')
+  store.recordActivity(decisao({ ts: 2_000, outcome: 'calado', reason: 'instrucoes' }))
+  store.recordActivity(decisao({ ts: 3_000, chat: '5511900000002@s.whatsapp.net' }))
+  setChatPause(store, '5511900000002', true, 30)
+  const [repetida, nova, pausas] = [await events.next(), await events.next(), await events.next()]
+  assert.deepEqual([repetida?.type, repetida?.data.id, repetida?.data.ts], ['atividade', 1, 2_000])
+  assert.deepEqual([nova?.type, nova?.data.id, nova?.data.situacao], ['atividade', 2, 'respondida'])
+  assert.deepEqual([pausas?.type, pausas?.data[0].chat], ['pausas', '5511900000002@s.whatsapp.net'])
+})
