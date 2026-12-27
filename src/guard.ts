@@ -68,6 +68,8 @@ export function imageMime(b: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' 
 export const COMO = ['texto', 'documento', 'imagem', 'audio'] as const
 export type Como = (typeof COMO)[number]
 export const MAX_ATTACH_BYTES = 10 * 1024 * 1024
+/** Anexos entregues por resposta. */
+export const MAX_ATTACHMENTS = 3
 export type FileKind = { mime: string; ext: string; como: readonly Como[] }
 
 /** Dentro de um Office: o arquivo que diz qual é, e o que cada um vira. */
@@ -151,7 +153,7 @@ function textKind(b: Buffer, nome: string): FileKind | undefined {
   } catch {
     return undefined
   }
-  if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) || ACTIVE_TEXT.test(text)) return undefined
+  if (!text.trim() || /[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) || ACTIVE_TEXT.test(text)) return undefined
   return { ...(claimed === 'csv' && looksCsv(text) ? { mime: 'text/csv', ext: 'csv' } : { mime: 'text/plain', ext: 'txt' }), como: ['texto', 'documento'] }
 }
 

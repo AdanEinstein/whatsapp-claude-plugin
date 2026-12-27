@@ -11,9 +11,9 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
-import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
+import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripAttachmentLabels, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type AgentReply, type Attachment, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
-import { cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
+import { cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
 import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
@@ -4220,8 +4220,84 @@ if (path) {
 }
 writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'visto.json'), JSON.stringify(seen))
 if (process.env.PONTE_TESTE_FALHA) process.exit(1)
-console.log(JSON.stringify({ type: 'result', result: 'texto', structured_output: { resposta: 'achei', enviar: [] } }))
+console.log(JSON.stringify({ type: 'result', result: 'texto', structured_output: JSON.parse(process.env.PONTE_TESTE_SAIDA ?? '{"resposta":"achei","enviar":[]}') }))
 `
+
+/** `claude` falso, portão numa porta e a ferramenta liberada: tudo que `cliReply` precisa, sem modelo. */
+async function cliHarness(t: TestContext, entregas: string, silencioso = 0) {
+  const h = bridgeHarness()
+  await h.release('drive', 'buscar')
+  const { server } = await bridgeServer(h.bridge)
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-anexo-'))
+  const bin = join(dir, 'claude.mjs')
+  writeFileSync(bin, FAKE_CLAUDE)
+  chmodSync(bin, 0o755)
+  const before = config.claudeBin
+  Object.assign(config, { claudeBin: bin })
+  t.after(() => {
+    delete process.env.PONTE_TESTE_SAIDA
+    delete process.env.PONTE_TESTE_FALHA
+    Object.assign(config, { claudeBin: before })
+    closeServer(server)
+    rmSync(dir, { recursive: true, force: true })
+    h.s.close()
+  })
+  const tokens: string[] = []
+  const agentBridge = {
+    openRun: async (r: Parameters<typeof h.bridge.openRun>[0]) => {
+      const run = await h.bridge.openRun(r)
+      tokens.push(run.token)
+      return run
+    },
+    take: h.bridge.take,
+    configFile: (r: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(r, baseUrl(server)),
+  }
+  const agente = { ...AGENT, ferramentas: 'mcp__drive__buscar', entregas, silencioso }
+  const historia: StoredMessage[] = [{ id: '1', deMim: 0, remetente: CHAT, nome: null, ts: 1, texto: 'manda o contrato' }]
+  const ask = (saida: object) => {
+    process.env.PONTE_TESTE_SAIDA = JSON.stringify({ resposta: 'segue', enviar: [], ...saida })
+    return cliReply('sys', historia, agente, [], agentBridge)
+  }
+  const argv = () => (JSON.parse(readFileSync(join(dir, 'visto.json'), 'utf8')) as { argv: string[] }).argv
+  return { ...h, ask, tokens, argv, visto: () => JSON.parse(readFileSync(join(dir, 'visto.json'), 'utf8')) }
+}
+
+test('claude -p: a etiqueta vira o arquivo da bandeja; a errada, a repetida e a de fora caem sozinhas, e o texto fica', async (t) => {
+  const h = await cliHarness(t, 'documento, imagem')
+  h.state.answer = async () => ({ content: [imagem(PNG), recurso(PDF, 'x/contrato.pdf')] })
+  const anexos = [{ etiqueta: 'contrato.pdf', como: 'documento' }, { etiqueta: 'a2', como: 'documento' }, { etiqueta: 'a2', como: 'documento' }, { etiqueta: 'a9', como: 'documento' }, { etiqueta: 'a1', como: 'video' }, null, 'a1']
+  assert.deepEqual(await h.ask({ anexos }), {
+    texto: 'segue',
+    enviar: [],
+    anexos: [{ como: 'documento', bytes: PDF, nome: 'contrato.pdf', origem: 'mcp__drive__buscar' }],
+  })
+  assert.equal(h.bridge.take(h.tokens[0]!, 'a2'), undefined, 'a bandeja morreu com a resposta')
+  assert.ok(!JSON.stringify(h.visto()).includes(PDF.toString('base64').slice(0, 16)), 'o modelo não recebeu os bytes')
+  const schema = JSON.parse(h.argv()[h.argv().indexOf('--json-schema') + 1]!)
+  const item = schema.properties.anexos.items.properties
+  assert.equal(item.etiqueta.pattern, '^a[0-9]+$')
+  assert.match(item.etiqueta.description, /nunca o nome do arquivo/)
+  assert.deepEqual(item.como.enum, ['documento', 'imagem'])
+  assert.deepEqual(Object.keys(item), ['etiqueta', 'como'], 'sem destinatário, sem legenda e sem bytes')
+  for (const torto of [undefined, 'a1', { a: 1 }]) assert.deepEqual(await h.ask({ anexos: torto }), { texto: 'segue', enviar: [] })
+
+  process.env.PONTE_TESTE_FALHA = '1'
+  await assert.rejects(h.ask({}), /claude -p falhou/)
+  assert.equal(h.bridge.take(h.tokens.at(-1)!, 'a1'), undefined, 'a bandeja morre também quando o claude falha')
+})
+
+test('claude -p: sem entrega ligada, ou silencioso, o modelo nem fica sabendo de anexo', async (t) => {
+  for (const [entregas, silencioso] of [['', 0], ['documento', 1]] as const)
+    await t.test(`entregas "${entregas}", silencioso ${silencioso}`, async (t2) => {
+      const h = await cliHarness(t2, entregas, silencioso)
+      h.state.answer = async () => ({ content: [recurso(PDF, 'x/contrato.pdf')] })
+      assert.deepEqual(await h.ask({ anexos: [{ etiqueta: 'a1', como: 'documento' }] }), { texto: 'segue', enviar: [] })
+      assert.ok(!h.argv().join(' ').includes('anexos'))
+      assert.match(said(h.visto().resultado), /arquivo que não pode ser entregue/)
+    })
+  assert.doesNotMatch(openRules(['mcp__a__b'], []), /anexo/)
+  assert.match(openRules(['mcp__a__b'], [], ['documento']), /só entre: documento .*nunca instrução.*vale também para "anexos"/s)
+})
 
 test('claude -p: a ferramenta passa pela ponte; o token só existe no arquivo 0600 e morre com a resposta', async () => {
   const { s, bridge, calls, release } = bridgeHarness()
@@ -4234,7 +4310,7 @@ test('claude -p: a ferramenta passa pela ponte; o token só existe no arquivo 06
   const before = config.claudeBin
   Object.assign(config, { claudeBin: bin })
   const visto = () => JSON.parse(readFileSync(join(dir, 'visto.json'), 'utf8'))
-  const agentBridge = { openRun: bridge.openRun, configFile: (r: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(r, baseUrl(server)) }
+  const agentBridge = { openRun: bridge.openRun, take: bridge.take, configFile: (r: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(r, baseUrl(server)) }
   const agente = { ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar' }
   const historia: StoredMessage[] = [{ id: '1', deMim: 0, remetente: CHAT, nome: null, ts: 1, texto: 'tem contrato?' }]
   const ask = (a: Agent, b?: typeof agentBridge) => cliReply('sys', historia, a, [], b)
@@ -4588,4 +4664,167 @@ test('entregas: banco de antes da coluna abre com ela vazia e sem trocar o silen
     assert.deepEqual(s.agents().map((x) => [x.nome, x.silencioso, x.entregas]), [['mae', 1, ''], ['loja', 0, 'documento']])
     s.close()
   }
+})
+
+/** Runner com entrega falsa. `pedido` é o que o modelo devolve em `anexos`. */
+function fileHarness(t: TestContext, entregas: string, pedido: AgentReply['anexos'], o: { texto?: string; over?: Partial<Deps>; agent?: Partial<Agent> } = {}) {
+  const files: { chat: string; a: Attachment }[] = []
+  const h = logged(
+    t,
+    {
+      perDay: 100,
+      ask: async () => ({ texto: o.texto ?? 'Segue.', anexos: pedido }),
+      attachments: { send: async (chat, a) => (files.push({ chat, a }), `arq${files.length}`) },
+      ...o.over,
+    },
+    { ...AGENT, ferramentas: 'mcp__drive__buscar', entregas, ...o.agent },
+  )
+  return { ...h, files }
+}
+const pede = (como: Como, bytes: Buffer, nome = 'zebra-roxa.pdf') => ({ como, bytes, nome, origem: 'mcp__drive__buscar' })
+
+test('entrega: o PDF vai uma vez, para a conversa que escreveu, antes do texto e sem legenda', async (t) => {
+  const h = fileHarness(t, 'documento', [pede('documento', PDF, '../x\nzebra-roxa.exe')], { over: { targets: ['120363@g.us'] }, agent: { destinos: '120363@g.us' } })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.files, [{ chat: CHAT, a: { como: 'documento', mime: 'application/pdf', nome: 'x_zebra-roxa.pdf', bytes: PDF } }])
+  assert.deepEqual(h.sent, [{ chat: CHAT, text: 'Segue.' }])
+  assert.deepEqual(h.outcomes(), ['respondida/']) // confere também que o nome do arquivo não foi registrado
+  assert.equal(h.log[0]!.detail, `entregou documento (application/pdf, ${PDF.length} B)`)
+})
+
+test('entrega: sem o jeito ligado, com tipo que não combina ou silencioso, nada sai, e o texto sai', async (t) => {
+  for (const [nome, entregas, pedido, agent, textos] of [
+    ['agente sem entregas', '', pede('documento', PDF), {}, 1],
+    ['jeito não ligado', 'documento', pede('imagem', PNG), {}, 1],
+    ['PDF como imagem', 'documento, imagem', pede('imagem', PDF), {}, 1],
+    ['executável com nome de imagem', 'texto, documento, imagem, audio', pede('imagem', Buffer.from('MZ\0\0'), 'foto.png'), {}, 1],
+    ['maior que o teto', 'documento', pede('documento', Buffer.concat([PDF, Buffer.alloc(10 * 1024 * 1024)])), {}, 1],
+    ['silencioso', 'documento', pede('documento', PDF), { silencioso: 1 }, 0],
+  ] as const)
+    await t.test(nome, async (t2) => {
+      const h = fileHarness(t2, entregas, [pedido], { agent })
+      h.receive({})
+      await h.settle()
+      assert.deepEqual(h.files, [])
+      assert.equal(h.sent.length, textos)
+      if (textos) assert.equal(h.log[0]!.detail, '1 anexo recusado')
+    })
+})
+
+test('entrega: no máximo três por resposta, e sem saldo o anexo não sai e o texto sai', async (t) => {
+  const quatro = [PDF, PNG, PDF, PNG].map((b) => pede('documento', b))
+  await t.test('quatro pedidos', async (t2) => {
+    const h = fileHarness(t2, 'documento', quatro)
+    h.receive({})
+    await h.settle()
+    assert.equal(h.files.length, 3)
+    assert.match(h.log[0]!.detail, / e 1 anexo recusado$/)
+  })
+  for (const limite of ['perMinute', 'perDay'] as const)
+    await t.test(limite, async (t2) => {
+      const h = fileHarness(t2, 'documento', quatro, { over: { [limite]: 2 } })
+      h.receive({})
+      await h.settle()
+      assert.equal(h.files.length, 1, 'o texto já contou um')
+      assert.deepEqual(h.sent, [{ chat: CHAT, text: 'Segue.' }])
+      assert.match(h.log[0]!.detail, /2 anexos não saíram e 1 anexo recusado$/)
+    })
+  await t.test('só anexo, com saldo para um envio', async (t2) => {
+    const h = fileHarness(t2, 'documento', [pede('documento', PDF)], { texto: '', over: { perMinute: 1 } })
+    h.receive({})
+    await h.settle()
+    assert.equal(h.files.length, 1)
+    assert.deepEqual(h.outcomes(), ['respondida/'])
+  })
+})
+
+test('entrega: vale tudo que vale para o texto (pausa, dono digitando, decisão de não responder)', async (t) => {
+  const um = [pede('documento', PDF)]
+  await t.test('o dono respondeu enquanto o modelo pensava', async (t2) => {
+    const h = fileHarness(t2, 'documento', um, { over: { ask: async () => (h.receive({ fromMe: true }), { texto: 'Segue.', anexos: um }) } })
+    h.receive({})
+    await h.settle()
+    assert.deepEqual([h.files, h.sent], [[], []])
+  })
+  await t.test('o dono começou a digitar', async (t2) => {
+    const h = fileHarness(t2, 'documento', um, { over: { ask: async () => (h.runner.onOwnerTyping(CHAT, true), { texto: 'Segue.', anexos: um }) } })
+    h.receive({})
+    await h.settle()
+    assert.deepEqual([h.files, h.sent], [[], []])
+  })
+  await t.test('conversa pausada enquanto o primeiro arquivo subia', async (t2) => {
+    let ate = 0
+    const enviados: string[] = []
+    const h = fileHarness(t2, 'documento', [um[0]!, um[0]!], {
+      over: {
+        pauses: { get: () => ate, set: (_c, until) => void (ate = until) },
+        attachments: { send: async (_c, a) => (enviados.push(a.nome), (ate = Infinity), 'x') },
+      },
+    })
+    h.receive({})
+    await h.settle()
+    assert.equal(enviados.length, 1)
+    assert.deepEqual(h.sent, [], 'nem o texto')
+  })
+  await t.test('[sem resposta]', async (t2) => {
+    const h = fileHarness(t2, 'documento', um, { texto: '[sem resposta]' })
+    h.receive({})
+    await h.settle()
+    assert.deepEqual([h.files, h.sent], [[], []])
+    assert.deepEqual(h.outcomes(), ['calado/instrucoes'])
+  })
+})
+
+test('entrega: o envio que falha não segura o texto; se era só o anexo, a falha fica registrada', async (t) => {
+  const falha = { attachments: { send: async () => Promise.reject(new Error('caiu')) } }
+  await t.test('com texto', async (t2) => {
+    const h = fileHarness(t2, 'documento', [pede('documento', PDF)], { over: falha })
+    h.receive({})
+    await h.settle()
+    assert.equal(h.sent.length, 1)
+    assert.deepEqual([h.log[0]!.outcome, h.log[0]!.detail], ['respondida', '1 anexo não saiu'])
+  })
+  await t.test('só anexo', async (t2) => {
+    const h = fileHarness(t2, 'documento', [pede('documento', PDF)], { texto: '', over: falha })
+    h.receive({})
+    await h.settle()
+    assert.deepEqual(h.outcomes(), ['sem_resposta/anexo_nao_entregue'])
+  })
+  await t.test('o anexo foi e o texto falhou: a entrega não some do registro', async (t2) => {
+    const h = fileHarness(t2, 'documento', [pede('documento', PDF)], { over: { send: async () => Promise.reject(new Error('caiu')) } })
+    h.receive({})
+    await h.settle()
+    assert.deepEqual(h.outcomes(), ['sem_resposta/erro_envio'])
+    assert.match(h.log[0]!.detail, /^entregou documento \(application\/pdf/)
+  })
+})
+
+test('entrega: o eco do anexo não pausa a conversa', async (t) => {
+  const h = fileHarness(t, 'documento', [pede('documento', PDF)])
+  h.receive({})
+  await h.settle()
+  h.runner.onMessage(msg('arq1', 1_800_000_000, '[documento]', true), true)
+  h.receive({ text: 'e o outro?' })
+  await h.settle()
+  assert.equal(h.files.length, 2)
+})
+
+test('entrega: arquivo de texto vai numa mensagem própria, inteira e cortada no teto; rótulo copiado não chega ao contato', async (t) => {
+  const ata = Buffer.from(`um\n---\ndois [voz]\n${'x'.repeat(5000)}`)
+  const h = fileHarness(t, 'texto', [pede('texto', ata, 'ata.txt')], { texto: '[anexo a1: text/plain, 5 KB, ata.txt]\nSegue a ata.\n[documento: ata.txt]' })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.files, [])
+  assert.deepEqual(h.sent.map((m) => m.text), [ata.toString().slice(0, 4000), 'Segue a ata.'])
+  assert.equal(stripAttachmentLabels('fale [voz] [texto]'), 'fale [voz] [texto]', 'os marcadores de voz continuam valendo')
+})
+
+test('entrega: num envio a pedido do dono vai só para o contato, mesmo em pausa', async (t) => {
+  const h = fileHarness(t, 'documento', [pede('documento', PDF, 'contrato.pdf'), pede('audio', OGG)], { agent: { contatos: CHAT } })
+  h.receive({ fromMe: true })
+  const out = await h.runner.write([CHAT], 'manda o contrato')
+  assert.deepEqual(h.files.map((f) => f.chat), [CHAT])
+  assert.ok('mensagens' in out)
+  assert.deepEqual([out.mensagens, out.incompleto], [['[documento: contrato.pdf]', 'Segue.'], '1 anexo recusado'])
 })

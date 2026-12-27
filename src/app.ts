@@ -56,7 +56,7 @@ export async function start(): Promise<void> {
     logger.warn(`WHATSAPP_TTS_VOICE aponta para ${voiceFilePath()}, que não existe: as respostas vão em texto`)
   // Sem porta nossa (--stdio), ou com ela só noutra interface, o `claude -p` não tem como chegar ao portão.
   const base = config.stdio ? undefined : bridgeBase(config.host, config.port)
-  const agentBridge = base ? { openRun: bridge.openRun, configFile: (run: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(run, base) } : undefined
+  const agentBridge = base ? { openRun: bridge.openRun, take: bridge.take, configFile: (run: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(run, base) } : undefined
   if (agentBridge) void bridge.migrate() // sem esperar: a primeira execução espera por ela, a conexão não
   else if (store.agents().some((a) => a.ferramentas))
     logger.warn('há agentes com ferramentas, mas elas só funcionam no servidor único por HTTP em 127.0.0.1 (sem --stdio): por aqui eles respondem sem elas')
