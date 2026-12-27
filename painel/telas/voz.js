@@ -1,7 +1,7 @@
 // Voz: qual voz os agentes usam nas respostas em áudio, como ela soa e por que não saiu.
 // Nos textos, "servidor de voz" é o programa que grava a fala (o VoiceStudio); "servidor" sozinho é o deste painel.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, recado, trocar } from '../componentes.js'
+import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar } from '../componentes.js'
 import { quando } from '../lib.js'
 import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
 
@@ -37,7 +37,7 @@ function espera(texto, nota, acao) {
   const no = el(
     'div',
     { className: 'voz-espera' },
-    el('p', { className: 'voz-espera-linha' }, el('span', { role: 'status' }, texto), tempo),
+    el('p', { className: 'voz-espera-linha' }, el('span', {}, texto), tempo),
     el('div', { className: 'esqueleto', 'aria-hidden': 'true' }, el('span')),
     el('p', { className: 'nota' }, nota),
     acao,
@@ -62,6 +62,8 @@ export const tela = {
     let fechada = false
     let vigia
     let relogioDaPausa
+    const esperas = []
+    const dito = el('p', { className: 'so-leitor', role: 'status' }) // o que o leitor de tela ouve durante uma espera longa
 
     // ---- As partes fixas: nascem uma vez, e cada atualização só mexe no que mudou ----
 
@@ -78,9 +80,12 @@ export const tela = {
     const todas = botao('Mostrar todas', () => {
       limite = Infinity
       mostrarLista()
+      radios()[LINHAS]?.focus() // o botão some; o foco segue para a primeira voz nova
     }, { discreto: true })
+    const lugarDaEscolha = el('div')
     const respostaDaEscolha = recado()
-    const escolher = parte('voz-escolher', 'Escolha a voz', 'voz-escolher', busca.no, opcoes, contagem, todas, respostaDaEscolha.no)
+    const escolher = parte('voz-escolher', 'Escolha a voz', 'voz-escolher', busca.no, opcoes, contagem, todas, lugarDaEscolha, respostaDaEscolha.no)
+    escolher.hidden = true
 
     const fala = campo({ rotulo: 'Frase da amostra', ajuda: `Até ${MAX_TEXTO} caracteres.`, controle: el('textarea', { rows: 3, maxLength: MAX_TEXTO, value: FRASE, placeholder: FRASE }) })
     const pedirAmostra = botao('Ouvir amostra', gravarAmostra, { ocupado: 'Gravando…' })
@@ -143,6 +148,11 @@ export const tela = {
       mostrarLista()
       mostrarFalha()
       amostra.hidden = !voz.ligada
+      if (!voz.ligada && som) calar()
+      if (avisoDaPausa && voz.pausadaAte <= Date.now()) {
+        avisoDaPausa = false
+        respostaDaAmostra.limpar()
+      }
       vigiar(VIGIA_MS)
       clearTimeout(relogioDaPausa)
       const falta = voz.pausadaAte - Date.now()
@@ -175,6 +185,7 @@ export const tela = {
       try {
         await carregar()
         if (!voz.alcancavel) respostaDaSituacao.erro('O servidor de voz continua sem responder.')
+        else if (!voz.vozes) respostaDaSituacao.erro('O servidor de voz respondeu com o mesmo erro.')
       } catch (e) {
         respostaDaSituacao.erro(frase(e))
       }
@@ -201,7 +212,7 @@ export const tela = {
       const agora = JSON.stringify([s, falhou])
       if (agora === situacaoAntes) return
       situacaoAntes = agora
-      titulo.textContent = s.titulo
+      titulo.replaceChildren(...(s.pede ? [icone('atencao')] : []), s.titulo)
       texto.textContent = semCrases(s.texto)
       trocar(motivo, falhou && detalhar(falhou))
       const acoes = [s.chave === 'pausa' && tentar, s.conferir && conferir, s.endereco && irAoServidor].filter(Boolean)
@@ -238,13 +249,15 @@ export const tela = {
       const vozes = voz.vozes ?? (fora ? [fora] : [])
       primeira ??= atual || undefined
       const muitas = vozes.length > LINHAS
-      const { linhas, total } = linhasDeVoz(vozes, { primeira, busca: muitas ? busca.controle.value : '', limite })
+      const procura = muitas ? busca.controle.value.trim() : ''
+      const { linhas, total } = linhasDeVoz(vozes, { primeira, busca: procura, limite })
       // Arquivo que o servidor de voz não tem ainda não está na lista, mas é a voz em uso.
       const valor = atual || 'arquivo'
       if (voz.arquivo && !vozes.some((v) => v.id === atual)) linhas.unshift({ id: valor, ...emUso })
       else if (!voz.vozes && fora) linhas[0] = fora
-      escolher.hidden = !linhas.length // só "Nenhuma" não é escolha
-      linhas.push({ id: '', nome: 'Nenhuma, só texto', detalhe: '' })
+      // Só "Nenhuma" não é escolha. Depois de aparecer, a lista fica: o recado dela é lido ali.
+      escolher.hidden &&= !vozes.length && !voz.ligada
+      if (!procura) linhas.push({ id: '', nome: 'Nenhuma, só texto', detalhe: '' })
       busca.no.hidden = !muitas
       contagem.textContent = !muitas ? '' : total ? `${Math.min(total, limite)} de ${vozes.length} vozes` : 'Nenhuma voz com esse nome.'
       todas.hidden = total <= limite
@@ -254,7 +267,7 @@ export const tela = {
         linhasAntes = agora
         const comFoco = opcoes.contains(document.activeElement) && document.activeElement.value
         opcoes.replaceChildren(...linhas.map(opcao))
-        if (comFoco !== false) (radios().find((r) => r.value === comFoco) ?? radios()[0]).focus()
+        if (comFoco !== false) (radios().find((r) => r.value === comFoco) ?? radios()[0])?.focus()
       }
       if (!gravando) for (const r of radios()) r.checked = r.value === (voz.ligada ? valor : '')
     }
@@ -264,17 +277,50 @@ export const tela = {
         { className: 'voz-opcao' },
         el('input', { type: 'radio', name: 'voz', value: v.id, onchange: () => void escolherVoz(v) }),
         el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)),
+        el('span', { className: 'voz-marca', 'aria-hidden': 'true' }),
       )
+    /** "Salvando…" e "Salvo" na própria linha: em lista longa, o recado de baixo fica fora da tela. */
+    const marcar = (id, texto) => {
+      for (const r of radios()) r.closest('label').querySelector('.voz-marca').textContent = r.value === id ? texto : ''
+    }
 
     // A seta do teclado passa por várias vozes: uma gravação por vez, e só a última escolha importa.
     let querida
     let gravando = false
-    async function escolherVoz(v) {
-      querida = v
-      if (gravando) return
-      gravando = true
+    function escolherVoz(v) {
       respostaDaEscolha.limpar()
-      const perdeArquivo = voz.arquivo && !voz.vozAtual
+      // Voz de arquivo que ainda não entrou no servidor de voz só volta com outro envio: pergunta antes.
+      if (!gravando && voz.arquivo && !voz.vozAtual) return perguntarAntes(v)
+      querida = v
+      if (!gravando) void gravarEscolha()
+    }
+    function perguntarAntes(v) {
+      const fechar = () => {
+        lugarDaEscolha.replaceChildren()
+        mostrarLista()
+        radios().find((r) => r.checked)?.focus()
+      }
+      mostrarLista() // a marca volta para a voz em uso até a resposta
+      if (v.id === 'arquivo') return lugarDaEscolha.replaceChildren()
+      const pergunta = confirmacao({
+        titulo: 'Deixar a voz do arquivo?',
+        texto: 'Ela ainda não entrou no servidor de voz. Para usá-la de novo, você vai precisar enviar o arquivo outra vez.',
+        confirmar: 'Deixar esta voz',
+        ocupado: 'Salvando…',
+        principal: false,
+        aoConfirmar: async () => {
+          querida = v
+          await gravarEscolha()
+          fechar()
+        },
+        aoCancelar: fechar,
+      })
+      lugarDaEscolha.replaceChildren(pergunta)
+      focar(pergunta)
+      pergunta.scrollIntoView({ block: 'nearest' })
+    }
+    async function gravarEscolha() {
+      gravando = true
       let novo
       let esta
       let este
@@ -284,7 +330,8 @@ export const tela = {
           esta = querida
           querida = undefined
           este = ++pedido
-          novo = await api('/api/voz', { metodo: 'PUT', corpo: { voz: esta.id }, prazoMs: PRAZO.escolher })
+          const demora = setTimeout(marcar, 150, esta.id, 'Salvando…')
+          novo = await api('/api/voz', { metodo: 'PUT', corpo: { voz: esta.id }, prazoMs: PRAZO.escolher }).finally(() => clearTimeout(demora))
         }
       } catch (e) {
         erro = e
@@ -294,14 +341,17 @@ export const tela = {
       if (fechada) return
       if (erro) {
         respostaDaEscolha.erro(frase(erro))
+        respostaDaEscolha.no.scrollIntoView({ block: 'nearest' })
+        marcar()
         mostrarLista()
         return olhar() // só a resposta pode ter se perdido: vale o que o servidor disser agora
       }
       if (esta.id) guardarNome(esta)
       if (este === pedido) receber(novo)
       else void olhar()
+      marcar(esta.id, 'Salvo')
       if (esta.id) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com "${esta.nome}".`)
-      else respostaDaEscolha.certo(`Salvo. As respostas saem só em texto.${perdeArquivo ? ' Para voltar à voz do arquivo, envie-o de novo.' : ''}`)
+      else respostaDaEscolha.certo('Salvo. As respostas saem só em texto.')
     }
 
     // ---- Enviar um arquivo ----
@@ -320,7 +370,9 @@ export const tela = {
       pedirArquivo.setAttribute('aria-disabled', 'true')
       const antes = voz.arquivo
       const aviso = espera(`Enviando ${escolhido.name}`, 'Deixe esta tela aberta. Se o VoiceStudio estiver fechado, ligá-lo leva até 3 minutos.')
+      esperas.push(aviso)
       lugarDoEnvio.replaceChildren(aviso.no)
+      dito.textContent = `Enviando ${escolhido.name}`
       vigiar(1_000)
       let erro
       try {
@@ -331,13 +383,14 @@ export const tela = {
       aviso.parar()
       if (fechada) return
       primeira = undefined // a voz nova vai para a frente da lista
-      await olhar()
+      const leu = await carregar().then(() => true, () => false)
+      dito.textContent = ''
       enviando = false
       ocupada--
       lugarDoEnvio.replaceChildren()
       pedirArquivo.removeAttribute('aria-disabled')
       const valeu = voz.arquivo && voz.arquivo !== antes && voz.vozAtual
-      if (!erro) respostaDoEnvio.certo(nomeEmUso() ? `Pronto. "${nomeEmUso()}" já é a voz das respostas em áudio.` : 'Pronto. A voz do arquivo já é a das respostas em áudio.')
+      if (!erro) respostaDoEnvio.certo(leu && nomeEmUso() ? `Pronto. "${nomeEmUso()}" já é a voz das respostas em áudio.` : 'Pronto. A voz do arquivo já é a das respostas em áudio.')
       else if (erro.status === 0 && valeu) respostaDoEnvio.certo('A resposta do servidor se perdeu, mas a voz nova já está em uso.')
       else respostaDoEnvio.erro(`${frase(erro)}${voz.ligada && erro.status ? ' A voz de antes continua em uso.' : ''}`)
     }
@@ -345,9 +398,15 @@ export const tela = {
     // ---- Ouvir ----
 
     let som // endereço do áudio na memória do navegador
+    let avisoDaPausa = false // o recado da amostra fala da pausa, e some com ela
     const soltarSom = () => {
       if (som) URL.revokeObjectURL(som)
       som = undefined
+    }
+    function calar() {
+      lugarDaAmostra.querySelector('audio').pause()
+      lugarDaAmostra.replaceChildren()
+      soltarSom()
     }
     /** Só termina quando o servidor de voz termina, mesmo que o dono desista: até lá ele recusaria outra amostra. */
     async function gravarAmostra() {
@@ -359,11 +418,14 @@ export const tela = {
         desistiu = true
         aviso.parar()
         pedirAmostra.focus()
-        lugarDaAmostra.replaceChildren()
-        respostaDaAmostra.certo('Você parou de esperar. O servidor de voz ainda termina esta gravação antes de aceitar outra.')
+        const nota = 'O servidor de voz ainda termina esta gravação antes de aceitar outra.'
+        lugarDaAmostra.replaceChildren(el('p', { className: 'nota voz-depois' }, nota))
+        dito.textContent = nota
       }, { discreto: true })
       const aviso = espera('Gravando a amostra', 'Deixe esta tela aberta. Sem placa de vídeo, uma frase leva minutos.', desistir)
+      esperas.push(aviso)
       lugarDaAmostra.replaceChildren(aviso.no)
+      dito.textContent = 'Gravando a amostra'
       vigiar(1_000)
       const nome = nomeEmUso()
       let gravacao
@@ -376,18 +438,21 @@ export const tela = {
       aviso.parar()
       ocupada--
       if (fechada) return
+      dito.textContent = ''
+      lugarDaAmostra.replaceChildren()
       if (desistiu) respostaDaAmostra.certo('A gravação anterior terminou. Já dá para pedir outra.')
-      else if (erro) {
-        lugarDaAmostra.replaceChildren()
-        respostaDaAmostra.erro(frase(erro))
-      } else tocar(gravacao, `Amostra com ${nome ? `"${nome}"` : 'a voz em uso'}`)
+      else if (erro) respostaDaAmostra.erro(frase(erro))
+      // Desligou a voz enquanto gravava: não há onde tocar.
+      else if (voz.ligada) tocar(gravacao, `Amostra com ${nome ? `"${nome}"` : 'a voz em uso'}`)
       void olhar()
     }
     function tocar(gravacao, legenda) {
       som = URL.createObjectURL(gravacao)
       const tocador = el('audio', { controls: true, src: som, 'aria-label': legenda })
       lugarDaAmostra.replaceChildren(el('figure', { className: 'voz-som' }, tocador, el('figcaption', { className: 'nota' }, `${legenda}. É assim que o contato vai ouvir.`)))
-      if (voz.pausadaAte > Date.now()) respostaDaAmostra.certo('A amostra saiu, mas a voz dos agentes continua em pausa. Use "Tentar de novo agora", no alto da tela.')
+      dito.textContent = `${legenda} pronta.`
+      avisoDaPausa = voz.pausadaAte > Date.now()
+      if (avisoDaPausa) respostaDaAmostra.certo('A amostra saiu, mas a voz dos agentes continua em pausa. Use "Tentar de novo agora", no alto da tela.')
       // Nem todo navegador deixa tocar tanto tempo depois do toque no botão; o controle continua ali.
       tocador.play().catch(() => {})
     }
@@ -513,7 +578,7 @@ export const tela = {
         return
       }
       if (fechada) return
-      trocar(corpo, situacao, el('div', { className: 'voz-partes' }, escolher, amostra, envio), el('div', { className: 'voz-fim' }, falhaAnterior, uso, servidor))
+      trocar(corpo, dito, situacao, el('div', { className: 'voz-partes' }, escolher, amostra, envio), el('div', { className: 'voz-fim' }, falhaAnterior, uso, servidor))
       mostrarServidor()
     }
     void comecar()
@@ -531,6 +596,7 @@ export const tela = {
         fechada = true
         clearTimeout(vigia)
         clearTimeout(relogioDaPausa)
+        for (const e of esperas) e.parar()
         soltarSom()
         document.removeEventListener('visibilitychange', voltou)
       },

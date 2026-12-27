@@ -25,15 +25,18 @@ test('voz: cada situação tem título, texto e no máximo uma ação em âmbar'
     [{ ...fora }, 'fechado', 'amostra'],
     [{ ...fora, servidor: REMOTO }, 'fora', undefined],
     [{ ...fora, pausadaAte: agora.getTime() + 60_000 }, 'pausa', 'tentar'],
+    [{ pausadaAte: agora.getTime() + 60_000, ultimaFalha: { erro: 'Servidor de voz recusou o arquivo de voz (400): clone_ref_too_long' } }, 'pausa', 'enviar'],
     [{ pausadaAte: agora.getTime() - 1 }, 'pronta', 'amostra'],
     [{ vozes: null, oQueFazer: 'O servidor de voz recusou a chave.' }, 'recusa', undefined],
     [{ vozAtual: 'sumiu' }, 'sumida', undefined],
+    [{ vozAtual: 'sumiu', vozes: [] }, 'sumida', 'enviar'],
     [{ vozAtual: '', arquivo: 'x.ovsvoice' }, 'pronta', 'amostra'],
   ]
   for (const [muda, chave, ambar] of casos) {
     const feita = s(muda)
     assert.deepEqual([feita.chave, feita.ambar], [chave, ambar], JSON.stringify(muda))
     assert.ok(feita.titulo && feita.texto)
+    assert.equal(!!feita.pede, ['pausa', 'fora', 'recusa', 'sumida'].includes(chave), 'fechado nesta máquina é normal: ele liga sozinho')
     assert.doesNotMatch(`${feita.titulo} ${feita.texto}`, /TTS|\blog\b|undefined|ovsvoice/, 'nada de jargão nem do nome de arquivo gerado pelo servidor')
   }
 })

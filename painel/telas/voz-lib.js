@@ -20,12 +20,16 @@ export function fimDaPausa(ms, fuso, agora = new Date()) {
   return dia(ms) === dia(agora) ? `até as ${hora}` : `até amanhã às ${hora}`
 }
 
+/** A falha só se resolve com outro arquivo de voz? Tentar de novo com o mesmo falharia igual. */
+const pedeArquivo = (falha) => /clone_ref_too_long|recusou o arquivo de voz/.test(falha?.erro ?? '')
+
 /**
  * A situação da voz: o que dizer e qual é a única ação em âmbar ("tentar", "amostra", "enviar" ou nenhuma).
  * `nome`: o da voz em uso, quando a tela sabe. `conferir`: oferece olhar de novo; `endereco`: oferece ir ao endereço e à chave do servidor de voz.
+ * `pede`: algo está errado e só o dono resolve.
  */
 export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
-  const { ligada, servidor, alcancavel, ligando, vozes, vozAtual, arquivo, pausadaAte, oQueFazer } = dados
+  const { ligada, servidor, alcancavel, ligando, vozes, vozAtual, arquivo, pausadaAte, ultimaFalha, oQueFazer } = dados
   const local = ehLocal(servidor)
   if (ligando) return { chave: 'ligando', titulo: 'Ligando o servidor de voz', texto: 'Pode levar até 3 minutos. Esta tela muda sozinha.' }
   if (!ligada) {
@@ -39,17 +43,19 @@ export function situacaoDaVoz(dados, { fuso, agora = new Date(), nome } = {}) {
     return { ...s, texto: 'Escolha uma voz para responder em áudio. Depois, ouça uma amostra.' }
   }
   if (pausadaAte > agora.getTime())
-    return { chave: 'pausa', titulo: `Voz em pausa ${fimDaPausa(pausadaAte, fuso, agora)}`, texto: 'A última resposta em áudio falhou. Durante a pausa, as respostas saem em texto.', ambar: 'tentar' }
+    return { chave: 'pausa', titulo: `Voz em pausa ${fimDaPausa(pausadaAte, fuso, agora)}`, texto: 'A última resposta em áudio falhou. Durante a pausa, as respostas saem em texto.', ambar: pedeArquivo(ultimaFalha) ? 'enviar' : 'tentar', pede: true }
   if (!alcancavel)
     return local
       ? { chave: 'fechado', titulo: 'Servidor de voz fechado', texto: 'O VoiceStudio liga sozinho quando um agente vai falar, em até 3 minutos. Para ligar agora, grave uma amostra.', ambar: 'amostra', conferir: true }
-      : { chave: 'fora', titulo: 'Servidor de voz sem resposta', texto: `${servidor} não respondeu. Enquanto isso, as respostas saem em texto. Veja se ele está ligado e se o endereço está certo.`, conferir: true, endereco: true }
-  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', conferir: true, endereco: true }
+      : { chave: 'fora', titulo: 'Servidor de voz sem resposta', texto: `${servidor} não respondeu. Enquanto isso, as respostas saem em texto. Veja se ele está ligado e se o endereço está certo.`, conferir: true, endereco: true, pede: true }
+  if (!vozes) return { chave: 'recusa', titulo: 'O servidor de voz deu um erro', texto: oQueFazer ?? 'Ele não mostrou as vozes que tem.', conferir: true, endereco: true, pede: true }
   const emUso = vozEmUso(vozes, vozAtual)
   if (emUso) return { chave: 'pronta', titulo: 'Voz pronta', texto: `Em uso: ${emUso.nome}.`, ambar: 'amostra' }
   // Arquivo se importa de novo sozinho no uso seguinte. Um nome que sumiu, não: o servidor de voz falaria com outra voz.
   if (arquivo) return { chave: 'pronta', titulo: 'Voz pronta', texto: `Em uso: ${nome ?? 'a voz do arquivo enviado'}. Ela entra no servidor de voz na próxima gravação.`, ambar: 'amostra' }
-  return { chave: 'sumida', titulo: 'A voz escolhida não está mais lá', texto: `O servidor de voz não tem ${nome ?? `a voz "${vozAtual}"`}, e o contato pode ouvir outra voz no lugar. Escolha uma da lista.` }
+  const sumida = { chave: 'sumida', titulo: 'A voz escolhida não está mais lá', pede: true }
+  const oque = `O servidor de voz não tem ${nome ?? `a voz "${vozAtual}"`}, e o contato pode ouvir outra voz no lugar.`
+  return vozes.length ? { ...sumida, texto: `${oque} Escolha uma da lista.` } : { ...sumida, texto: `${oque} Envie um arquivo de voz.`, ambar: 'enviar' }
 }
 
 /** As frases do servidor marcam nome de programa com crase, que aqui apareceria como texto. */
