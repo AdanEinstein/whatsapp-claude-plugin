@@ -1,6 +1,11 @@
 /* ---- Conversas em pausa ---- */
 
 .sem-pausas:not(:empty) { display: grid; justify-items: start; gap: var(--e3); margin-block-start: var(--e3); }
+.pausas .linha-titulo { overflow-wrap: anywhere; }
+/* Sem pausas, o botão sobe para a linha do título e a lista começa antes. Em `em`: com o texto ampliado, ele fica embaixo. */
+@media (min-width: 22em) {
+  .sem-nenhuma .pausas-topo { justify-content: end; margin-block-start: -3.9625rem; }
+}
 .pausas-topo .botao { padding-inline: var(--e4); }
 .pausas-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); }
 .lista-pausas { margin-block-start: var(--e3); }
@@ -14,7 +19,7 @@
 .pausa-tempo .campo, .pausas .campo { max-inline-size: 24rem; }
 .tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
 .contatos { margin-block-start: var(--e2); }
-.contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; hyphens: manual; cursor: pointer; }
 .contato .linha-texto { grid-column: 1; grid-row: 2; }
 .contato .icone { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); }
 @media (hover: hover) { .contato:hover { background: var(--teal-deep); } }
@@ -31,10 +36,11 @@
 @media (hover: hover) { .filtro label:hover input:not(:checked) + span { background: var(--teal-deep); } }
 @media (min-width: 56rem) { .filtro-opcoes { flex-wrap: wrap; margin-inline: 0; padding-inline: 0; } }
 .filtro + div > .nota { margin-block-start: var(--e3); }
+.filtro + div .linha { min-height: 0; }
 
 /* ---- As decisões: tabela de horários, com a situação em palhetas ---- */
 
-.novas { position: sticky; inset-block-start: 0; z-index: 1; display: grid; block-size: 0; overflow: visible; }
+.novas { position: sticky; inset-block-start: var(--e2); z-index: 1; display: grid; justify-items: center; block-size: 0; overflow: visible; }
 .novas .botao { animation: surgir 0.2s var(--ease); }
 .decisoes { container-type: inline-size; margin-block-start: var(--e5); scroll-margin-block-start: var(--e4); outline: none; }
 .dia + .dia { margin-block-start: var(--e6); }
@@ -46,7 +52,6 @@
 /* O ponto separa nome e agente na mesma linha; quando o agente desce, ele cai fora da borda e some. */
 .agente { position: relative; }
 .agente::before { content: "·"; position: absolute; inset-inline-start: -0.6875rem; }
-.rotulo-agente { position: absolute; clip-path: inset(50%); } /* só o leitor de tela; aparece quando há coluna para ele */
 .decisao > .botao { margin-block: -0.75rem; }
 .situacao, .motivo { grid-column: 2 / -1; }
 .situacao { margin-block-start: var(--e1); }
@@ -67,7 +72,6 @@
   .quem { grid-column: 2; display: grid; }
   .quem .linha-texto { grid-column: 1; grid-row: 2; }
   .agente::before { content: none; }
-  .rotulo-agente { position: static; clip-path: none; }
   .situacao { grid-column: 3; grid-row: 1; margin: 0; }
   .motivo { grid-column: 4; grid-row: 1; }
   .decisao > .botao { grid-column: 5; grid-row: 1; justify-content: end; }

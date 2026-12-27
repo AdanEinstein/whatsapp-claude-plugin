@@ -274,6 +274,7 @@ const activityQuery = z.strictObject({
 })
 // ponytail: a rota ordena por horário em memória, porque o store ordena por id; ORDER BY ts lá se passar disto.
 const MAX_ACTIVITY_ROWS = 20_000
+const RECENT_ACTIVITY = 1_000 // onde se procura a última decisão de quem espera
 const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a cada passada
 
 /**
@@ -349,12 +350,16 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
   return undefined
 }
 
-/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é, e nada do que foi escrito. */
-const waitingView = (store: PainelDados['store']) =>
-  store.unreadChats().map(({ chat }) => {
+/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do que foi escrito. */
+function waitingView(store: PainelDados['store']) {
+  const last = new Map<string, StoredActivity>()
+  for (const a of store.activity(RECENT_ACTIVITY)) if (a.ts > (last.get(a.chat)?.ts ?? -1)) last.set(a.chat, a)
+  return store.unreadChats().map(({ chat }) => {
     const { nome, jids } = store.contactOf(chat)
-    return { chat, enderecos: jids, nome }
+    const found = jids.flatMap((jid) => last.get(jid) ?? []).sort((a, b) => b.ts - a.ts)[0]
+    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null }
   })
+}
 const pausesView = (store: PainelDados['store'], at: number) => listPauses(store, at).map((p) => ({ ...p, nome: store.contactOf(p.chat).nome }))
 
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {
@@ -800,8 +805,9 @@ export function makePainel(d: PainelDeps) {
       const news = seen ? rows.filter((a) => seen!.get(a.id) !== a.ts && (seen!.has(a.id) || a.id > Math.max(0, ...seen!.keys()))) : []
       seen = new Map(rows.map((a) => [a.id, a.ts]))
       for (const a of news.sort((x, y) => x.ts - y.ts)) res.write(event('atividade', activityView(store, a)))
-      const lists = [event('pausas', pausesView(store, now())), event('esperam', waitingView(store))]
-      for (const [i, text] of lists.entries()) if (lastLists && text !== lastLists[i]) res.write(text)
+      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.unreadChats().map((c) => c.chat).sort())]
+      if (lastLists && lists[0] !== lastLists[0]) res.write(event('pausas', pausesView(store, now())))
+      if (lastLists && lists[1] !== lastLists[1]) res.write(event('esperam', waitingView(store)))
       lastLists = lists
     }
     const tick = async () => {

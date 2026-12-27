@@ -1,10 +1,10 @@
 // Atividade: o que os agentes fizeram com cada conversa, e por quê; e as conversas de que eles estão fora.
 // Nenhum texto de conversa passa por aqui: só nome, hora, agente, situação e motivo.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, linha, lista, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { duracao, enderecoDoFiltro, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, listarNomes, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { duracao, enderecoDoFiltro, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, porQueEspera, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -115,10 +115,11 @@ export const tela = {
       escolha.addEventListener('change', mostrar)
       unidade.addEventListener('change', mostrar)
       digitado.controle.addEventListener('input', mostrar)
+      const jaVolta = voltaDaPausa(emPausa(quem.enderecos), fuso())
       const pergunta = confirmacao({
-        titulo: `Pausar a conversa com ${quem.nome}?`,
-        texto: el('div', {}, el('div', { className: 'pausa-tempo' }, el('p', {}, 'O agente para de responder nela, e você assume. Depois ele volta sozinho.'), tempo.no, digitado.no, volta), erro.no),
-        confirmar: 'Pausar',
+        titulo: jaVolta ? `Mudar a pausa com ${quem.nome}?` : `Pausar a conversa com ${quem.nome}?`,
+        texto: el('div', {}, el('div', { className: 'pausa-tempo' }, el('p', {}, jaVolta ? `O agente já está fora desta conversa, e volta ${jaVolta}. O tempo novo vale no lugar deste.` : 'O agente para de responder nela, e você assume. Depois ele volta sozinho.'), tempo.no, digitado.no, volta), erro.no),
+        confirmar: jaVolta ? 'Mudar a pausa' : 'Pausar',
         ocupado: 'Pausando…',
         async aoConfirmar() {
           erro.limpar()
@@ -216,6 +217,7 @@ export const tela = {
       const visiveis = todasAsPausas ? todas : todas.slice(0, aVista)
       tituloDasPausas.textContent = todas.length ? `${todas.length} em pausa` : ''
       tituloDasPausas.hidden = !todas.length
+      secaoPausas.classList.toggle('sem-nenhuma', !todas.length)
       pausarOutra.textContent = todas.length ? 'Pausar outra' : 'Pausar uma conversa'
       const tinhaFoco = listaDePausas.contains(document.activeElement)
       const querem = visiveis.map((p) => {
@@ -268,10 +270,14 @@ export const tela = {
         clearTimeout(espera)
         perguntarPausa({ quem, lugar: lugarDaNova, gatilho: pausarOutra, dizer: dizerDasPausas })
       }
+      const subtitulo = (q) => {
+        const volta = voltaDaPausa(emPausa(q.enderecos), fuso())
+        return [q.numero !== q.nome && q.numero, volta && `em pausa, volta ${volta}`].filter(Boolean).join(', ')
+      }
       const opcoes = (titulo, quens) =>
         achados.replaceChildren(
           el('p', { className: 'nota' }, titulo),
-          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'contato', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), q.numero && q.numero !== q.nome && el('span', { className: 'linha-texto' }, q.numero), icone('seta'))))),
+          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'contato', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), subtitulo(q) && el('span', { className: 'linha-texto' }, subtitulo(q)), icone('seta'))))),
         )
       const comNumero = (nome, enderecos) => {
         const numero = enderecos.find((e) => e.endsWith('@s.whatsapp.net'))
@@ -355,18 +361,31 @@ export const tela = {
       void carregar()
     }
 
-    /** O que o filtro mostra, quando o nome dele não basta. O Início conta as conversas que esperam o dono; aqui elas têm nome. */
+    /**
+     * O que o filtro mostra, quando o nome dele não basta. O Início conta toda conversa que espera o dono; "Sem resposta"
+     * é só o que o agente tentou. Quem espera por outro motivo aparece aqui em cima, com ele.
+     */
+    let explicado = ''
+    let todosOsQueEsperam = false
+    const outros = () => esperam.filter((e) => e.ultima?.situacao !== 'sem_resposta')
     function explicarFiltro() {
-      const n = esperam.length
-      const texto =
-        filtro === 'sem_resposta' && n ? `${plural(n, 'conversa espera', 'conversas esperam')} você: ${listarNomes(esperam.map((e) => quemE(e.nome, e.enderecos)))}. Responda pelo celular ou peça ao Claude.`
+      const nota =
+        filtro === 'sem_resposta' && esperam.length ? `${plural(esperam.length, 'conversa espera', 'conversas esperam')} você. Responda pelo celular ou peça ao Claude.`
         : filtro === 'em_pausa' ? 'O que chegou enquanto o agente estava fora da conversa.'
         : ''
-      if (aviso.textContent !== texto) aviso.replaceChildren(...(texto ? [el('p', { className: 'nota' }, texto)] : []))
+      const linhasDeQuem = filtro === 'sem_resposta' ? outros().map((e) => ({ titulo: quemE(e.nome, e.enderecos), texto: porQueEspera(e) })) : []
+      const agora = JSON.stringify([nota, linhasDeQuem, todosOsQueEsperam])
+      if (agora === explicado) return
+      explicado = agora
+      const aVista = todosOsQueEsperam || linhasDeQuem.length <= 4 ? linhasDeQuem : linhasDeQuem.slice(0, 3)
+      const abre = linhasDeQuem.length > 4 && el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': String(todosOsQueEsperam), onclick: () => ((todosOsQueEsperam = !todosOsQueEsperam), explicarFiltro(), aviso.querySelector('button').focus()) }, todosOsQueEsperam ? 'Mostrar menos' : `Ver as ${linhasDeQuem.length} que o agente não tentou responder`)
+      aviso.replaceChildren(...[nota && el('p', { className: 'nota' }, nota), aVista.length && lista(...aVista.map(linha)), abre].filter(Boolean))
     }
-    function receberEsperam(lista) {
-      esperam = lista
+    function receberEsperam(quem) {
+      const antes = outros().length
+      esperam = quem
       explicarFiltro()
+      if (linhas && !linhas.length && !antes !== !outros().length) desenhar()
       for (const l of linhas ?? []) if (l.situacao === 'sem_resposta') nos.get(l.id)?.mostrarEspera()
     }
     const espera = (l) => esperam.some((e) => l.enderecos.includes(e.chat))
@@ -384,6 +403,7 @@ export const tela = {
         if (esta !== geracao || fechada) return
         abrindo = false
         esperam = pagina.esperam
+        for (const l of cedo) atualizarUltima(l)
         explicarFiltro()
         // Ficou fora por muito tempo: sem linha em comum haveria um buraco no meio, então a lista recomeça.
         const emenda = linhas?.length && (!pagina.proximo || pagina.linhas.some((l) => nos.has(l.id)))
@@ -429,9 +449,17 @@ export const tela = {
     /** O dono está lendo ou decidindo mais abaixo: a linha nova espera, em vez de empurrar. */
     const lendo = () => corpo.getBoundingClientRect().top < 0 || (corpo.contains(document.activeElement) && document.activeElement !== corpo) || (!!quadro && corpo.contains(quadro.lugar))
 
+    /** A decisão nova passa a ser o motivo de a conversa esperar. */
+    function atualizarUltima(l) {
+      const quem = esperam.find((e) => e.enderecos.includes(l.chat))
+      if (quem && l.ts >= (quem.ultima?.ts ?? 0)) quem.ultima = l
+    }
+
     /** Decisões que chegaram ao vivo, ou que a volta do contato trouxe. */
     function receber(chegaram) {
       if (!linhas) return void cedo.push(...chegaram)
+      chegaram.forEach(atualizarUltima)
+      explicarFiltro()
       const entram = []
       for (const l of chegaram) {
         const antiga = linhas.find((x) => x.id === l.id)
@@ -511,7 +539,9 @@ export const tela = {
     }
 
     function semLinhas() {
-      if (filtro) return vazio({ titulo: 'Nada nesta situação', texto: `Nenhuma decisão está como "${SITUACOES[filtro].palheta}".`, acao: botao('Ver todas', () => (filtrar(''), filtros.no.querySelector(':checked').focus())) })
+      const verTodas = () => botao('Ver todas', () => (filtrar(''), filtros.no.querySelector(':checked').focus()))
+      if (filtro === 'sem_resposta' && outros().length) return vazio({ titulo: 'Nenhuma tentativa falhou', texto: 'As conversas acima esperam você por outro motivo, dito em cada uma.', acao: verTodas() })
+      if (filtro) return vazio({ titulo: 'Nada nesta situação', texto: `Nenhuma decisão está como "${SITUACOES[filtro].palheta}".`, acao: verTodas() })
       const desligado = !atual.modoAutonomo
       return vazio({
         titulo: 'Nenhuma decisão ainda',
@@ -561,8 +591,8 @@ export const tela = {
         const ate = pausada()
         acao.hidden = !pausas || (!l.agente && !ate)
         acao.textContent = ate ? 'Retomar' : 'Pausar'
-        const volta = ate && `fora até ${voltaDaPausa(ate, fuso()).replace('hoje às ', '')}`
-        agente.replaceChildren(...[l.agente && el('span', { className: 'rotulo-agente' }, 'agente '), [l.agente, volta].filter(Boolean).join(', ')].filter(Boolean))
+        const volta = ate && `em pausa até ${voltaDaPausa(ate, fuso()).replace('hoje às ', '')}`
+        agente.textContent = [l.agente && `agente ${l.agente}`, volta].filter(Boolean).join(', ')
         agente.hidden = !agente.textContent
         acao.setAttribute('aria-label', `${acao.textContent} a conversa com ${quemE(l.nome, l.enderecos)}`)
       }

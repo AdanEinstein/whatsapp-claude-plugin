@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { duracao, enderecoDoFiltro, juntar, lerFiltro, lerMinutos, letreiroDa, listarNomes, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { duracao, enderecoDoFiltro, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, porQueEspera, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -38,7 +38,7 @@ test('atividade: motivos com detalhe, sem detalhe e desconhecidos', () => {
   assert.equal(m('respondida', '', ''), '', 'resposta comum não precisa de motivo')
   assert.equal(m('respondida', '', 'avisou em 1 destino'), 'Avisou em 1 destino.')
   assert.equal(m('calado', 'coisa_nova', 'x'), 'O servidor não explicou o motivo.')
-  assert.match(motivoDa({ situacao: 'sem_resposta', motivo: 'erro_envio' }, false), /falhou\. Esta conversa já não espera você\.$/)
+  assert.match(motivoDa({ situacao: 'sem_resposta', motivo: 'erro_envio' }, false), /falhou\. Já não espera você\.$/)
 })
 
 test('atividade: o contato é o nome, o número ou um texto neutro; identificador do WhatsApp não passa por telefone', () => {
@@ -46,7 +46,9 @@ test('atividade: o contato é o nome, o número ou um texto neutro; identificado
   assert.equal(quemE(null, ['123456789012345@lid', '5511900000001@s.whatsapp.net']), '+55 11 90000-0001')
   assert.equal(quemE(null, ['123456789012345@lid']), 'Contato sem nome (final 2345)')
   assert.equal(quemE(null, ['120363000000004321@g.us']), 'Grupo sem nome (final 4321)')
-  assert.deepEqual([[], ['Ana'], ['Ana', 'Bia'], ['Ana', 'Bia', 'Caio'], ['Ana', 'Bia', 'Caio', 'Duda']].map((n) => listarNomes(n)), ['', 'Ana', 'Ana e Bia', 'Ana, Bia e Caio', 'Ana, Bia e mais 2'])
+  assert.equal(porQueEspera({ enderecos: ['1@s.whatsapp.net'], ultima: { situacao: 'fora_do_escopo', motivo: 'fora_do_horario' } }), 'Fora do escopo. Chegou fora do horário do agente.')
+  assert.equal(porQueEspera({ enderecos: ['1@g.us'], ultima: null }), 'Os agentes não atendem grupos.')
+  assert.match(porQueEspera({ enderecos: ['1@lid'], ultima: null }), /ainda/)
 })
 
 test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {

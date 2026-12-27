@@ -59,6 +59,14 @@ export const cenarios: Cenarios = {
     preencher(m, 40, 31)
     esperar(m, [0, 11])
   },
+  // Quem espera o dono sem o agente ter tentado: o Início conta, e o filtro "Sem resposta" vem vazio.
+  'atividade-esperam': (m) => {
+    comContatos(m)
+    agora(m, numero(0), 'fora_do_escopo', 'fora_do_horario')
+    agora(m, numero(1), 'calado', 'instrucoes')
+    agora(m, numero(2), 'respondida')
+    esperar(m, [0, 1, 4, 5])
+  },
   // Uma linha nova a cada 5 s, e uma "sem resposta" que vira "respondida".
   'atividade-ao-vivo': (m) => {
     comContatos(m)

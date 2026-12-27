@@ -6448,10 +6448,8 @@ test('painel atividade: exige sessão, só lê, e a linha tem uma lista fechada 
   store.save({ key: { remoteJid: chat, id: 'm1' }, message: { conversation: 'texto da conversa' }, messageTimestamp: 1 }, true)
   store.recordActivity(decisao({ ts: 1_000, chat: '77@lid', outcome: 'em_pausa', reason: 'pausa', detail: 'até 14:32', msModel: 5 }))
   const [status, body] = await api('GET', '/api/atividade')
-  assert.deepEqual([status, body], [
-    200,
-    { linhas: [{ id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32' }], proximo: null, esperam: [{ chat, enderecos: [chat, '77@lid'], nome: 'Ana' }] },
-  ])
+  const linha = { id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32' }
+  assert.deepEqual([status, body], [200, { linhas: [linha], proximo: null, esperam: [{ chat, enderecos: [chat, '77@lid'], nome: 'Ana', ultima: linha }] }])
   assert.equal(store.unreadChats().length, 1, 'olhar a atividade não marca nada como lido')
   for (const query of ['situacao=outra', 'limite=0', 'limite=201', 'antes=ontem']) assert.equal((await api('GET', `/api/atividade?${query}`))[0], 400, query)
 })
@@ -6498,5 +6496,5 @@ test('painel atividade: a aba aberta recebe a decisão nova, a repetida, a pausa
   assert.deepEqual([repetida?.type, repetida?.data.id, repetida?.data.ts], ['atividade', 1, 2_000])
   assert.deepEqual([nova?.type, nova?.data.id, nova?.data.situacao], ['atividade', 2, 'respondida'])
   assert.deepEqual([pausas?.type, pausas?.data[0].chat], ['pausas', '5511900000002@s.whatsapp.net'])
-  assert.deepEqual([esperam?.type, esperam?.data], ['esperam', [{ chat: '5511900000003@s.whatsapp.net', enderecos: ['5511900000003@s.whatsapp.net'], nome: null }]])
+  assert.deepEqual([esperam?.type, esperam?.data], ['esperam', [{ chat: '5511900000003@s.whatsapp.net', enderecos: ['5511900000003@s.whatsapp.net'], nome: null, ultima: null }]])
 })

@@ -47,7 +47,7 @@ const MOTIVOS = {
   limite_dia: 'Os agentes já tinham chegado ao limite de respostas do dia.',
   anexo_nao_entregue: 'A resposta era um arquivo, e ele não pôde ser entregue.',
   motor_vazio: 'O Claude terminou sem escrever uma resposta.',
-  erro_motor: (detalhe) => frase(detalhe) || 'O Claude deu erro antes de responder.',
+  erro_motor: (detalhe) => frase(String(detalhe).replace(/\s*Tente mais tarde\.$/, '')) || 'O Claude deu erro antes de responder.',
   erro_envio: 'A resposta ficou pronta, mas o envio pelo WhatsApp falhou.',
   midia_sem_texto: 'Chegou só uma mídia, sem texto que o agente consiga ler.',
   mensagem_antiga: 'A mensagem chegou com muito atraso, e o agente não responde mensagem antiga.',
@@ -67,7 +67,7 @@ export function motivoDa({ situacao, motivo, detalhe = '' }, espera = true) {
   else if (situacao === 'avisou_o_dono') texto = `Mandou um aviso${/^\d+ destinos?$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
   else if (situacao === 'respondida' && !motivo) texto = frase(detalhe)
   else texto = 'O servidor não explicou o motivo.'
-  if (situacao === 'sem_resposta' && !espera) return `${texto} Esta conversa já não espera você.`
+  if (situacao === 'sem_resposta' && !espera) return `${texto} Já não espera você.`
   return motivo.startsWith('limite_') ? `${texto} Você muda esse limite no chat com você mesmo.` : texto
 }
 
@@ -83,10 +83,10 @@ export function quemE(nome, enderecos) {
 /** Até quando a conversa desta linha está em pausa, em ms; 0 se não está. A pausa pode estar em qualquer endereço do contato. */
 export const pausadaAte = (enderecos, pausas, agora = Date.now()) => Math.max(0, ...pausas.filter((p) => p.ate > agora && enderecos.includes(p.chat)).map((p) => p.ate))
 
-/** Quem espera, para dizer numa frase: "Ana, Bia e Caio" ou "Ana, Bia e mais 3". */
-export function listarNomes(nomes, max = 3) {
-  const ditos = nomes.length > max ? [...nomes.slice(0, max - 1), `mais ${nomes.length - max + 1}`] : nomes
-  return ditos.length > 1 ? `${ditos.slice(0, -1).join(', ')} e ${ditos.at(-1)}` : (ditos[0] ?? '')
+/** Por que uma conversa espera o dono, sendo a última decisão do agente nela `ultima` (ou nenhuma). */
+export function porQueEspera({ enderecos, ultima }) {
+  if (ultima) return [`${letreiroDa(ultima).texto}.`, motivoDa(ultima)].filter(Boolean).join(' ')
+  return enderecos[0]?.endsWith('@g.us') ? 'Os agentes não atendem grupos.' : 'Nenhum agente decidiu nada nesta conversa ainda.'
 }
 
 // Um formatador por fuso, guardado: criar um a cada linha de uma lista longa trava a página.
