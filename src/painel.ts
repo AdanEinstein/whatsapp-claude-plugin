@@ -238,6 +238,8 @@ export function makePainel(d: PainelDeps) {
   }
 
   // Rota nova de /api/* entra nesta lista. Host, origem e sessão já foram conferidos quando `run` é chamada.
+  // Rota GET nunca muda estado: `Origin` e `x-painel` só são conferidos fora de GET e HEAD, e o SameSite do cookie
+  // não separa portas da mesma máquina (uma página em localhost:3000 consegue mandar um GET com o cookie).
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/estado$/, run: ({ res }) => sendJson(res, 200, withClock(situation())) },
     { method: 'GET', path: /^\/api\/eventos$/, run: stream },
