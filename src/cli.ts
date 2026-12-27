@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Comando do servidor: `iniciar` (o padrão), `ligar` (o que o hook do plugin chama), `parar`, `estado` e `ajuste`.
+// Comando do servidor: `iniciar` (o padrão), `ligar` (o que o hook do plugin chama), `parar`, `estado`, `ajuste` e `painel`.
 // Não importa whatsapp.ts, tools.ts nem app.ts: quem abre a sessão do WhatsApp é o servidor, em outro processo
 // (em `iniciar`, neste mesmo, pelo server.ts ou server.js ao lado). `ajuste` e `ligar` abrem só messages.db, para
 // mudar ajustes que o servidor lê a cada uso.
@@ -286,6 +286,21 @@ async function ajuste(): Promise<void> {
   console.log(await withStore(dataDir, (store) => adjust(store, process.argv.slice(3))))
 }
 
+/** O link sai do servidor no ar, por POST /acesso com o token: é ele quem guarda o código. */
+async function painel(): Promise<void> {
+  const { port, dataDir } = await target()
+  const { health } = await probeUntil(port, SETTLE_MS, (h) => h !== 'subindo')
+  if (health === 'sem resposta') throw new Error(`O servidor do WhatsApp está parado (porta ${port}). Ligue com: node "${SELF}" ligar`)
+  // O token só vai para um servidor nosso, nunca para outro programa que esteja na porta.
+  if (health === 'sem cabeçalho') throw new Error(`A porta ${port} está em uso por outro programa.`)
+  if (health === 'subindo') throw new Error('O servidor do WhatsApp ainda está subindo. Tente de novo em instantes.')
+  const { config } = await import('./config.ts')
+  const { requestAccessLink } = await import('./painel.ts')
+  const { readOrCreateToken } = await import('./token.ts')
+  console.log(await requestAccessLink(`http://127.0.0.1:${port}`, config.httpToken || readOrCreateToken(dataDir)))
+  console.log('Abra no navegador desta máquina. Vale por 10 minutos, uma vez só.')
+}
+
 function ajuda(): void {
   console.log(`Uso: node "${SELF}" [subcomando]
 
@@ -294,6 +309,7 @@ function ajuda(): void {
   parar    desliga o servidor
   estado   mostra a porta, a versão no ar e a pasta de dados
   ajuste   lista os ajustes; "ajuste <chave> <valor>" muda um, valendo na hora; "ajuste <chave> --padrao" volta ao padrão
+  painel   mostra um link para entrar no painel web: vale por 10 minutos, uma vez só
   ajuda    mostra este texto`)
 }
 
@@ -322,6 +338,7 @@ if (isMain()) {
     ['parar', parar],
     ['estado', estado],
     ['ajuste', ajuste],
+    ['painel', painel],
     ['ajuda', ajuda],
   ]).get(name)
   try {
