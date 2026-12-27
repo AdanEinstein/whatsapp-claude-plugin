@@ -60,6 +60,23 @@ const segredo = (env: string, rotulo: string): Setting<string> => ({
   rotulo,
 })
 
+const PAINEL_URL = 'Endereço público do painel'
+/** Os nomes desta própria máquina: por eles o painel já abre, e nenhum aparelho de fora chega a ela. */
+const LOOPBACK = /^(localhost|.*\.localhost|127\.[\d.]+|0\.0\.0\.0|\[::1?\])\.?$/
+
+/** Só a origem, sem barra no fim. O erro nunca repete o texto: ele pode trazer usuário e senha. */
+function enderecoPublico(raw: string): string {
+  const digitado = raw.trim()
+  if (!digitado) return ''
+  const url = URL.parse(digitado)
+  if (url?.protocol === 'http:')
+    throw new Error('O endereço público do painel precisa ser https. A VPN ou o túnel entrega o HTTPS; o servidor continua em 127.0.0.1.')
+  if (url?.protocol !== 'https:' || url.pathname !== '/' || /[?#@\\]/.test(digitado))
+    throw new Error(`${PAINEL_URL}: use só https:// e o nome, como https://maquina.rede.ts.net, sem caminho, usuário nem senha.`)
+  if (LOOPBACK.test(url.hostname)) throw new Error(`${PAINEL_URL}: esse endereço só existe dentro desta máquina. Deixe vazio para o painel ficar só local.`)
+  return url.origin
+}
+
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Esforco = (typeof ESFORCOS)[number]
 const esforco = (env: string, padrao: Esforco, rotulo: string): Setting<Esforco> => ({
@@ -131,7 +148,7 @@ export const SETTINGS = {
   /** Passou disso, a resposta vai em texto. Folgado de propósito: sem placa de vídeo a fala leva minutos. */
   ttsTimeoutSeconds: inteiro('WHATSAPP_TTS_TIMEOUT_SECONDS', 300, 'Segundos de espera pela voz'),
   /** Endereço pelo qual o painel é aberto de fora desta máquina, com `https://`. Vazio = só local. Entra na lista de endereços aceitos. */
-  painelUrl: { env: 'WHATSAPP_PAINEL_URL', padrao: '', ler: (raw: string) => raw.trim(), trava: true, rotulo: 'Endereço público do painel' },
+  painelUrl: { env: 'WHATSAPP_PAINEL_URL', padrao: '', ler: enderecoPublico, trava: true, rotulo: PAINEL_URL },
 } satisfies Record<string, Setting<unknown>>
 
 export type SettingKey = keyof typeof SETTINGS

@@ -21,12 +21,12 @@ if (config.stdio) {
   const server = await claimPort()
   // Depois da porta: quem sai sem ela não deixa nem o token na pasta.
   const token = config.httpToken || readOrCreateToken(config.dataDir)
-  const { buildPainel, buildServer, start } = await import('./app.ts')
+  const { bridge, buildPainel, buildServer, start } = await import('./app.ts')
   // A porta de fato, e não a do ajuste: é ela que o navegador manda no Host.
   const painel = buildPainel(() => (server.address() as AddressInfo).port, bearerCheck(token))
-  serve(server, { token, buildServer, onShutdown: () => process.exit(0), painel: painel.handle })
+  serve(server, { token, buildServer, onShutdown: () => process.exit(0), painel: painel.handle, bridge: bridge.handle })
   logger.warn(`servidor no ar por HTTP na porta ${config.port}; dados em ${config.dataDir}`)
-  await start()
+  await start(painel)
 }
 
 async function claimPort(): Promise<Server> {

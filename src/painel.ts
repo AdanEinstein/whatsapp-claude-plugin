@@ -8,6 +8,7 @@ import { extname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import QRCode from 'qrcode'
 import { z } from 'zod'
+import { BridgeError, type Bridge } from './bridge.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, autonomousOn, avisos, avisosShape, listPauses, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
@@ -15,6 +16,7 @@ import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import { describeSettings, resetSetting, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
 import type { Agent, openStore, PanelSession } from './store.ts'
+import { isVoiceFile, MAX_VOICE_BYTES, shownTtsUrl } from './voice.ts'
 
 const CODE_MS = 10 * 60_000
 const MAX_CODES = 20
@@ -23,9 +25,10 @@ const TICK_MS = 1_000
 const PING_TICKS = 25
 const JSON_BYTES = 64 * 1024
 const IMAGE_JSON_BYTES = 8 * 1024 * 1024 // 5 MB de imagem viram quase 7 MB em base64
+const ASK_MS = 2 * 60_000 // pedido reentregue depois de uma queda não cria código
 
 /** O link de entrada nunca sai por uma tool: elas só dizem isto. */
-export const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel".'
+export const COMO_ENTRAR = 'No terminal desta máquina, rode o subcomando "painel"; ou escreva "agente, painel" no seu chat com você mesmo.'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -43,6 +46,34 @@ const secret = () => randomBytes(32).toString('hex')
 /** `host:porta` como o navegador o escreve: a porta padrão do esquema fica de fora. */
 const localBase = (name: string, port: number) => new URL(`http://${name}:${port}`)
 
+/** Sem acento e em minúsculas. */
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** O dono está pedindo o link do painel? Só o pedido inteiro conta: "agente, pausa o painel solar" é assunto do assistente. */
+export function isPanelAsk(text: string, wakeWords: string[]): boolean {
+  const said = plain(text).trim()
+  return wakeWords.some((w) => {
+    const word = plain(w)
+    return !!word && said.startsWith(word) && /^[\s,:;.!-]+(abre o )?painel[\s.,;:!?…]*$/.test(said.slice(word.length).replace(/\s+/g, ' '))
+  })
+}
+
+/**
+ * A resposta ao pedido do link no chat do dono consigo mesmo; `undefined`: não era o pedido, ou ele é velho.
+ * `ts`: horário da mensagem no WhatsApp (ms). Sem `accessLink` não há painel (modo --stdio).
+ */
+export function answerPanelAsk(
+  text: string,
+  ts: number,
+  d: { wakeWords: string[]; accessLink?: () => { link: string; local: boolean }; now?: number },
+): string | undefined {
+  if (!isPanelAsk(text, d.wakeWords) || (d.now ?? Date.now()) - ts >= ASK_MS) return undefined
+  if (!d.accessLink) return 'O painel não existe neste modo: o servidor está rodando só para uma sessão do Claude (--stdio).'
+  const { link, local } = d.accessLink()
+  const note = local ? '\nEste endereço só abre nesta máquina. Para abrir de fora de casa, configure o endereço público do painel.' : ''
+  return `Painel: ${link}\nVale por 10 minutos, uma vez só.${note}`
+}
+
 export type PainelState = {
   status: string
   qr?: string
@@ -59,7 +90,7 @@ export type PainelDeps = {
   dir: string
   /** Porta em que o servidor escuta de fato: entra na lista de hosts permitidos. */
   port: () => number
-  /** Ajuste painelUrl; vazio = só local. */
+  /** Ajuste painelUrl; vazio = só local. Lido a cada requisição: mudou, vale na seguinte. */
   publicUrl: () => string
   /** Confere o Bearer do MCP (para POST /acesso). */
   bearerOk: (authorization: string) => boolean
@@ -75,9 +106,13 @@ export type PainelDeps = {
   pair: () => Promise<void>
   resume: () => Promise<boolean>
   version: string
+  /** O portão MCP (bridge.ts). Ausente, as rotas de ferramentas respondem 404. */
+  bridge?: Pick<Bridge, 'view' | 'setServerOn' | 'allow' | 'setFixed' | 'addHttpServer' | 'removeHttpServer'>
   now?: () => number
   /** Ajustes, agentes, avisos, pausas, destinos e catálogo. Ausente = estas rotas não existem. */
   dados?: PainelDados
+  /** Sem ele, as rotas de voz não existem. */
+  voz?: PainelVoz
 }
 
 export type PainelDados = {
@@ -85,6 +120,24 @@ export type PainelDados = {
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */
   targets: TargetWire
   catalog: CatalogDeps
+}
+
+export type PainelVoz = {
+  /** O que está configurado agora, sem a chave. `voz`: nome ou id; com arquivo, o id que o servidor de voz deu a ele. */
+  config: () => { ligada: boolean; servidor: string; voz: string; arquivo: string | null; segundos: number }
+  up: () => Promise<boolean>
+  /** O VoiceStudio está sendo ligado agora? */
+  ligando: () => boolean
+  voices: () => Promise<{ id: string; nome: string }[]>
+  /** Grava o ajuste ttsVoice (id ou nome de uma voz, ou '' para desligar). */
+  choose: (voz: string) => void
+  /** Guarda o arquivo, grava o ajuste e importa agora; devolve o id no servidor de voz. */
+  upload: (nome: string, bytes: Buffer) => Promise<string>
+  /** Liga o servidor de voz se preciso e devolve o WAV da frase. */
+  sample: (texto: string) => Promise<Buffer>
+  guard: { state: () => { pausadaAte: number; ultimoErro: string }; reset: () => void }
+  lastFailure: () => { quando: string; erro: string } | null
+  hint: (erro: string) => string
 }
 
 /** Erro com frase para quem usa o painel; o texto vai na resposta, então nunca leva segredo. */
@@ -96,8 +149,8 @@ export class HttpError extends Error {
   }
 }
 
-/** Lê o corpo JSON da requisição, até `maxBytes`. */
-export function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<unknown> {
+/** Lê o corpo da requisição, até `maxBytes`. */
+export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const parts: Buffer[] = []
     let size = 0
@@ -112,14 +165,18 @@ export function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<u
     }
     req.on('data', onData)
     req.once('error', reject)
-    req.once('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))
-      } catch {
-        reject(new HttpError(400, 'O corpo da requisição não é um JSON válido.'))
-      }
-    })
+    req.once('end', () => resolve(Buffer.concat(parts)))
   })
+}
+
+/** Lê o corpo JSON da requisição, até `maxBytes`. */
+export async function readJson(req: IncomingMessage, maxBytes = JSON_BYTES): Promise<unknown> {
+  const body = await readBody(req, maxBytes)
+  try {
+    return JSON.parse(body.toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'O corpo da requisição não é um JSON válido.')
+  }
 }
 
 /** Pede ao servidor no ar um link de entrada. Só o comando `painel` chama. */
@@ -134,6 +191,20 @@ export async function requestAccessLink(baseUrl: string, token: string): Promise
   if (!response.ok) throw new Error(`O servidor não entregou o link (HTTP ${response.status}).`)
   return ((await response.json()) as { link: string }).link
 }
+
+// Corpos de /api/ferramentas. Estritos: campo a mais (um comando, um caminho de arquivo) é recusado, não ignorado.
+const toolPatch = z.union([
+  z.strictObject({ servidor: z.string(), ligado: z.boolean() }),
+  z.strictObject({
+    servidor: z.string(),
+    ferramenta: z.string(),
+    liberada: z.boolean().optional(),
+    /** A `impressao` que a tela mostrou: com ela, liberar o que mudou nesse meio-tempo é recusado. */
+    impressao: z.string().optional(),
+    fixos: z.record(z.string(), z.unknown()).optional(),
+  }),
+])
+const newServer = z.strictObject({ nome: z.string(), url: z.string(), cabecalho: z.string().optional() })
 
 type Context = { req: IncomingMessage; res: ServerResponse; idHash: string; params: string[] }
 type Route = { method: string; path: RegExp; run: (c: Context) => void | Promise<void> }
@@ -244,8 +315,8 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       const { rotulo, valor, origem, trava, segredo } = all[chave]
       const caminho = !segredo && !!setting(chave).caminho?.(String(valor))
       const definido = Array.isArray(valor) ? valor.length > 0 : !!valor
-      // Segredo e caminho de arquivo não saem daqui: só se estão definidos.
-      return { chave, rotulo, tipo: kindOf(chave), valor: segredo || caminho ? null : valor, definido, origem: ORIGINS[origem], trava, segredo, caminho }
+      // Segredo e caminho de arquivo não saem daqui: só se estão definidos. O endereço da voz sai sem usuário e senha.
+      return { chave, rotulo, tipo: kindOf(chave), valor: segredo || caminho ? null : chave === 'ttsUrl' ? shownTtsUrl(String(valor)) : valor, definido, origem: ORIGINS[origem], trava, segredo, caminho }
     })
   }
   const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)) })
@@ -436,16 +507,145 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
   ]
 }
 
+// ---- Voz ----
+
+const MAX_VOICES = 500
+const MAX_VOICE_TEXT = 200
+const SAMPLE_TEXT = 'Oi, este é um teste da voz do atendente.'
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** Um campo de texto do corpo JSON, sem espaço nas pontas; `undefined` quando não veio. */
+async function textField(req: IncomingMessage, name: string): Promise<string | undefined> {
+  const value = ((await readJson(req)) as Record<string, unknown> | null)?.[name]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new HttpError(400, `O campo "${name}" precisa ser um texto.`)
+  if (value.length > MAX_VOICE_TEXT) throw new HttpError(400, `O campo "${name}" passa de ${MAX_VOICE_TEXT} caracteres.`)
+  return value.trim()
+}
+
+/** As rotas de /api/voz. Nenhuma devolve a chave do servidor de voz nem aceita caminho de arquivo. */
+function voiceRoutes(v: PainelVoz, now: () => number): Route[] {
+  const samples = makeRateLimit(6, 60_000, now)
+  // Uma gravação por vez e um envio por vez: a fala pesa na máquina, e dois envios juntos se desfariam um ao outro.
+  let sampling = false
+  let uploading = false
+
+  /** Só olha: não liga o servidor de voz nem muda nada. */
+  async function state() {
+    const { ligada, servidor, voz, arquivo } = v.config()
+    const alcancavel = await v.up()
+    let vozes: { id: string; nome: string }[] | null = null
+    let oQueFazer: string | null = null
+    if (alcancavel) {
+      try {
+        vozes = (await v.voices()).slice(0, MAX_VOICES)
+      } catch (e) {
+        oQueFazer = v.hint(message(e))
+      }
+    }
+    const falha = v.lastFailure()
+    return {
+      ligada,
+      servidor,
+      alcancavel,
+      ligando: v.ligando(),
+      vozes,
+      vozAtual: voz,
+      arquivo,
+      pausadaAte: v.guard.state().pausadaAte,
+      ultimaFalha: falha && { quando: falha.quando, erro: falha.erro, oQueFazer: v.hint(falha.erro) },
+      oQueFazer,
+    }
+  }
+
+  return [
+    { method: 'GET', path: /^\/api\/voz$/, run: async ({ res }) => sendJson(res, 200, await state()) },
+    {
+      method: 'PUT',
+      path: /^\/api\/voz$/,
+      async run({ req, res }) {
+        const voz = await textField(req, 'voz')
+        if (voz === undefined) throw new HttpError(400, 'Diga qual voz usar.')
+        // Um valor com extensão de arquivo de voz seria lido do disco como caminho: arquivo só entra pelo envio.
+        if (isVoiceFile(voz)) throw new HttpError(400, 'Para usar um arquivo de voz, envie o arquivo.')
+        if (voz && (await v.up())) {
+          const list = await v.voices().catch(() => undefined)
+          if (list && !list.some((one) => one.id === voz || one.nome === voz)) throw new HttpError(400, 'Essa voz não está no servidor de voz.')
+        }
+        v.choose(voz)
+        sendJson(res, 200, await state())
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/arquivo$/,
+      async run({ req, res }) {
+        const nome = new URL(req.url!, 'http://painel').searchParams.get('nome') ?? ''
+        if (!isVoiceFile(nome)) throw new HttpError(400, 'Envie um arquivo .ovsvoice (ou .omnivoice) exportado do VoiceStudio.')
+        if (uploading) throw new HttpError(409, 'Já há um arquivo de voz sendo enviado. Espere terminar.')
+        uploading = true
+        try {
+          const bytes = await readBody(req, MAX_VOICE_BYTES)
+          if (!bytes.length) throw new HttpError(400, 'O arquivo de voz está vazio.')
+          const voz = await v.upload(nome, bytes).catch((e: unknown) => {
+            throw new HttpError(400, v.hint(message(e)))
+          })
+          sendJson(res, 200, { voz })
+        } finally {
+          uploading = false
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/amostra$/,
+      async run({ req, res }) {
+        const texto = (await textField(req, 'texto')) || SAMPLE_TEXT
+        // Sem voz escolhida o servidor de voz falaria com a padrão dele, e o dono ouviria a voz errada.
+        if (!v.config().ligada) throw new HttpError(400, 'Escolha uma voz antes de ouvir uma amostra.')
+        if (sampling) throw new HttpError(409, 'Já há uma amostra sendo gravada. Espere terminar.')
+        if (!samples()) throw new HttpError(429, 'Muitas amostras seguidas. Espere um minuto.')
+        sampling = true
+        try {
+          // Fora do `guard` de propósito: amostra que falha não põe os agentes em pausa, e na pausa ela tenta de verdade.
+          const wav = await v.sample(texto).catch((e: unknown) => {
+            throw new HttpError(502, v.hint(message(e)))
+          })
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length }).end(wav)
+        } finally {
+          sampling = false
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voz\/tentar$/,
+      async run({ res }) {
+        v.guard.reset()
+        sendJson(res, 200, await state())
+      },
+    },
+  ]
+}
+
 export function makePainel(d: PainelDeps) {
   const now = d.now ?? Date.now
   const codes = new Map<string, number>() // hash do código → quando nasceu, na ordem de criação
-  const entries = makeRateLimit(30, 60_000, now)
+  const localEntries = makeRateLimit(30, 60_000, now)
+  // Global, não por endereço de origem: atrás da VPN ou do túnel todo pedido chega de 127.0.0.1.
+  const publicEntries = makeRateLimit(5, 60_000, now)
   const streams = new Set<ServerResponse>()
 
   const publicBase = (): URL | undefined => {
     const url = URL.parse(d.publicUrl())
-    // Só http e https: a origem de qualquer outro esquema é o texto "null", que um iframe isolado também manda.
-    return url && /^https?:$/.test(url.protocol) ? url : undefined
+    // Só https: é o que deixa deduzir o esquema pelo Host. E a origem de esquema que não é da web é o texto "null",
+    // que um iframe isolado também manda.
+    return url?.protocol === 'https:' ? url : undefined
+  }
+  /** Chegou pelo endereço público? Só o Host responde: cabeçalho de proxy, qualquer programa da máquina forja. */
+  const viaPublic = (req: IncomingMessage): boolean => {
+    const open = publicBase()
+    return !!open && req.headers.host?.toLowerCase() === open.host
   }
   const bases = (): URL[] => {
     const open = publicBase()
@@ -461,6 +661,14 @@ export function makePainel(d: PainelDeps) {
     const code = secret()
     codes.set(sha256(code), now())
     return code
+  }
+
+  const linkOn = (base: URL): string => `${base.origin}/entrar?c=${mint()}`
+
+  /** Link novo para o dono, no endereço público se houver um. `local`: só abre nesta máquina. Nenhuma tool chama. */
+  function accessLink(): { link: string; local: boolean } {
+    const open = publicBase()
+    return { link: linkOn(open ?? localBase('127.0.0.1', d.port())), local: !open }
   }
 
   function redeem(code: string): boolean {
@@ -541,11 +749,8 @@ export function makePainel(d: PainelDeps) {
     for (const res of streams) if (!res.writableEnded) res.write(event(type, data))
   }
 
-  const cookie = (req: IncomingMessage, value: string, maxAge: number): string => {
-    const open = publicBase()
-    const secure = open?.protocol === 'https:' && req.headers.host?.toLowerCase() === open.host
-    return `painel=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
-  }
+  const cookie = (req: IncomingMessage, value: string, maxAge: number): string =>
+    `painel=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${viaPublic(req) ? '; Secure' : ''}`
 
   // Rota nova de /api/* entra nesta lista. Host, origem e sessão já foram conferidos quando `run` é chamada.
   // Rota GET nunca muda estado: `Origin` e `x-painel` só são conferidos fora de GET e HEAD, e o SameSite do cookie
@@ -589,8 +794,62 @@ export function makePainel(d: PainelDeps) {
         sendJson(res, 200, { ok: true })
       },
     },
+    // ---- Ferramentas dos agentes (ponte MCP) ----
+    // Nenhuma aceita comando nem caminho: servidor por comando só pelo arquivo do dono. O cabeçalho entra e nunca volta.
+    // O GET pergunta aos servidores já ligados o que eles oferecem: não liga nem libera nada; o que mudou na origem fica bloqueado.
+    { method: 'GET', path: /^\/api\/ferramentas$/, run: async ({ res }) => sendJson(res, 200, await withBridge((b) => b.view())) },
+    {
+      method: 'PATCH',
+      path: /^\/api\/ferramentas$/,
+      async run({ req, res }) {
+        const p = await body(req, toolPatch)
+        await withBridge((b) => {
+          if ('ligado' in p) return b.setServerOn(p.servidor, p.ligado)
+          if (p.liberada === undefined && !p.fixos) throw new HttpError(400, 'Nada para mudar: mande "liberada" ou "fixos".')
+          // Bloquear vem antes dos argumentos fixos e liberar vem depois: a ferramenta nunca fica aberta sem o limite pedido.
+          if (p.liberada === false) b.allow(p.servidor, p.ferramenta, false)
+          if (p.fixos) b.setFixed(p.servidor, p.ferramenta, p.fixos)
+          if (p.liberada) b.allow(p.servidor, p.ferramenta, true, p.impressao)
+        })
+        sendJson(res, 200, { ok: true })
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/ferramentas\/servidores$/,
+      async run({ req, res }) {
+        const s = await body(req, newServer)
+        await withBridge((b) => b.addHttpServer(s))
+        sendJson(res, 201, { ok: true })
+      },
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/ferramentas\/servidores\/([\w-]{1,60})$/,
+      async run({ res, params }) {
+        await withBridge((b) => b.removeHttpServer(params[0]!))
+        sendJson(res, 200, { ok: true })
+      },
+    },
+    ...(d.voz ? voiceRoutes(d.voz, now) : []),
     ...(d.dados ? dataRoutes(d.dados, now) : []),
   ]
+
+  /** Usa a ponte; o erro escrito para o dono vira resposta, qualquer outro segue para o 500 genérico. */
+  async function withBridge<T>(use: (b: NonNullable<PainelDeps['bridge']>) => T | Promise<T>): Promise<T> {
+    if (!d.bridge) throw new HttpError(404, 'Este servidor não tem a ponte de ferramentas.')
+    try {
+      return await use(d.bridge)
+    } catch (e) {
+      throw e instanceof BridgeError ? new HttpError(400, e.message) : e
+    }
+  }
+  /** O corpo conferido. A recusa não diz o que veio: pode haver segredo nele. */
+  async function body<T>(req: IncomingMessage, shape: z.ZodType<T>): Promise<T> {
+    const parsed = shape.safeParse(await readJson(req))
+    if (!parsed.success) throw new HttpError(400, 'Pedido com campo faltando, sobrando ou de tipo errado.')
+    return parsed.data
+  }
 
   const wrongMethod = (res: ServerResponse, allow: string) => {
     res.setHeader('Allow', allow)
@@ -618,13 +877,13 @@ export function makePainel(d: PainelDeps) {
       res.setHeader('WWW-Authenticate', 'Bearer')
       throw new HttpError(401, 'Token ausente ou inválido.')
     }
-    sendJson(res, 200, { link: `${localBase('127.0.0.1', d.port()).origin}/entrar?c=${mint()}` })
+    sendJson(res, 200, { link: linkOn(localBase('127.0.0.1', d.port())) })
   }
 
   /** `GET /entrar`: sem `Origin`, porque o clique vem de fora do site. Protegem o código de uso único, o limite e o `Host`. */
   function enter(req: IncomingMessage, res: ServerResponse, query: string): void {
     if (req.method !== 'GET') return wrongMethod(res, 'GET')
-    if (!entries()) throw new HttpError(429, 'Muitas tentativas de entrada. Espere um minuto.')
+    if (!(viaPublic(req) ? publicEntries : localEntries)()) throw new HttpError(429, 'Muitas tentativas de entrada. Espere um minuto.')
     if (!redeem(new URLSearchParams(query).get('c') ?? '')) return void res.writeHead(302, { Location: '/?entrada=invalida' }).end()
     const id = secret()
     // Texto de quem pede: uma linha só e curto. Só é mostrado, nunca interpretado.
@@ -660,10 +919,11 @@ export function makePainel(d: PainelDeps) {
     const isEntry = path === '/entrar' || path === '/acesso'
     if (path !== '/' && !path.startsWith('/painel/') && !isApi && !isEntry) return false
 
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     if (isApi || isEntry) res.setHeader('Cache-Control', 'no-store')
+    if (viaPublic(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000')
     try {
       // Contra DNS rebinding: um nome de fora apontado para esta máquina chega com o nome de fora no Host.
       const host = req.headers.host?.toLowerCase()
@@ -685,5 +945,5 @@ export function makePainel(d: PainelDeps) {
     return true
   }
 
-  return { handle, mint, publish }
+  return { handle, mint, accessLink, publish }
 }
