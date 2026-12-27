@@ -1,0 +1,180 @@
+// As peças comuns das telas. Cada função devolve um nó pronto; a aparência está em estilo.css.
+// Texto entra sempre como texto, nunca como HTML: nome de contato e de grupo é escrito por terceiros.
+import { ErroDaApi } from './api.js'
+
+let contador = 0
+const novoId = (nome) => `${nome}-${++contador}`
+
+/** Cria um elemento: `el('p', { className: 'nota' }, 'texto', outroNo)`. Atributo com hífen vai por setAttribute. */
+export function el(nome, props = {}, ...filhos) {
+  const no = document.createElement(nome)
+  for (const [chave, valor] of Object.entries(props)) {
+    if (valor === undefined || valor === false) continue
+    if (chave.startsWith('on')) no.addEventListener(chave.slice(2), valor)
+    else if (chave.includes('-') || chave === 'role' || chave === 'for') no.setAttribute(chave, valor === true ? '' : valor)
+    else no[chave] = valor
+  }
+  no.append(...filhos.flat().filter((f) => f !== undefined && f !== null && f !== false))
+  return no
+}
+
+/** Um desenho de icones.svg: "inicio", "atividade", "ajustes", "seta", "voltar", "certo", "atencao". */
+export function icone(nome) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('class', 'icone')
+  svg.setAttribute('aria-hidden', 'true')
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+  use.setAttribute('href', `/painel/icones.svg#${nome}`)
+  svg.append(use)
+  return svg
+}
+
+/** Botão. `principal`: âmbar, um por tela. `discreto`: só texto, para o que é raro. `aoClicar` pode ser async: o botão espera, com `ocupado` no rótulo. */
+export function botao(rotulo, aoClicar, { principal = false, discreto = false, ocupado } = {}) {
+  const no = el('button', { type: 'button', className: `botao${principal ? ' principal' : discreto ? ' discreto' : ''}` }, rotulo)
+  no.addEventListener('click', async () => {
+    if (no.getAttribute('aria-disabled') === 'true') return
+    // `aria-disabled`, e não `disabled`: o foco do teclado não some no meio da espera.
+    no.setAttribute('aria-disabled', 'true')
+    const espera = ocupado && setTimeout(() => (no.textContent = ocupado), 150)
+    try {
+      await aoClicar()
+    } finally {
+      clearTimeout(espera)
+      no.textContent = rotulo
+      no.removeAttribute('aria-disabled')
+    }
+  })
+  return no
+}
+
+/**
+ * Linha de lista que leva a outra tela (ou, sem `href`, só informa).
+ * `pede`: a linha âmbar, a única por tela, para o que só o dono resolve.
+ */
+export function linha({ titulo, texto, href, pede = false }) {
+  const miolo = [el('span', { className: 'linha-titulo' }, titulo), texto && el('span', { className: 'linha-texto' }, texto), href && icone('seta')]
+  return el(href ? 'a' : 'div', { className: pede ? 'linha pede' : 'linha', href }, miolo)
+}
+
+/** Lista com fios entre as linhas. */
+export const lista = (...linhas) => el('ul', { className: 'lista' }, linhas.map((l) => el('li', {}, l)))
+
+/**
+ * Chave liga e desliga. `aoMudar(ligar)` pode recusar devolvendo `false`: a chave volta.
+ * Devolve `{ no, controle, marcar(ligado) }`.
+ */
+export function chave({ rotulo, texto, ligado, aoMudar }) {
+  const id = novoId('chave')
+  const controle = el('input', { type: 'checkbox', role: 'switch', id, checked: ligado, 'aria-describedby': texto ? `${id}-texto` : undefined })
+  const situacao = el('span', { className: 'chave-situacao', 'aria-hidden': 'true' })
+  const marcar = (valor) => {
+    controle.checked = valor
+    situacao.textContent = valor ? 'Ligado' : 'Desligado'
+  }
+  marcar(ligado)
+  controle.addEventListener('change', async () => {
+    const querLigar = controle.checked
+    marcar(querLigar)
+    controle.setAttribute('aria-busy', 'true')
+    if ((await aoMudar(querLigar)) === false) marcar(!querLigar)
+    controle.removeAttribute('aria-busy')
+  })
+  const no = el(
+    'label',
+    { className: 'chave', htmlFor: id },
+    el('span', { className: 'chave-rotulo' }, rotulo),
+    el('span', { className: 'chave-controle' }, situacao, controle),
+    texto && el('span', { className: 'chave-texto', id: `${id}-texto` }, texto),
+  )
+  return { no, controle, marcar }
+}
+
+/**
+ * Campo com rótulo, ajuda e erro ligados ao controle. `controle`: um <input>, <select> ou <textarea>.
+ * Devolve `{ no, controle, erro(texto) }`; `erro('')` limpa.
+ */
+export function campo({ rotulo, ajuda, controle }) {
+  controle.id ||= novoId('campo')
+  const erro = el('span', { className: 'campo-erro', id: `${controle.id}-erro`, 'aria-live': 'polite' })
+  const partes = [ajuda && `${controle.id}-ajuda`, erro.id].filter(Boolean)
+  controle.setAttribute('aria-describedby', partes.join(' '))
+  const no = el('div', { className: 'campo' }, el('label', { htmlFor: controle.id }, rotulo), ajuda && el('span', { className: 'campo-ajuda', id: `${controle.id}-ajuda` }, ajuda), controle, erro)
+  return {
+    no,
+    controle,
+    erro(texto) {
+      erro.replaceChildren(...(texto ? [icone('atencao'), texto] : []))
+      if (texto) controle.setAttribute('aria-invalid', 'true')
+      else controle.removeAttribute('aria-invalid')
+    },
+  }
+}
+
+/** A frase de um erro qualquer: a da API vem pronta; o resto é falha nossa. */
+export const fraseDoErro = (e) => {
+  if (e instanceof ErroDaApi) return e.message
+  console.error(e)
+  return 'Algo deu errado nesta tela. Recarregue a página e tente de novo.'
+}
+
+/**
+ * Lugar fixo para a resposta de uma ação: "salvo", ou o que deu errado. O leitor de tela lê o que entra.
+ * Devolve `{ no, certo(texto), erro(eOuTexto), limpar() }`.
+ */
+export function recado() {
+  const no = el('p', { className: 'recado', role: 'status' })
+  const mostrar = (tom, texto) => {
+    no.dataset.tom = tom
+    no.replaceChildren(icone(tom === 'certo' ? 'certo' : 'atencao'), el('span', {}, texto))
+  }
+  return {
+    no,
+    certo: (texto = 'Salvo') => mostrar('certo', texto),
+    erro: (e) => mostrar('erro', typeof e === 'string' ? e : fraseDoErro(e)),
+    limpar: () => no.replaceChildren(),
+  }
+}
+
+/**
+ * Confirmação na própria tela, para o que expõe o dono a um risco. `risco` sai em vermelho.
+ * Nó pronto para pôr logo abaixo do controle; o foco vai para o título. Esc cancela.
+ */
+export function confirmacao({ titulo, risco, texto, confirmar, ocupado, aoConfirmar, aoCancelar }) {
+  const id = novoId('confirmacao')
+  return el(
+    'section',
+    { className: 'quadro confirmacao', 'aria-labelledby': id, onkeydown: (e) => e.key === 'Escape' && aoCancelar() },
+    el('h2', { id, tabIndex: -1 }, titulo),
+    risco && el('p', { className: 'risco' }, risco),
+    texto && el('p', {}, texto),
+    el('div', { className: 'acoes' }, botao(confirmar, aoConfirmar, { principal: true, ocupado }), botao('Cancelar', aoCancelar)),
+  )
+}
+
+/** Lista sem nada: diz o que vai aparecer aqui e o próximo passo. */
+export const vazio = ({ titulo, texto, acao }) => el('div', { className: 'vazio' }, el('h2', {}, titulo), texto && el('p', {}, texto), acao)
+
+/** A tela não carregou: o que houve e um botão que tenta de novo. */
+export const falha = (e, tentar) => el('div', { className: 'vazio' }, el('h2', {}, 'Não deu para carregar'), el('p', {}, fraseDoErro(e)), botao('Tentar de novo', tentar, { principal: true, ocupado: 'Tentando…' }))
+
+/** Linhas cinzentas no lugar do que ainda não chegou. */
+export const esqueleto = (linhas = 3) => el('div', { className: 'esqueleto', role: 'status', 'aria-label': 'Carregando' }, Array.from({ length: linhas }, () => el('span')))
+
+/** Pares de rótulo e valor: `dados([['Conta', '+55...'], ...])`. Valor vazio fica de fora. */
+export const dados = (pares) => el('dl', { className: 'dados' }, pares.filter(([, valor]) => valor).map(([rotulo, valor]) => el('div', {}, el('dt', {}, rotulo), el('dd', {}, valor))))
+
+/** Troca o conteúdo de `raiz`. Se o foco estava ali dentro, vai para o título novo em vez de se perder. */
+export function trocar(raiz, ...nos) {
+  const tinhaFoco = raiz.contains(document.activeElement)
+  raiz.replaceChildren(...nos.flat().filter(Boolean))
+  if (tinhaFoco) focar(raiz)
+}
+
+/** Leva o foco ao título de `raiz`. */
+export function focar(raiz) {
+  const titulo = raiz.matches('h1, h2') ? raiz : raiz.querySelector('h1, h2')
+  if (!titulo) return
+  titulo.tabIndex = -1
+  titulo.focus()
+}

@@ -2,12 +2,36 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#072f35">
+    <meta name="robots" content="noindex">
     <title>Painel do WhatsApp</title>
-    <script type="module" src="/painel/entrar.js"></script>
+    <link rel="icon" href="/painel/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/painel/fontes/barlow-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/painel/fontes/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/painel/estilo.css">
+    <script type="module" src="/painel/app.js"></script>
   </head>
   <body>
-    <h1>Painel do WhatsApp</h1>
-    <p id="situacao" role="status">Consultando a situação…</p>
+    <a class="pular" href="#conteudo">Ir para o conteúdo</a>
+    <nav id="navegacao" class="navegacao" aria-label="Áreas do painel">
+      <a class="marca" href="#/inicio"><img src="/painel/simbolo.svg" alt="" width="26" height="26"><span>Painel</span></a>
+      <div id="areas" class="areas"></div>
+    </nav>
+    <div class="pagina">
+      <section class="faixa" aria-label="Situação">
+        <a id="faixa-conexao" href="#/conexao"></a>
+        <a id="faixa-autonomo" href="#/autonomo"></a>
+      </section>
+      <p id="anuncio" class="so-leitor" role="status"></p>
+      <div id="sem-contato" class="sem-contato" role="alert" hidden>
+        <p>Sem contato com o servidor. Ele pode estar desligado, ou a sua internet caiu. O painel continua tentando.</p>
+        <button id="tentar-contato" type="button" class="botao">Tentar agora</button>
+      </div>
+      <main id="conteudo" tabindex="-1">
+        <div class="tela"><div class="esqueleto" role="status" aria-label="Carregando"><span></span><span></span><span></span></div></div>
+        <noscript><p class="tela">O painel precisa de JavaScript. Ligue o JavaScript deste site no navegador e recarregue a página.</p></noscript>
+      </main>
+    </div>
   </body>
 </html>

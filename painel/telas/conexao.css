@@ -1,0 +1,14 @@
+.conexao-corpo { margin-block-start: var(--e5); }
+.conexao-corpo > .nota { margin-block-start: var(--e4); }
+.parear { display: grid; gap: var(--e5); justify-items: start; }
+.parear-qr { display: grid; gap: var(--e3); inline-size: min(18rem, 100%); }
+.parear-qr .esqueleto span, .qr { inline-size: 100%; block-size: auto; aspect-ratio: 1; }
+.qr { display: block; border-radius: 4px; background: var(--branco); }
+.passos { display: grid; gap: var(--e3); padding: 0; list-style: none; counter-reset: passo; }
+.passos li { counter-increment: passo; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--e3); max-width: 46ch; }
+.passos li::before { content: counter(passo); font: 700 var(--t-secao)/1.1 var(--display); color: var(--ink-2); }
+.parear .so-estreito { margin-block-start: var(--e4); }
+@media (min-width: 40rem) {
+  .parear { grid-template-columns: 18rem minmax(0, 1fr); gap: var(--e6); align-items: start; }
+  .so-estreito { display: none; }
+}

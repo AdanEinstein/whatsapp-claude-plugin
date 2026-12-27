@@ -99,3 +99,12 @@ estrutura escolhida é "Lista de tarefas"; a atividade mostra só situação e m
 - Idioma: só português do Brasil nesta primeira versão. Inglês fica em aberto.
 - Em aberto: nome das situações de atividade (lista fechada no plano do registro de atividade); se
   a lista de tarefas é fixa ou aprende a ordem pelo uso (recomendado: fixa).
+
+## Direction contract
+
+- **THESIS:** O painel é uma lista de tarefas com a situação acesa em cima: dois letreiros de palhetas dizem como estão a conexão e o modo autônomo, e o resto é o que o dono pode fazer agora. Recusa o painel de métricas com grade de cartões e gráfico.
+- **OWN-WORLD:** Fundo azul-petróleo, trilho escuro na navegação, uma caixa preta só para a situação e para a confirmação de risco. Listas são tabelas de horários com fios de 1 px. Uma lâmpada âmbar por tela: a linha que pede o dono ou o botão principal. Vermelho só no texto de risco, sempre sobre o preto.
+- **STORY:** O dono abre no celular, lê em um segundo se está tudo de pé, vê a única coisa que pede atenção, toca na tarefa, resolve na mesma tela e lê "salvo".
+- **FIRST VIEWPORT:** Faixa de situação no alto (duas linhas de 18 palhetas, empilhadas no celular e lado a lado no computador), a linha âmbar logo abaixo quando existe, e "O que você quer fazer?" com linhas de pelo menos 4 rem, de ponta a ponta. A ação principal é a primeira linha da lista. No computador, trilho lateral de 14 rem e coluna de até 60 rem.
+- **FORM:** Lista de tarefas, posição 5 da lista de estruturas, escolhida pelo dono no shape; seed:301fd6510659d6df. Construído direto em código. Interação de assinatura: a palheta que vira quando a situação muda.
+- **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"

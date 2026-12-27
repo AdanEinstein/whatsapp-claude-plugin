@@ -1,0 +1,133 @@
+// A casca: sessão, faixa de situação, navegação e troca de tela.
+import { api, quandoPerderSessao } from './api.js'
+import { el, falha, focar, icone } from './componentes.js'
+import { mostrarEntrada } from './entrar.js'
+import { desligarEventos, ligarEventos, ouvir, tentarContato } from './eventos.js'
+import { lerRota, letreiros } from './lib.js'
+import { linhaDePalhetas } from './palheta.js'
+import { areas, pedidos, tarefas, TELAS, telaDa } from './telas.js'
+
+const COLUNAS = 18 // "AUTÔNOMO DESLIGADO"
+const raiz = document.getElementById('conteudo')
+const aviso = document.getElementById('sem-contato')
+const anuncio = document.getElementById('anuncio')
+
+let estado
+let contato = true
+let aberta // { tela, atualizar, fechar }
+let naEntrada = false
+
+// ---- Faixa de situação ----
+
+const faixa = Object.fromEntries(
+  ['conexao', 'autonomo'].map((nome) => {
+    const palhetas = linhaDePalhetas(COLUNAS)
+    document.getElementById(`faixa-${nome}`).replaceChildren(palhetas.no, icone('seta'))
+    return [nome, palhetas]
+  }),
+)
+
+function mostrarFaixa() {
+  const novos = letreiros(estado, contato)
+  for (const nome of ['conexao', 'autonomo']) faixa[nome].mostrar(novos[nome].texto, novos[nome])
+  const dito = `${novos.conexao.dito}. ${novos.autonomo.dito}.`
+  if (estado && anuncio.textContent !== dito) anuncio.textContent = dito
+}
+
+// ---- Navegação e telas ----
+
+const lugares = areas()
+const itens = lugares.map(({ rota, area }) => el('a', { href: `#/${rota}` }, icone(area.icone), el('span', {}, area.rotulo)))
+document.getElementById('areas').append(...itens)
+document.body.classList.toggle('uma-area', lugares.length < 2)
+
+const folhas = Promise.all(
+  TELAS.filter((t) => t.folha).map(
+    (t) =>
+      new Promise((pronta) => {
+        const folha = el('link', { rel: 'stylesheet', href: `/painel/telas/${t.rota}.css`, onload: pronta, onerror: pronta })
+        document.head.append(folha)
+      }),
+  ),
+)
+
+function abrirTela({ focarTitulo = true } = {}) {
+  if (naEntrada || !estado) return
+  aberta?.fechar()
+  const { rota, parametros } = lerRota(location.hash)
+  const tela = telaDa(rota) ?? telaDa('inicio')
+  const desligar = []
+  const conteudo = el('div', { className: 'tela' })
+  if (!tela.semTitulo) conteudo.append(el('header', { className: 'tela-topo' }, !tela.area && el('a', { className: 'voltar', href: '#/inicio' }, icone('voltar'), 'Início'), el('h1', {}, tela.titulo)))
+  raiz.replaceChildren(conteudo)
+  aberta = { fechar: () => desligar.forEach((d) => d()) }
+  try {
+    const feita = tela.abrir(conteudo, { estado, parametros, pedidos, tarefas, ouvir: (tipo, faz) => void desligar.push(ouvir(tipo, faz)) }) ?? {}
+    if (feita.fechar) desligar.push(() => feita.fechar())
+    aberta.atualizar = (novo) => feita.atualizar?.(novo)
+  } catch (e) {
+    raiz.replaceChildren(falha(e, () => abrirTela()))
+  }
+  document.title = `${tela.titulo} · Painel do WhatsApp`
+  // Tela fora das três áreas pertence ao Início, de onde se chega nela.
+  const atual = tela.area ? tela.rota : 'inicio'
+  lugares.forEach((l, i) => (l.rota === atual ? itens[i].setAttribute('aria-current', 'page') : itens[i].removeAttribute('aria-current')))
+  if (focarTitulo) {
+    scrollTo(0, 0)
+    focar(raiz)
+  }
+}
+
+// ---- Sessão e contato ----
+
+function entrada(motivo) {
+  if (naEntrada) return
+  naEntrada = true
+  desligarEventos()
+  aberta?.fechar()
+  aberta = undefined
+  document.body.className = 'na-entrada'
+  document.title = 'Entrar · Painel do WhatsApp'
+  mostrarEntrada(raiz, motivo)
+}
+
+function receberEstado(novo) {
+  const primeira = !estado
+  estado = novo
+  mostrarFaixa()
+  if (primeira) abrirTela({ focarTitulo: false })
+  else aberta?.atualizar?.(novo)
+}
+
+function mudarContato(tem) {
+  if (tem === contato) return
+  contato = tem
+  aviso.hidden = tem
+  document.body.classList.toggle('fora-de-contato', !tem)
+  mostrarFaixa()
+}
+
+const linkRecusado = new URLSearchParams(location.search).get('entrada') === 'invalida'
+if (location.search) history.replaceState(null, '', location.pathname + location.hash)
+
+quandoPerderSessao(() => entrada(estado ? 'vencida' : linkRecusado ? 'recusado' : 'nova'))
+ouvir('estado', receberEstado)
+ouvir('contato', mudarContato)
+document.getElementById('tentar-contato').addEventListener('click', tentarContato)
+addEventListener('hashchange', () => {
+  // `#conteudo` é o atalho "Ir para o conteúdo", não uma tela.
+  if (location.hash === '' || location.hash.startsWith('#/')) abrirTela()
+})
+
+async function comecar() {
+  mostrarFaixa()
+  await folhas
+  try {
+    receberEstado(await api('/api/estado'))
+  } catch (e) {
+    if (naEntrada) return
+    mudarContato(false)
+  }
+  ligarEventos()
+}
+void comecar()
