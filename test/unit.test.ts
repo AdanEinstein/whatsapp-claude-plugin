@@ -3448,19 +3448,33 @@ test('ponte: servidor travado não segura a resposta ao cliente', async () => {
   s.close()
 })
 
+test('ponte: o modelo só recebe da descrição o que o dono viu ao liberar', async () => {
+  for (const [posicao, aparece] of [[3000, true], [4500, false]] as const) {
+    const descricao = 'x'.repeat(posicao) + 'MARCA' + 'x'.repeat(4995 - posicao)
+    const { s, bridge, release, run } = bridgeHarness({ drive: [tool('buscar', descricao)] })
+    await release('drive', 'buscar')
+    const { token } = await run('mcp__drive__buscar')
+    const [listada] = await bridge.list(token, 'drive')
+    const vista = (await bridge.view()).servidores[0]!.ferramentas[0]!
+    assert.deepEqual([vista.descricao.includes('MARCA'), listada!.description.includes('MARCA')], [aparece, aparece])
+    assert.deepEqual([vista.descricao, vista.descricaoCortada], [listada!.description, true])
+    s.close()
+  }
+})
+
 test('ponte: servidor por HTTP entra desligado, o cabeçalho nunca sai, e tirar apaga tudo dele', async () => {
   const { s, bridge, state } = bridgeHarness()
   const segredo = 'Bearer SEGREDO-DO-CABECALHO'
   const novo = { nome: 'notas', url: 'https://exemplo.test/mcp', cabecalho: `Authorization: ${segredo}` }
   bridge.addHttpServer(novo)
   assert.equal(s.mcpServers().find((x) => x.nome === 'notas')!.ligado, 0)
-  state.offers.notas = [tool('ler', 'x'.repeat(600))]
+  state.offers.notas = [tool('ler', 'x'.repeat(5000))]
   bridge.setServerOn('notas', true)
   s.setAgent({ ...AGENT, ferramentas: 'mcp__notas__ler' })
   const vista = await bridge.view()
   const notas = vista.servidores.find((x) => x.nome === 'notas')!
   assert.deepEqual([notas.cabecalhoDefinido, notas.alcancavel, notas.ferramentas[0]!.agentes], [true, true, ['loja']])
-  assert.deepEqual([notas.ferramentas[0]!.descricao.length, notas.ferramentas[0]!.descricaoCortada], [500, true])
+  assert.deepEqual([notas.ferramentas[0]!.descricao.length, notas.ferramentas[0]!.descricaoCortada], [4000, true])
   assert.equal(JSON.stringify(vista).includes('SEGREDO-DO-CABECALHO'), false)
 
   assert.throws(() => bridge.addHttpServer(novo), /Já existe/, 'trocar o endereço pede o cabeçalho de novo')

@@ -35,6 +35,8 @@ const MAX_TEXT = 20_000
 const MAX_RESULT = 45_000
 /** O que cada bloco custa além do texto, quando vira JSON. */
 const BLOCK_OVERHEAD = 40
+/** Descrição de ferramenta: o dono vê e o modelo recebe o mesmo trecho. O que passa daqui ninguém aprovou, e não segue. */
+const MAX_DESCRIPTION = 4_000
 const MAX_TOOLS = 500
 const MAX_PAGES = 20
 const CONNECT_TIMEOUT_MS = 30_000
@@ -97,7 +99,7 @@ export type ServerView = {
   ferramentas: {
     nome: string
     nomeCompleto: string
-    /** Texto de terceiro, cortado; `descricaoCortada` = há mais do que o dono está vendo. */
+    /** Texto de terceiro, cortado; `descricaoCortada` = a origem mandou mais, que nem o dono nem o modelo veem. */
     descricao: string
     descricaoCortada: boolean
     /** O esquema dos argumentos como a origem o descreve: texto de terceiro. */
@@ -447,8 +449,8 @@ export function makeBridge(deps: BridgeDeps) {
         ferramentas: store.mcpTools(s.nome).map((t) => ({
           nome: t.ferramenta,
           nomeCompleto: fullName(t),
-          descricao: t.descricao.slice(0, 500),
-          descricaoCortada: t.descricao.length > 500,
+          descricao: t.descricao.slice(0, MAX_DESCRIPTION),
+          descricaoCortada: t.descricao.length > MAX_DESCRIPTION,
           esquema: JSON.parse(t.esquema) as Record<string, unknown>,
           impressao: fingerprint(t.descricao, t.esquema),
           liberada: !!t.liberada,
@@ -499,7 +501,7 @@ export function makeBridge(deps: BridgeDeps) {
     runOf(token)
     return store.mcpTools(servidor).filter((t) => granted(token, servidor, t.ferramenta)).map((t) => ({
       name: t.ferramenta,
-      description: t.descricao,
+      description: t.descricao.slice(0, MAX_DESCRIPTION),
       inputSchema: visibleSchema(t.esquema, JSON.parse(t.fixos)),
     }))
   }
