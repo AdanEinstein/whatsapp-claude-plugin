@@ -2501,3 +2501,15 @@ test('avisos por item: no claude -p, tirar e acrescentar na mesma resposta deixa
   assert.deepEqual(avisos(s).map((a) => a.texto), ['fica', 'entra'])
   assert.equal(applyConfig({ resposta: 'ok', avisos_tirar: ['nao-ha'] }, s), 'ok\n\n(Não existe aviso com o id "nao-ha".)')
 })
+
+test('avisos por item: no claude -p, item novo recusado desfaz a troca; item válido troca um pelo outro', (t) => {
+  const h = sendHarness(t)
+  addAviso(h.store, { texto: 'antigo', expira: '', para: TODOS })
+  const antes = avisos(h.store)
+  const tirar = [antes[0]!.id]
+  const recusado = applyConfig({ resposta: 'ok', avisos_tirar: tirar, avisos_guardar: [{ texto: 'vale' }, { texto: 'novo', para: { contatos: ['Fulano que não existe'] } }] }, h.store, undefined, h.wire.contact)
+  assert.match(recusado!, /Não guardei: "novo" \(Não achei "Fulano que não existe".*Nada mudou nos avisos\.\)$/)
+  assert.deepEqual(avisos(h.store), antes, 'o antigo fica, com o mesmo id, e nenhum dos novos entra')
+  assert.equal(applyConfig({ resposta: 'ok', avisos_tirar: tirar, avisos_guardar: [{ texto: 'novo' }] }, h.store, undefined, h.wire.contact), 'ok')
+  assert.deepEqual(avisos(h.store).map((a) => a.texto), ['novo'])
+})

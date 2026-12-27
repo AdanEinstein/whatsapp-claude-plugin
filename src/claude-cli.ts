@@ -353,13 +353,16 @@ export function applyConfig(
   // O modelo já contou como feito: só o que não deu certo volta ao dono.
   const saved = notes === null ? '' : saveAvisos(store, notes, contact)
   if (saved.includes(' Não guardei:')) extra.push(saved)
+  // Tirar e guardar valem juntos: mudar um aviso é as duas coisas, e item novo recusado não pode levar o antigo.
+  const before = store.setting('avisos')
   for (const id of avisos_tirar) {
     const out = removeAviso(store, id)
     if (out.startsWith('Não existe')) extra.push(out)
   }
-  for (const item of avisos_guardar) {
-    const out = addAviso(store, item, contact)
-    if (!out.startsWith('Aviso guardado')) extra.push(out)
+  const refused = avisos_guardar.map((item) => addAviso(store, item, contact)).filter((out) => !out.startsWith('Aviso guardado'))
+  if (refused.length) {
+    store.setSetting('avisos', before ?? '[]')
+    extra.push(...refused, 'Nada mudou nos avisos.')
   }
   return extra.length ? `${resposta}\n\n(${extra.join(' ')})` : resposta
 }
