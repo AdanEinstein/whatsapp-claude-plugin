@@ -9,7 +9,7 @@ import { buildServer } from './tools.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
@@ -56,7 +56,8 @@ if (config.agentEnabled) {
       get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
     },
-    notes: () => avisosText(avisos(store)),
+    // Só os itens que valem para este agente e este contato; os dois endereços do contato vêm da agenda.
+    notes: (agent, chats) => avisosText(avisosFor(avisos(store), agent.nome, chats.flatMap((c) => store.contactOf(c).jids))),
     images: {
       list: store.images,
       send: async (chat, nome, caption, via) => {
