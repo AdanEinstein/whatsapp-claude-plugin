@@ -23,7 +23,7 @@ import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seed
 import { serverInfo } from '../src/brand.ts'
 import { openPort, serve, startHttp } from '../src/http.ts'
 import { readOrCreateToken } from '../src/token.ts'
-import { decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cli.ts'
+import { adjust, decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
@@ -3058,4 +3058,30 @@ test('cli: o que ligar faz diante de cada resposta de /health', () => {
   assert.equal(action(404), 'não é nosso')
   // Entre abrir a porta e carregar o app o nosso servidor responde 503: não é programa alheio.
   assert.equal(action(503), 'esperar')
+})
+
+test('cli: semear de novo leva o campo mudado do plugin ao banco; opção ausente não mexe', () => {
+  const s = openStore(':memory:')
+  seedFromEnv(s, { WHATSAPP_AGENT_PAUSE_MINUTES: '10' })
+  seedFromEnv(s, serverEnv({ CLAUDE_PLUGIN_OPTION_PAUSA_MINUTOS: '20' }, '/dados', 8377))
+  assert.equal(readSetting(s, 'agentPauseMinutes'), 20)
+  seedFromEnv(s, serverEnv({}, '/dados', 8377))
+  assert.equal(readSetting(s, 'agentPauseMinutes'), 20)
+  s.close()
+})
+
+test('cli: ajuste lista, muda e volta ao padrão, sem nunca mostrar segredo', () => {
+  const s = openStore(':memory:')
+  assert.equal(adjust(s, ['agentModel', 'claude-haiku-5-5']), 'agentModel: claude-haiku-5-5 (alterado)')
+  assert.equal(adjust(s, ['ttsVoice', 'Minha', 'Voz']), 'ttsVoice: Minha Voz (alterado)')
+  assert.equal(adjust(s, ['anthropicApiKey', 'nao-pode-sair']), 'anthropicApiKey: definido (alterado)')
+  const all = adjust(s, [])
+  assert.match(all, /^agentModel: claude-haiku-5-5 \(alterado\)$/m)
+  assert.match(all, /^ttsApiKey: não definido \(padrão\)$/m)
+  assert.ok(!all.includes('nao-pode-sair'))
+  assert.equal(adjust(s, ['agentModel', '--padrao']), 'agentModel: claude-opus-5-5 (padrão)')
+  assert.throws(() => adjust(s, ['maxPerMinute', '0']), /número inteiro maior que zero/)
+  assert.throws(() => adjust(s, ['ttsApiKey', 'segredo-é-este']), (e: Error) => !e.message.includes('este'))
+  assert.throws(() => adjust(s, ['agentModel']), /Falta o valor/)
+  s.close()
 })
