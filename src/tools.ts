@@ -14,7 +14,7 @@ import { connect, ensureConnected, getState, listGroups, otherSessionActive, sen
 const QR_WAIT_MS = 30_000
 
 // Um guard por processo: o limite por minuto não pode zerar a cada requisição HTTP.
-const guard = makeSendGuard(config.allowlist, config.maxPerMinute)
+const guard = makeSendGuard(() => config.allowlist, () => config.maxPerMinute)
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
 const fail = (t: string) => ({ ...text(t), isError: true })

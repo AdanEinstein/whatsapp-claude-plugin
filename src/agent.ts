@@ -66,6 +66,7 @@ export type WriteResult =
 /** Resposta de um motor que deixa o agente agir: texto para o cliente e mensagens para outros destinos. */
 export type AgentReply = { texto: string; enviar?: { destino: string; texto: string }[] }
 
+const current = <T extends number | string[]>(value: T | (() => T)): T => (typeof value === 'function' ? value() : value)
 const jidSet = (list: string[]) => new Set(list.map((s) => s.trim()).filter(Boolean).map(toJid))
 
 /**
@@ -97,13 +98,14 @@ export type Deps = {
   ask: (system: string, history: StoredMessage[], agent: Agent) => Promise<string | AgentReply | undefined>
   /** Envia e devolve o id da mensagem enviada, para reconhecer o próprio eco. */
   send: (chat: string, text: string, agent: string) => Promise<string | undefined>
-  debounceMs: number
-  pauseMs: number
-  perChatHour: number
-  perMinute: number
-  perDay: number
-  /** WHATSAPP_ALLOWLIST. Preenchida = o agente só responde a quem está nela; vazia = não limita. */
-  allowlist?: string[]
+  /** Tempos e tetos: função = lida a cada uso, porque o dono muda sem reiniciar. */
+  debounceMs: number | (() => number)
+  pauseMs: number | (() => number)
+  perChatHour: number | (() => number)
+  perMinute: number | (() => number)
+  perDay: number | (() => number)
+  /** WHATSAPP_ALLOWLIST. Preenchida = o agente só responde a quem está nela; vazia = não limita. Função = lida a cada uso. */
+  allowlist?: string[] | (() => string[])
   /**
    * Teto do servidor para o `destinos` de qualquer agente: WHATSAPP_AGENT_DESTINOS e o que o dono liberou no chat
    * de configuração. Vazia = nenhum envio extra. Função = lida a cada resposta, porque a lista muda sem reiniciar.
@@ -123,6 +125,8 @@ export type Deps = {
    * quando as instruções do dono pedem (`[voz]`). Falhou ou demorou demais, a resposta vai em texto.
    */
   voice?: {
+    /** A voz está ligada agora? Lida a cada resposta. Ausente = sim. */
+    on?: () => boolean
     wasAudio: (messageId: string) => boolean
     send: (chat: string, text: string, agent: string) => Promise<string | undefined>
     /** Resposta mais longa que isto vai em texto: sintetizar demora. */
@@ -347,12 +351,14 @@ export function makeAgentRunner(d: Deps) {
 
   // O mesmo contato tem dois endereços (número e LID) e o WhatsApp entrega a conversa por qualquer um.
   const alts = new Map<string, string>()
-  const allowed = jidSet(d.allowlist ?? [])
-  const targets = () => jidSet(typeof d.targets === 'function' ? d.targets() : (d.targets ?? []))
+  const allowlist = () => jidSet(current(d.allowlist ?? []))
+  const targets = () => jidSet(current(d.targets ?? []))
+  const speaking = () => (d.voice && (d.voice.on?.() ?? true) ? d.voice : undefined)
   // O agente que atende o chat agora, ou por que nenhum atende.
   const choose = (chat: string): { agent: Agent } | { reason: string } => {
     const alt = alts.get(chat)
     if (d.enabled && !d.enabled()) return { reason: 'modo_desligado' }
+    const allowed = allowlist()
     if (allowed.size && !allowed.has(chat) && !(alt && allowed.has(alt))) return { reason: 'fora_dos_permitidos' }
     const hour = new Date(now()).getHours()
     const agent = pickAgent(d.agents(), chat, hour, alt)
@@ -455,11 +461,12 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
-      if (voice && d.voice) {
-        if (parts.length !== 1 || parts[0]!.length > d.voice.maxChars) noVoice?.(`a mensagem passou de ${d.voice.maxChars} caracteres`)
+      const voz = voice ? speaking() : undefined
+      if (voz) {
+        if (parts.length !== 1 || parts[0]!.length > voz.maxChars) noVoice?.(`a mensagem passou de ${voz.maxChars} caracteres`)
         else
           try {
-            track(await d.voice.send(chat, parts[0]!, agent.nome))
+            track(await voz.send(chat, parts[0]!, agent.nome))
             out.push(parts.shift()!)
           } catch (e) {
             logger.error(e) // servidor de voz fora, lento demais ou sem a voz: a resposta segue em texto
@@ -487,7 +494,7 @@ export function makeAgentRunner(d: Deps) {
 
   function schedule(chat: string): void {
     clearTimeout(timers.get(chat))
-    timers.set(chat, setTimeout(() => void reply(chat), d.debounceMs))
+    timers.set(chat, setTimeout(() => void reply(chat), current(d.debounceMs)))
   }
 
   async function reply(chat: string): Promise<void> {
@@ -535,7 +542,8 @@ export function makeAgentRunner(d: Deps) {
       // Reação: só com os emojis que o dono usa nesta conversa, se ele tem o hábito, e nunca em duas vezes seguidas.
       const habit = !quiet && d.reactions ? d.reactions.habit([chat, alts.get(chat) ?? chat]) : undefined
       const emojis = habit && habit.vezes >= MIN_OWNER_REACTIONS && !reactedLastTurn(history) ? habit.emojis : []
-      const speaks = !quiet && d.voice ? d.voice.maxChars : 0
+      const voz = quiet ? undefined : speaking()
+      const speaks = voz?.maxChars ?? 0
       const notes = d.notes?.(agent, [chat, alts.get(chat) ?? chat])
       const raw = await d.ask(systemPrompt(agent, catalog, notes, agora(now()), emojis, speaks), history, agent)
       const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
@@ -588,7 +596,7 @@ export function makeAgentRunner(d: Deps) {
         return
       }
       // Em voz quando as instruções do dono mandaram; sem marcador, áudio recebe áudio e texto recebe texto.
-      const voice = !!speaks && (voiced.voice ?? d.voice!.wasAudio(lastId))
+      const voice = !!speaks && (voiced.voice ?? voz!.wasAudio(lastId))
       let semVoz: string | undefined
       // Só imagem ou emoji (texto vazio, ou indo como legenda) não é voz que falhou, embora `deliver` avise.
       const noVoice = (why: string): void => {
@@ -627,6 +635,7 @@ export function makeAgentRunner(d: Deps) {
     async write(chats: string[], pedido: string, nome = ''): Promise<WriteResult> {
       const known = addresses(chats.map(toJid))
       if (!known.length || known.some((c) => !INDIVIDUAL.test(c))) return { erro: 'Só dá para escrever a um contato, em conversa individual.' }
+      const allowed = allowlist()
       if (allowed.size && !known.some((c) => allowed.has(c))) return { erro: 'O contato está fora dos destinatários permitidos (WHATSAPP_ALLOWLIST).' }
       const listing = d.agents().filter((a) => a.ativo && a.contatos && a.contatos.split(',').map(toJid).some((jid) => known.includes(jid)))
       const speakers = listing.filter((a) => !a.silencioso && (!nome || a.nome === nome))
@@ -657,7 +666,7 @@ export function makeAgentRunner(d: Deps) {
         const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
         // O motor exige que a conversa termine em mensagem recebida; o que o dono pediu vai no prompt, nunca aqui.
         const order: StoredMessage = { id: 'pedido-do-dono', deMim: 0, remetente: chat, nome: null, ts: Math.floor(now() / 1000), texto: OWNER_ORDER }
-        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(agent, known), agora(now()), [], d.voice?.maxChars ?? 0) + orderPrompt(pedido), [...history, order], agent)
+        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(agent, known), agora(now()), [], speaking()?.maxChars ?? 0) + orderPrompt(pedido), [...history, order], agent)
         // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
         if (typeof raw === 'object' && raw.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
         const answer = typeof raw === 'string' ? raw : (raw?.texto ?? '')
@@ -698,8 +707,9 @@ export function makeAgentRunner(d: Deps) {
               pending.delete(id)
               answered.add(id)
             }
-        if (ts + d.pauseMs > now()) {
-          pauses.set(chat, ts + d.pauseMs)
+        const until = ts + current(d.pauseMs)
+        if (until > now()) {
+          pauses.set(chat, until)
           typingUntil.delete(chat)
           waitingSince.delete(chat)
           clearTimeout(timers.get(chat))
