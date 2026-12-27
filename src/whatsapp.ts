@@ -11,7 +11,7 @@ import { attachedVoice, attachmentContent, loadImage } from './guard.ts'
 import type { Attachment } from './agent.ts'
 import type { GroupInfo, StatusWire } from './config-chat.ts'
 import { makeAudioTranscriber, whisperTranscribe } from './transcribe.ts'
-import { nextReconnect } from './reconnect.ts'
+import { nextReconnect, type Causa } from './reconnect.ts'
 
 export type Status = 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
 
@@ -26,6 +26,8 @@ let retryTimer: NodeJS.Timeout | undefined
 let retryAt: number | undefined // quando é a próxima tentativa (ms)
 let halted: string | undefined // parado até o dono agir, com o motivo
 let downSince: number | undefined // desde quando está fora (ms)
+let connectedSince: number | undefined // desde quando está conectado (ms)
+let cause: Causa | undefined // por que a conexão fechou da última vez; some quando ela abre
 
 /** Cancela a tentativa agendada, se houver. */
 function cancelRetry(): void {
@@ -187,6 +189,8 @@ export async function connect(): Promise<void> {
       attempts = 0
       halted = undefined
       downSince = undefined
+      connectedSince = Date.now()
+      cause = undefined
       cancelRetry()
       writeFileSync(OWNER_FILE, String(process.pid)) // esta sessão é a ativa agora
       void syncContactsOnce(s)
@@ -200,8 +204,10 @@ export async function connect(): Promise<void> {
       sock = undefined
       status = 'desconectado'
       downSince ??= Date.now()
+      connectedSince = undefined
       const next = nextReconnect(code, attempts)
       lastError = next.motivo
+      cause = next.causa
       // O 440 não para: o laço de `startConnection` retoma quando nenhuma outra sessão estiver com a conexão.
       // Marcado antes dos `await` abaixo, para o laço não entrar no meio com a credencial velha.
       if ('parar' in next && paired && code !== DisconnectReason.connectionReplaced) halted = next.motivo
@@ -282,7 +288,28 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
   return open()
 }
 
-export const getState = () => ({ status, qr, lastError, account: sock?.user?.id, downSince, retryAt, halted })
+/**
+ * Por que está fora do ar, calculado na leitura. Outra sessão dona da conexão vem antes da causa guardada: ela pode
+ * ter assumido depois de uma queda, ou já estar ativa quando este servidor subiu, e o que resolve é retomar.
+ */
+const currentCause = (): Causa | undefined => {
+  if (status === 'conectado') return undefined
+  if (hasSession() && otherSessionActive()) return 'tomada'
+  return cause
+}
+
+export const getState = () => ({
+  status,
+  qr,
+  lastError,
+  account: sock?.user?.id,
+  downSince,
+  retryAt,
+  halted,
+  paired: hasSession(),
+  connectedSince,
+  cause: currentCause(),
+})
 
 // O que as tools desta sessão enviam (send_message, send_image). No chat do dono consigo mesmo isso não é o dono
 // digitando: sem esta marca, um envio aprovado para o próprio número seria lido como comando do chat de

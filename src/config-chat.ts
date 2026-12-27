@@ -11,6 +11,7 @@ import { explainEngineError } from './errors.ts'
 import { COMO, makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
+import { writeSetting } from './settings.ts'
 import { voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
 import { mcpToolName, type Agent } from './store.ts'
@@ -588,6 +589,21 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
  */
 export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
   config.agentEnabled && store.setting('autonomousOff') !== '1'
+
+/**
+ * Liga ou pausa o modo autônomo, e devolve como ficou. Pausar nunca mexe na permissão (`agentEnabled`, uma trava).
+ * `permitir`: quem chama pode ligar também a permissão (o painel pode; tool, nunca). Sem ela e sem `permitir`,
+ * ligar não muda nada.
+ */
+export function setAutonomous(
+  store: Pick<AgentStore, 'agents'> & Parameters<typeof writeSetting>[0],
+  ligado: boolean,
+  permitir: boolean,
+): { modoAutonomo: boolean; permitido: boolean; ativos: number } {
+  if (ligado && permitir && !config.agentEnabled) writeSetting(store, 'agentEnabled', 'on')
+  if (!ligado || config.agentEnabled) store.setSetting('autonomousOff', ligado ? '' : '1')
+  return { modoAutonomo: autonomousOn(store), permitido: config.agentEnabled, ativos: store.agents().filter((a) => a.ativo).length }
+}
 
 /** Teto de endereços no escopo de um aviso (um contato pode ocupar dois: número e LID). */
 const MAX_SCOPE_CHATS = 20

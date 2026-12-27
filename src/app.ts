@@ -11,7 +11,7 @@ import { claudeReply, makeAgentRunner } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
-import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
+import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, setAutonomous, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { hideAccessCode, innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
@@ -94,6 +94,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     },
     state: getState,
     summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.unreadChats().length }),
+    autonomo: (ligado) => setAutonomous(store, ligado, true),
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
