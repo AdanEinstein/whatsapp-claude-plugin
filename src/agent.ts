@@ -57,6 +57,8 @@ export type WriteResult =
       pausadaAte?: number
       /** O envio parou no meio por este motivo: o que está em `mensagens` saiu, o resto não. */
       incompleto?: string
+      /** Era para ir em áudio e foi por escrito, por este motivo. */
+      semVoz?: string
     }
   | { erro: string }
 
@@ -378,7 +380,13 @@ export function makeAgentRunner(d: Deps) {
     chat: string,
     agent: Agent,
     text: string,
-    { image, emoji, lastId, voice }: { image?: string; emoji?: string; lastId?: string; voice?: boolean } = {},
+    {
+      image,
+      emoji,
+      lastId,
+      voice,
+      noVoice,
+    }: { image?: string; emoji?: string; lastId?: string; voice?: boolean; /** Era voz e foi texto: o motivo. */ noVoice?: (why: string) => void } = {},
     out: string[] = [],
   ): Promise<string[]> {
     const parts = splitParts(text.slice(0, MAX_REPLY_CHARS))
@@ -405,13 +413,16 @@ export function makeAgentRunner(d: Deps) {
         }
       }
       // ponytail: voz só em resposta de uma mensagem; sintetizar por parte se alguém pedir.
-      if (voice && parts.length === 1 && d.voice && parts[0]!.length <= d.voice.maxChars) {
-        try {
-          track(await d.voice.send(chat, parts[0]!, agent.nome))
-          out.push(parts.shift()!)
-        } catch (e) {
-          logger.error(e) // servidor de voz fora, lento demais ou sem a voz: a resposta segue em texto
-        }
+      if (voice && d.voice) {
+        if (parts.length !== 1 || parts[0]!.length > d.voice.maxChars) noVoice?.(`a mensagem passou de ${d.voice.maxChars} caracteres`)
+        else
+          try {
+            track(await d.voice.send(chat, parts[0]!, agent.nome))
+            out.push(parts.shift()!)
+          } catch (e) {
+            logger.error(e) // servidor de voz fora, lento demais ou sem a voz: a resposta segue em texto
+            noVoice?.(e instanceof Error ? e.message : String(e))
+          }
       }
       // O primeiro envio já foi contado. O saldo dos envios a mais é reservado aqui, de uma vez e sem `await` no meio:
       // duas conversas respondendo ao mesmo tempo não contam o mesmo saldo. Sem saldo para todos, o resto vai junto
@@ -556,9 +567,10 @@ export function makeAgentRunner(d: Deps) {
       perDay()
       busy.add(chat) // a resposta a uma mensagem que chegar agora espera este envio
       const mensagens: string[] = []
-      const done = (incompleto?: string): WriteResult => {
+      let semVoz: string | undefined
+      const done =(incompleto?: string): WriteResult => {
         const until = Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat))
-        return { agente: agent.nome, chat, mensagens, ...(until > now() ? { pausadaAte: until } : {}), ...(incompleto ? { incompleto } : {}) }
+        return { agente: agent.nome, chat, mensagens, ...(until > now() ? { pausadaAte: until } : {}), ...(incompleto ? { incompleto } : {}), ...(semVoz ? { semVoz } : {}) }
       }
       try {
         const { history, markSeen } = reading(chat)
@@ -574,7 +586,7 @@ export function makeAgentRunner(d: Deps) {
         if (!text && !image) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
         markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
         // Não há áudio a responder: só vai em voz se o dono pediu (no pedido ou nas instruções do agente).
-        await deliver(chat, agent, text, { image, voice: voiced.voice === true }, mensagens)
+        await deliver(chat, agent, text, { image, voice: voiced.voice === true, noVoice: (why) => (semVoz = why) }, mensagens)
         return mensagens.length ? done() : { erro: `O envio do agente "${agent.nome}" falhou; veja o log do servidor.` }
       } catch (e) {
         logger.error(e)

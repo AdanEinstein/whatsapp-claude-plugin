@@ -476,8 +476,9 @@ export async function sendViaAgent(
       ? ` Essa conversa está em pausa até ${until}, porque o dono escreveu nela: se o contato responder antes disso, o agente não responde.`
       : ''
     const partial = sent.incompleto ? ` O envio parou no meio (${sent.incompleto}): só saiu o que o servidor mostra.` : ''
+    const written = sent.semVoz ? ` Era para ir em áudio, mas foi por escrito: ${sent.semVoz}.` : ''
     return {
-      dizer: `O agente "${sent.agente}" escreveu a ${to.rotulo} e a mensagem saiu.${partial}${pause}`,
+      dizer: `O agente "${sent.agente}" escreveu a ${to.rotulo} e a mensagem saiu.${written}${partial}${pause}`,
       mostrar: `Texto enviado a ${to.rotulo}:\n${sent.mensagens.join('\n')}`,
     }
   } catch (e) {

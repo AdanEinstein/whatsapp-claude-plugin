@@ -37,6 +37,38 @@ export function toVoiceNote(audio: Buffer): Promise<Buffer> {
   })
 }
 
+// O comando de terminal do VoiceStudio sobe o app sem janela e só volta com o servidor pronto.
+const START_TIMEOUT_MS = 180_000
+const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/
+const runCli = (command: string): Promise<void> =>
+  new Promise((resolve, reject) =>
+    execFile(command, ['voices', 'list', '--json'], { timeout: START_TIMEOUT_MS }, (error, _out, stderr) =>
+      error ? reject(new Error(`Não consegui ligar o VoiceStudio (${command}): ${(String(stderr) || error.message).trim().slice(0, 200)}`)) : resolve(),
+    ),
+  )
+
+let starting: Promise<void> | undefined
+/**
+ * Liga o VoiceStudio desta máquina quando ele está fechado, para o dono não ter de abri-lo: qualquer comando
+ * do `voicestudio` que mexe em vozes sobe o app em segundo plano, sem janela, e o app se desliga sozinho depois
+ * de 10 minutos parado. Só vale para servidor nesta máquina; em outra, ou com WHATSAPP_TTS_START=0, não faz nada.
+ * Não ligou: rejeita com o motivo, e a resposta vai em texto.
+ */
+export function ensureSpeechServer(run: (command: string) => Promise<void> = runCli): Promise<void> {
+  return (starting ??= (async () => {
+    if (!config.ttsStart || !LOCAL.test(new URL(config.ttsUrl).hostname)) return
+    try {
+      // Qualquer resposta conta, até recusa por chave: o servidor está de pé.
+      await fetch(new URL('/v1/audio/voices', config.ttsUrl), { headers: auth(), signal: AbortSignal.timeout(3000) })
+      return
+    } catch {
+      // fechado (ou ocupado demais para responder: aí o comando abaixo só lista as vozes e volta)
+    }
+    logger.warn('servidor de voz fechado: ligando o VoiceStudio em segundo plano')
+    await run(config.ttsStart)
+  })().finally(() => (starting = undefined)))
+}
+
 /** Onde fica guardado o id que o servidor de fala deu à voz importada (o store, em produção). */
 export type VoiceMemory = { get: () => string | undefined; set: (value: string) => void }
 
@@ -101,6 +133,10 @@ export async function synthesize(text: string, voice: string = config.ttsVoice):
       ...(config.ttsModel && { model: config.ttsModel }),
     }),
     signal: AbortSignal.timeout(config.ttsTimeoutSeconds * 1000),
+  }).catch((e: unknown) => {
+    // O motivo vai ao dono: "operation was aborted" não diz nada a ele.
+    if (e instanceof Error && e.name === 'TimeoutError') throw new Error(`O servidor de voz não terminou a gravação em ${config.ttsTimeoutSeconds} s`)
+    throw e
   })
   if (!res.ok) throw new Error(`Servidor de voz respondeu ${res.status}: ${await body(res)}`)
   return toVoiceNote(Buffer.from(await res.arrayBuffer()))

@@ -59,6 +59,11 @@ export const config = {
    * `.ovsvoice` exportado do VoiceStudio, que é importado lá no primeiro uso. Vazio = só texto.
    */
   ttsVoice: (env.WHATSAPP_TTS_VOICE ?? '').trim(),
+  /**
+   * Comando de terminal do VoiceStudio, usado para ligá-lo sozinho quando o servidor de voz desta máquina está
+   * fechado. `0` = nunca ligar.
+   */
+  ttsStart: env.WHATSAPP_TTS_START === '0' ? '' : env.WHATSAPP_TTS_START || 'voicestudio',
   ttsApiKey: env.WHATSAPP_TTS_API_KEY ?? '',
   ttsModel: env.WHATSAPP_TTS_MODEL ?? '',
   ttsLang: env.WHATSAPP_TTS_LANG || 'pt',

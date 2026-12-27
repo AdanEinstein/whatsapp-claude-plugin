@@ -14,7 +14,7 @@ import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRule
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
-import { isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
+import { ensureSpeechServer, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -2175,4 +2175,44 @@ test('voz: arquivo .ovsvoice é importado no servidor de fala uma vez, e reimpor
   Object.assign(config, { ttsVoice: 'Minha Voz' })
   assert.equal(await voiceId(), 'Minha Voz', 'nome de voz passa direto, sem falar com o servidor')
   assert.equal(imports.length, 4)
+})
+
+test('voz: VoiceStudio desta máquina fechado é ligado sozinho; aberto, em outra máquina ou com o início desligado, não', async (t) => {
+  Object.assign(config, { ttsUrl: 'http://127.0.0.1:3900', ttsStart: 'voicestudio' })
+  t.after(() => Object.assign(config, { ttsUrl: '', ttsStart: '' }))
+  let up = false
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!up) throw new TypeError('fetch failed')
+    return new Response('{}', { status: 401 }) // recusa por chave também é servidor de pé
+  })
+  const started: string[] = []
+  const run = async (command: string) => void started.push(command)
+  await Promise.all([ensureSpeechServer(run), ensureSpeechServer(run)])
+  assert.deepEqual(started, ['voicestudio'], 'duas respostas ao mesmo tempo ligam uma vez só')
+  up = true
+  await ensureSpeechServer(run)
+  assert.equal(started.length, 1, 'já aberto: não mexe')
+  up = false
+  Object.assign(config, { ttsUrl: 'http://minha-gpu:3900' })
+  await ensureSpeechServer(run)
+  Object.assign(config, { ttsUrl: 'http://127.0.0.1:3900', ttsStart: '' })
+  await ensureSpeechServer(run)
+  assert.equal(started.length, 1, 'servidor em outra máquina ou WHATSAPP_TTS_START=0: não liga nada')
+  Object.assign(config, { ttsStart: 'voicestudio' })
+  await assert.rejects(ensureSpeechServer(async () => Promise.reject(new Error('Não consegui ligar o VoiceStudio'))), /Não consegui ligar/)
+})
+
+test('voz: envio a pedido do dono que era para ir em áudio e foi por escrito conta o motivo ao dono', async (t) => {
+  const h = harness(
+    t,
+    { ask: async () => 'Oi João, seu pedido chegou.\n[voz]', voice: { wasAudio: () => false, send: async () => Promise.reject(new Error('Servidor de voz respondeu 500')), maxChars: 500 }, perChatHour: 5 },
+    DE_JOAO,
+  )
+  assert.deepEqual(await h.runner.write([JOAO], 'mande um áudio avisando que o pedido chegou'), {
+    agente: 'vendas',
+    chat: JOAO,
+    mensagens: ['Oi João, seu pedido chegou.'],
+    semVoz: 'Servidor de voz respondeu 500',
+  })
+  assert.deepEqual(h.sent, [{ chat: JOAO, text: 'Oi João, seu pedido chegou.' }])
 })

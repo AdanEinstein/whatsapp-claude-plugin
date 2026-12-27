@@ -637,8 +637,9 @@ recebe o áudio e o envia como mensagem de voz. Sem voz configurada, tudo segue 
    Deixe marcado "Include voice clip", para a voz sair fiel.
 2. Diga ao plugin onde está o arquivo:
    - **Plugin local**: na configuração do plugin, campo **Voz para responder em áudio**, escreva o
-     caminho do arquivo (ex. `~/vozes/Minha Voz.ovsvoice`). Deixe o VoiceStudio aberto: o plugin
-     fala com ele em `http://127.0.0.1:3900`.
+     caminho do arquivo (ex. `~/vozes/Minha Voz.ovsvoice`). O plugin fala com o VoiceStudio em
+     `http://127.0.0.1:3900` e, se ele estiver fechado, liga-o sozinho em segundo plano, sem
+     janela (pelo comando `voicestudio`); parado por 10 minutos, o VoiceStudio se fecha de novo.
    - **Docker**: veja [abaixo](#voz-no-docker).
 3. Reinicie. Na primeira resposta em áudio o servidor importa o arquivo no VoiceStudio sozinho e
    guarda qual voz é. Se você exportar a voz de novo, ou apagá-la no VoiceStudio, ele importa outra vez.
@@ -663,14 +664,16 @@ no mesmo campo.
 Com placa de vídeo a fala sai em segundos. Só na CPU funciona igual, mais devagar: pode levar
 minutos por resposta, e o contato vê "digitando" enquanto isso. Passou de
 `WHATSAPP_TTS_TIMEOUT_SECONDS` (5 minutos), a resposta sai em texto; numa CPU lenta, aumente (o
-VoiceStudio desiste por conta própria aos 10 minutos). Servidor de voz fechado, sem a voz ou com
-erro: a resposta também sai em texto, nunca fica sem resposta.
+VoiceStudio desiste por conta própria aos 10 minutos). Servidor de voz que não ligou, sem a voz ou
+com erro: a resposta também sai em texto, nunca fica sem resposta. Quando o áudio foi você quem
+pediu no chat de configuração, o assistente conta por que foi por escrito.
 
 | Variável | Padrão | Função |
 |---|---|---|
 | `WHATSAPP_TTS_VOICE` | ausente | Caminho de um arquivo `.ovsvoice` (ou do antigo `.omnivoice`), ou o nome ou id de uma voz já salva no servidor. Ausente = só texto. |
 | `WHATSAPP_TTS_URL` | `http://127.0.0.1:3900` | Endereço do servidor de voz, ex. `http://minha-gpu:3900`. |
 | `WHATSAPP_TTS_API_KEY` | ausente | Chave do servidor (`OMNIVOICE_API_KEY` no VoiceStudio), enviada como `Authorization: Bearer`. Na mesma máquina não precisa; em outra máquina ou no Docker, sim. |
+| `WHATSAPP_TTS_START` | `voicestudio` | Comando de terminal do VoiceStudio, usado para ligá-lo quando o servidor de voz desta máquina está fechado. Fora do `PATH`? Ponha o caminho completo. `0` = nunca ligar. Não vale para servidor em outra máquina. |
 | `WHATSAPP_TTS_MODEL` | ausente | Motor de fala, se o servidor tiver mais de um. |
 | `WHATSAPP_TTS_LANG` | `pt` | Idioma da fala. |
 | `WHATSAPP_TTS_TIMEOUT_SECONDS` | `300` | Passou disso, a resposta vai em texto. |
