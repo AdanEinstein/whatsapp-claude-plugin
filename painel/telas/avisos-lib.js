@@ -135,17 +135,22 @@ export const igual = (a, b) => {
 }
 
 /**
- * O aviso editado, quando ele mudou em outro lugar nesse meio-tempo: o que o dono não tocou fica como está lá, para uma
- * edição de texto não desfazer um escopo restringido por fora. `conflito`: os dois mexeram no mesmo campo, de jeitos diferentes.
+ * O que gravar quando o servidor tem uma versão diferente da que está na tela, campo por campo. Um aviso não pode valer para
+ * mais gente do que o dono viu, então o que veio de fora só perde para o que ele mudou de propósito.
+ * `versoes`: as que saíram desta tela, a aberta e as enviadas. Um pedido sem resposta pode ter valido ou não, e por isso
+ * todas contam: o servidor estar numa delas não é mudança de fora.
+ * `conflito`: os dois mexeram no mesmo campo, de jeitos diferentes; o item leva o do dono, e quem chama pergunta antes.
  */
-export function mesclar(original, meu, atual) {
-  const mesmo = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-  const item = { ...meu }
+export function mesclar(versoes, meu, atual) {
   let conflito = false
-  for (const campo of ['texto', 'expira', 'para']) {
-    if (mesmo(meu[campo], original[campo])) item[campo] = atual[campo]
-    else if (!mesmo(atual[campo], original[campo]) && !mesmo(atual[campo], meu[campo])) conflito = true
+  const escolher = (ler) => {
+    const [m, a, ...bases] = [meu, atual, ...versoes].map((v) => JSON.stringify(ler(v)))
+    if (m === a || bases.includes(a)) return ler(meu)
+    if (bases.length && bases.every((b) => b === m)) return ler(atual)
+    conflito = true
+    return ler(meu)
   }
+  const item = { ...meu, texto: escolher((v) => v.texto), expira: escolher((v) => v.expira), para: { agentes: escolher((v) => v.para.agentes), contatos: escolher((v) => v.para.contatos) } }
   return { item, conflito }
 }
 

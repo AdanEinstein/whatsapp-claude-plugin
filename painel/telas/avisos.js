@@ -12,12 +12,17 @@ const MOSTRAR = 8 // contatos achados de uma vez
 // Sobrevivem à saída da tela: um toque em "Início" por engano não pode custar o que o dono escreveu.
 const conhecidos = new Map() // endereço → contato da agenda
 let pendentes = {} // { novo, edicao: { aviso, rascunho } }
+let fila = Promise.resolve() // uma gravação por vez, também entre uma visita e outra
+let formularios = 0
+const VAZIO = { texto: '', expira: '', para: { agentes: [], contatos: [] } }
 
 const trocarTexto = (no, texto) => no.textContent === texto || (no.textContent = texto) // reescrever igual desfaz a seleção do dono
-/** Põe o recado e garante que ele esteja à vista. */
+/** O dono ainda está em `no`? Quem já foi mexer em outro lugar não é puxado de volta quando a gravação termina. */
+const estaEm = (no) => document.activeElement === document.body || no.contains(document.activeElement)
+/** Põe o recado e o deixa à vista. */
 function dizer(resposta, tom, oQue) {
   resposta[tom](oQue)
-  resposta.no.scrollIntoView({ block: 'nearest' })
+  if (estaEm(resposta.no.closest('li, form') ?? resposta.no)) resposta.no.scrollIntoView({ block: 'nearest' })
 }
 // Com data de verdade, como a ajuda do campo pede.
 const EXEMPLOS = [
@@ -129,7 +134,7 @@ export const tela = {
     let relogio = { agora: estado.agora, em: Date.now() }
     let outroFuso = !mesmoRelogio(estado.agora, new Date(relogio.em))
     let fechada = false
-    let fila = Promise.resolve()
+    let desenhada = false
     let editando // a linha com o formulário aberto
     let naoCarregou = false
     let lidaEm = 0
@@ -194,11 +199,13 @@ export const tela = {
     /** `aviso`: o que está sendo editado; sem ele, o formulário guarda um novo. `antes`: o rascunho de uma visita anterior. */
     function formulario({ aviso, antes, aoSalvar, aoCancelar }) {
       const comeco = antes ?? (aviso ? { ...aviso, agentes: aviso.para.agentes, contatos: aviso.para.contatos, soAgentes: aviso.para.agentes.length > 0, soContatos: aviso.para.contatos.length > 0 } : { texto: '', expira: '', agentes: [], contatos: [], id: novoId() })
-      let original = aviso
+      // As versões que saíram desta tela: a aberta e as enviadas. A lista vai junto com o rascunho para a próxima visita.
+      const versoes = antes?.versoes ?? (aviso ? [aviso] : [])
+      let saiu = false // o dono já soube que o aviso em edição foi tirado por fora
       let visto // a versão de fora que o dono já soube que vai substituir
       let { id, contatos, agentes: marcados } = comeco
       let atalho = comeco.expira ? undefined : 'nunca'
-      const grupo = `escopo-${id}`
+      const grupo = `escopo-${++formularios}`
 
       // Texto
       const texto = campo({
@@ -373,7 +380,7 @@ export const tela = {
       })
       const mudou = () => {
         const r = rascunho()
-        return r.incompleta || !igual(montar(r, id), original ?? { texto: '', expira: '', para: { agentes: [], contatos: [] } })
+        return r.incompleta || [aviso ?? VAZIO, ...versoes].some((v) => !igual(montar(r, id), v))
       }
       /** Mostra os erros junto dos campos e leva o foco ao primeiro. Devolve se havia algum. */
       function mostrarErros(erros) {
@@ -397,19 +404,23 @@ export const tela = {
       function mudar(lista, item) {
         const atual = lista.find((a) => a.id === id)
         if (atual && igual(atual, item)) return // já está lá: a resposta de antes se perdeu, ou nada mudou
-        if (original && !atual) {
-          original = undefined
+        if (aviso && !atual && !saiu) {
+          saiu = true
+          versoes.length = 0
           throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardar como novo, toque em Salvar outra vez.')
         }
-        if (original && !igual(atual, original)) {
-          const { item: juntos, conflito } = mesclar(original, item, atual)
+        if (atual) {
+          const { item: juntos, conflito } = mesclar(versoes, item, atual)
           if (conflito && !(visto && igual(visto, atual))) {
             visto = atual
-            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você editava. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar pelo que você mudou aqui, toque em Salvar outra vez.`)
+            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você escrevia. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar pelo que você mudou aqui, toque em ${aviso ? 'Salvar' : 'Guardar'} outra vez.`)
           }
+          // O que veio de fora passa a aparecer aqui: se este pedido ficar sem resposta, repetir não pode desfazê-lo.
+          if (!igual(juntos, item)) preencher({ ...juntos, agentes: juntos.para.agentes, contatos: juntos.para.contatos, soAgentes: juntos.para.agentes.length > 0, soContatos: juntos.para.contatos.length > 0 })
           item = juntos
         }
         if (!atual && lista.length >= MAX_AVISOS) throw new ErroDaApi(409, `Já há ${MAX_AVISOS} avisos guardados. Tire um da lista e tente de novo: o que você escreveu continua aqui.`)
+        versoes.push(item)
         return atual ? lista.map((a) => (a === atual ? item : a)) : [...lista, item]
       }
       async function guardar() {
@@ -447,6 +458,7 @@ export const tela = {
       }
       function limpar() {
         id = novoId()
+        versoes.length = 0
         preencher({ texto: '', expira: '', agentes: [], contatos: [] })
         paraQuem.open = false
       }
@@ -512,10 +524,8 @@ export const tela = {
         texto: texto.controle,
         mudou,
         /** O rascunho para a próxima visita, com o `id`: se o pedido que saiu valeu, ele não é guardado duas vezes. */
-        exportar: () => ({ ...rascunho(), id }),
+        exportar: () => ({ ...rascunho(), id, versoes }),
         preencher,
-        /** O aviso em edição; some se ele foi tirado por fora, e aí o rascunho é de um aviso novo. */
-        original: () => original,
         /** O relógio ou a agenda mudaram: refaz o que é dito, sem tocar no que o dono digitou. */
         conferir() {
           dizerValidade()
@@ -549,7 +559,8 @@ export const tela = {
       const acoes = el('div', { className: 'aviso-acoes' }, editar, tirar)
       const miolo = el('div', { className: 'aviso-miolo' }, texto, el('p', { className: 'nota aviso-dados' }, ate, quem), acoes)
       const no = el('li', { className: 'aviso' }, miolo, lugar, resposta.no)
-      const esta = { no, resposta, editar, pintar: pintarLinha, fechar, abrirEdicao }
+      const esta = { no, resposta, editar, pintar: pintarLinha, fechar, abrirEdicao, aberto: () => emEdicao }
+      let emEdicao // o aviso como estava quando a edição abriu
       let atual = aviso
 
       function pintarLinha(novo) {
@@ -576,19 +587,20 @@ export const tela = {
         }
         editando?.fechar()
         limparRecados()
+        emEdicao = antes?.aviso ?? atual
         esta.formulario = formulario({
-          aviso: antes?.aviso ?? atual,
+          aviso: emEdicao,
           antes: antes?.rascunho,
           aoCancelar: () => {
             fechar()
             pintar()
           },
           aoSalvar: (salvo) => {
+            const aqui = estaEm(no)
             fechar()
             pintar()
             const linha = linhas.get(salvo.id) ?? esta
-            linha.no.scrollIntoView({ block: 'nearest' })
-            linha.editar.focus({ preventScroll: true })
+            if (aqui) linha.editar.focus({ preventScroll: true })
             dizer(linha.resposta, 'certo', guardado('Salvo', salvo))
           },
         })
@@ -607,23 +619,30 @@ export const tela = {
           ocupado: 'Tirando…',
           principal: false,
           aoConfirmar: async () => {
+            let tirada = atual
             try {
-              await gravar((lista) => (lista.some((a) => a.id === atual.id) ? lista.filter((a) => a.id !== atual.id) : undefined))
+              await gravar((lista) => {
+                const daqui = lista.find((a) => a.id === atual.id)
+                if (!daqui) return
+                tirada = daqui // o que saiu de verdade: a linha pode estar velha, e o "Desfazer" traria um escopo antigo
+                return lista.filter((a) => a !== daqui)
+              })
               if (fechada) return
-              mostrarTirado(esta, atual)
+              mostrarTirado(esta, tirada)
             } catch (e) {
               if (fechada) return
-              fecharPergunta()
+              const aqui = estaEm(no)
+              fecharPergunta(aqui)
               pintar()
               dizer(resposta, 'erro', e)
             }
           },
-          aoCancelar: fecharPergunta,
+          aoCancelar: () => fecharPergunta(true),
         })
-        function fecharPergunta() {
+        function fecharPergunta(focar) {
           lugar.replaceChildren()
           acoes.hidden = false
-          tirar.focus({ preventScroll: true })
+          if (focar) tirar.focus({ preventScroll: true })
         }
         acoes.hidden = true // a pergunta tem os botões dela; editar no meio dela perderia a edição
         lugar.replaceChildren(pergunta)
@@ -635,7 +654,9 @@ export const tela = {
 
     /** No lugar do aviso tirado fica o "Desfazer", até a próxima ação: a resposta aparece onde o dono está olhando. */
     function mostrarTirado(linha, aviso) {
+      const aqui = estaEm(linha.no)
       const resposta = recado()
+      const dito = el('p', { id: `tirado-${aviso.id}` }, 'Aviso tirado.')
       const desfazer = botao('Desfazer', async () => {
         try {
           await gravar((lista) => {
@@ -644,24 +665,28 @@ export const tela = {
             return [...lista, aviso]
           })
           if (fechada) return
+          const aindaAqui = estaEm(este)
           limparRecados()
           pintar()
           const volta = linhas.get(aviso.id)
           if (!volta) return dizer(novo.resposta, 'erro', 'O prazo desse aviso acabou, e ele não voltou.')
-          volta.no.scrollIntoView({ block: 'nearest' })
-          volta.editar.focus({ preventScroll: true })
+          if (aindaAqui) volta.editar.focus({ preventScroll: true })
+          anunciar('O aviso voltou.')
           dizer(volta.resposta, 'certo', 'O aviso voltou.')
         } catch (e) {
-          if (!fechada) dizer(resposta, 'erro', e)
+          // O dono pode ter aberto outra coisa nesse meio-tempo, e este lugar ter saído da tela.
+          if (!fechada) dizer(este.isConnected ? resposta : novo.resposta, 'erro', e)
         }
       }, { ocupado: 'Desfazendo…' })
       tirado?.remove()
-      tirado = el('li', { className: 'aviso-tirado' }, resposta.no, desfazer)
-      linha.no.before(tirado)
+      desfazer.setAttribute('aria-describedby', dito.id)
+      const este = (tirado = el('li', { className: 'aviso-tirado' }, icone('certo'), dito, desfazer, resposta.no))
+      linha.no.before(este)
       pintar()
-      resposta.certo('Aviso tirado.')
+      anunciar('Aviso tirado.')
+      if (!aqui) return
       desfazer.focus({ preventScroll: true })
-      tirado.scrollIntoView({ block: 'nearest' })
+      este.scrollIntoView({ block: 'nearest' })
     }
 
     const novo = formulario({
@@ -686,9 +711,15 @@ export const tela = {
       if (!novo.mudou()) novo.preencher({ texto, expira, agentes: [], contatos: [] })
       novo.texto.focus()
     }
-    const quadroDaLista = el('section', { className: 'aviso-lista', 'aria-label': 'Avisos guardados' })
+    const quadroDaLista = el('section', { className: 'aviso-lista', 'aria-label': 'Avisos guardados' }, esqueleto(3))
     const corpo = el('div', { className: 'aviso-colunas' }, el('div', { className: 'aviso-novo' }, cheio, novo.no), quadroDaLista)
-    raiz.append(corpo)
+    // Já está na página quando o texto entra: região viva que nasce com ele não é lida.
+    const anuncio = el('p', { className: 'so-leitor', role: 'status' })
+    const anunciar = (texto) => {
+      anuncio.textContent = ''
+      setTimeout(() => (anuncio.textContent = texto), 100)
+    }
+    raiz.append(corpo, anuncio)
 
     /** Uma lâmpada por tela: com uma edição aberta, o âmbar é do botão dela. */
     const umAmbar = () => novo.enviar.classList.toggle('principal', !editando && !naoCarregou)
@@ -708,6 +739,12 @@ export const tela = {
     /** Acerta a tela com `avisos` e o relógio. A linha que está sendo editada fica, mesmo que o aviso tenha saído. */
     function pintar() {
       if (!avisos) return
+      const primeira = !desenhada
+      if (primeira) {
+        desenhada = true
+        naoCarregou = false
+        umAmbar()
+      }
       const vivos = emOrdem(avisos.filter((a) => aindaVale(a.expira, agora())))
       const ids = new Set(vivos.map((a) => a.id))
       for (const [id, linha] of linhas) {
@@ -724,10 +761,17 @@ export const tela = {
       // Só mexe no que está fora do lugar: tirar um nó da página tiraria o foco dele.
       const ordem = vivos.map((a) => linhas.get(a.id).no)
       if (editando && !ordem.includes(editando.no)) ordem.splice(Math.max(0, [...ul.children].indexOf(editando.no)), 0, editando.no)
-      ordem.forEach((no, i) => {
-        const nosLugares = [...ul.children].filter((c) => c !== tirado && !('saindo' in c.dataset))
-        if (nosLugares[i] !== no) ul.insertBefore(no, nosLugares[i] ?? null)
-      })
+      const fixa = [...ul.children].find((c) => c.contains(document.activeElement)) ?? editando?.no
+      const pular = (no) => {
+        while (no && (no === tirado || 'saindo' in no.dataset)) no = no.nextElementSibling
+        return no
+      }
+      let vez = pular(ul.firstElementChild)
+      for (const no of ordem) {
+        // Na vez da linha em uso, quem estava antes dela fora de ordem vai para depois quando chegar a sua vez.
+        if (no === vez || (no === fixa && no.parentNode === ul)) vez = pular(no.nextElementSibling)
+        else ul.insertBefore(no, vez)
+      }
       const mostrar = linhas.size ? [topoDaLista, ul] : tirado ? [ul, semNada] : [semNada]
       if (mostrar.some((no, i) => quadroDaLista.children[i] !== no) || quadroDaLista.children.length !== mostrar.length) trocar(quadroDaLista, mostrar)
       trocarTexto(contagem, `${vivos.length} de ${MAX_AVISOS}`)
@@ -737,6 +781,7 @@ export const tela = {
       novo.no.classList.toggle('aviso-fechado', fechar)
       if (perdeFoco) cheio.focus({ preventScroll: true })
       novo.conferir()
+      if (primeira) retomarEdicao()
     }
 
     // ---- Leitura ----
@@ -744,7 +789,6 @@ export const tela = {
     async function carregar() {
       const primeira = !avisos
       const antes = JSON.stringify(agentes)
-      if (primeira && !naoCarregou) quadroDaLista.replaceChildren(esqueleto(3))
       try {
         const [lida] = await Promise.all([api('/api/avisos'), lerRelogio(), lerAgentes()])
         const nomes = lerNomes(lida.avisos)
@@ -752,13 +796,10 @@ export const tela = {
         if (fechada) return
         avisos = lida.avisos
         lidaEm = Date.now()
-        naoCarregou = false
-        umAmbar()
         if (primeira) novo.acertarAtalho()
         if (JSON.stringify(agentes) !== antes) novo.agentesChegaram()
         pintar()
         novo.chegou(avisos)
-        if (primeira) retomarEdicao()
         void nomes.then(() => fechada || pintar())
       } catch (e) {
         if (fechada || !primeira) return // com a lista na tela, a casca já avisa que não há contato
@@ -767,18 +808,20 @@ export const tela = {
         trocar(quadroDaLista, falha(e, carregar))
       }
     }
-    /** A edição que ficou aberta na visita anterior volta aberta. Se o aviso já saiu, ela volta como texto novo. */
+    /** A edição que ficou aberta na visita anterior volta aberta, mesmo que o aviso já tenha saído: aí Salvar explica. */
     function retomarEdicao() {
       const { edicao } = pendentes
       pendentes = {}
       if (!edicao) return
-      const linha = edicao.aviso && linhas.get(edicao.aviso.id)
-      if (linha) {
-        linha.abrirEdicao(edicao)
-        return linha.no.scrollIntoView({ block: 'start' })
-      }
-      if (!novo.mudou()) return novo.preencher(edicao.rascunho)
-      dizer(novo.resposta, 'erro', `O aviso que você editava foi tirado ou venceu. O seu texto era: “${edicao.rascunho.texto}”`)
+      const { aviso, rascunho } = edicao
+      const noServidor = avisos.find((a) => a.id === aviso.id)
+      // A gravação que ficou a caminho valeu: não há o que retomar.
+      if (noServidor && !rascunho.incompleta && igual(noServidor, montar(rascunho, aviso.id))) return linhas.get(aviso.id)?.resposta.certo(guardado('Salvo', noServidor))
+      if (!linhas.has(aviso.id)) linhas.set(aviso.id, linhaDeAviso(aviso))
+      const linha = linhas.get(aviso.id)
+      linha.abrirEdicao(edicao)
+      pintar()
+      if (!novo.no.contains(document.activeElement)) linha.no.scrollIntoView({ block: 'start' })
     }
     /** Relê sem alarde, na mesma fila das gravações: uma leitura atrasada não desfaz o que acabou de ser gravado. */
     const reler = () => void (fila = fila.then(carregar))
@@ -793,7 +836,7 @@ export const tela = {
       fechar() {
         fechada = true
         // Antes de a lista chegar, a edição da visita anterior ainda não foi retomada: continua pendente.
-        const edicao = avisos ? editando?.formulario.mudou() && { aviso: editando.formulario.original(), rascunho: editando.formulario.exportar() } : pendentes.edicao
+        const edicao = desenhada ? editando?.formulario.mudou() && { aviso: editando.aberto(), rascunho: editando.formulario.exportar() } : pendentes.edicao
         pendentes = { novo: novo.mudou() ? novo.exportar() : undefined, edicao }
         clearInterval(conferir)
         document.removeEventListener('visibilitychange', voltou)
