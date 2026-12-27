@@ -3,7 +3,7 @@
 import { api } from '../api.js'
 import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar } from '../componentes.js'
 import { quando } from '../lib.js'
-import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
+import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, pedeArquivo, perderiaArquivo, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
 
 const VIGIA_MS = 4_000
 const LINHAS = 12 // vozes à vista antes de "Mostrar todas"
@@ -158,6 +158,13 @@ export const tela = {
       const falta = voz.pausadaAte - Date.now()
       if (falta > 0) relogioDaPausa = setTimeout(olhar, falta + 500)
     }
+    /** A pausa era por causa do arquivo da voz anterior, e a voz já é outra: a pausa perdeu o motivo. */
+    async function despausar() {
+      if (voz.pausadaAte <= Date.now() || !voz.ligada || !pedeArquivo(voz.ultimaFalha)) return
+      const este = ++pedido
+      const novo = await api('/api/voz/tentar', { metodo: 'POST', prazoMs: PRAZO.olhar }).catch(() => undefined)
+      if (novo && este === pedido && !fechada) receber(novo)
+    }
     /** Olha de novo só enquanto algo está para mudar: perguntar sempre manteria o VoiceStudio acordado à toa. */
     function vigiar(ms) {
       clearTimeout(vigia)
@@ -232,10 +239,10 @@ export const tela = {
       // Durante a pausa ela já está no alto da tela.
       const falhou = voz.ligada && voz.pausadaAte > Date.now() ? null : voz.ultimaFalha
       falhaAnterior.hidden = !falhou
-      const agora = JSON.stringify(falhou)
+      const agora = JSON.stringify([falhou, voz.pausadaAte > Date.now()])
       if (agora === falhaAntes) return
       falhaAntes = agora
-      trocar(lugarDaFalha, falhou && [el('p', { className: 'nota' }, `Foi ${quando(falhou.quando, geral.fuso)}, e aquela resposta saiu em texto. A pausa já acabou.`), detalhar(falhou)])
+      trocar(lugarDaFalha, falhou && [el('p', { className: 'nota' }, `Foi ${quando(falhou.quando, geral.fuso)}, e aquela resposta saiu em texto.${voz.pausadaAte > Date.now() ? '' : ' A pausa já acabou.'}`), detalhar(falhou)])
     }
 
     // ---- Escolher ----
@@ -298,7 +305,7 @@ export const tela = {
         return mostrarLista()
       }
       // Voz de arquivo que ainda não entrou no servidor de voz só volta com outro envio: pergunta antes.
-      if (!gravando && voz.arquivo && !voz.vozAtual) return perguntarAntes(v)
+      if (!gravando && perderiaArquivo(voz)) return perguntarAntes(v)
       querida = v
       if (!gravando) void gravarEscolha()
     }
@@ -311,7 +318,7 @@ export const tela = {
       mostrarLista() // a marca volta para a voz em uso até a resposta
       const pergunta = confirmacao({
         titulo: 'Parar de usar a voz do arquivo?',
-        texto: 'Ela ainda não entrou no servidor de voz. Para usá-la de novo, você vai precisar enviar o arquivo outra vez.',
+        texto: 'O servidor de voz não tem essa voz agora. Para usá-la de novo, você vai precisar enviar o arquivo outra vez.',
         confirmar: 'Parar de usar',
         ocupado: 'Salvando…',
         principal: false,
@@ -353,11 +360,14 @@ export const tela = {
         mostrarLista()
         return olhar() // só a resposta pode ter se perdido: vale o que o servidor disser agora
       }
-      if (esta.id) guardarNome(esta)
+      const conhecida = voz.vozes?.some((v) => v.id === esta.id) // sem a lista, o nome da linha pode ser só um rótulo
+      if (conhecida) guardarNome(esta)
       if (este === pedido) receber(novo)
-      else void olhar()
+      else await olhar()
+      await despausar()
       marcar(esta.id, 'Salvo')
-      if (esta.id) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com "${esta.nome}".`)
+      if (conhecida) respostaDaEscolha.certo(`Salvo. A próxima resposta em áudio sai com "${esta.nome}".`)
+      else if (esta.id) respostaDaEscolha.certo('Salvo. A voz de antes voltou a valer.')
       else respostaDaEscolha.certo('Salvo. As respostas saem só em texto.')
     }
 
@@ -395,6 +405,7 @@ export const tela = {
       if (fechada) return
       primeira = undefined // a voz nova vai para a frente da lista
       const leu = await carregar().then(() => true, () => false)
+      if (!erro) await despausar()
       dito.textContent = ''
       enviando = false
       ocupada--
@@ -517,7 +528,7 @@ export const tela = {
         endereco.erro('')
         chave.erro('')
         respostaDoServidor.limpar()
-        const { mudancas, campo: errado, erro } = mudancasDoServidor({ atual: url, padrao, digitado: endereco.controle.value, chave: chave.controle.value, apagarChave: apagar.checked, temChave, arquivo: voz.arquivo })
+        const { mudancas, campo: errado, erro } = mudancasDoServidor({ atual: url, urlPadrao, padrao, digitado: endereco.controle.value, chave: chave.controle.value, apagarChave: apagar.checked, temChave, arquivo: voz.arquivo })
         if (erro) {
           const onde = errado === 'chave' ? chave : endereco
           onde.erro(erro)

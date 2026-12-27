@@ -10,6 +10,9 @@ export const ehLocal = (endereco) => /^(127\.0\.0\.1|localhost|\[::1\])$/.test(U
 /** A voz em uso, procurada na lista pelo id e depois pelo nome: o servidor guarda um ou outro. */
 export const vozEmUso = (vozes, atual) => (atual ? (vozes?.find((v) => v.id === atual) ?? vozes?.find((v) => v.nome === atual)) : undefined)
 
+/** Deixar a voz em uso perde um arquivo? Ele está em uso, e o servidor de voz não tem essa voz para escolher de novo. */
+export const perderiaArquivo = ({ arquivo, vozAtual, vozes }) => !!arquivo && (!vozAtual || (!!vozes && !vozEmUso(vozes, vozAtual)))
+
 /** 72 vira "1:12". */
 export const cronometro = (segundos) => `${Math.floor(segundos / 60)}:${String(Math.floor(segundos % 60)).padStart(2, '0')}`
 
@@ -21,7 +24,7 @@ export function fimDaPausa(ms, fuso, agora = new Date()) {
 }
 
 /** A falha só se resolve com outro arquivo de voz? Tentar de novo com o mesmo falharia igual. */
-const pedeArquivo = (falha) => /clone_ref_too_long|recusou o arquivo de voz/.test(falha?.erro ?? '')
+export const pedeArquivo = (falha) => /clone_ref_too_long|recusou o arquivo de voz/.test(falha?.erro ?? '')
 
 /**
  * A situação da voz: o que dizer e qual é a única ação em âmbar ("tentar", "amostra", "enviar", "outro" arquivo, "endereco" ou nenhuma).
@@ -94,10 +97,10 @@ const origem = (endereco) => {
 }
 /**
  * O que gravar a partir do formulário do servidor de voz. `atual`: o endereço como a tela o recebeu, e `padrao` se é
- * o de fábrica. Só entra o que o dono mudou: o endereço chega sem usuário e senha, e reenviá-lo os apagaria.
+ * o de fábrica (`urlPadrao`). Só entra o que o dono mudou: o endereço chega sem usuário e senha, e reenviá-lo os apagaria.
  * Devolve `{ mudancas }` ou `{ campo, erro }`.
  */
-export function mudancasDoServidor({ atual, padrao, digitado, chave, apagarChave, temChave, arquivo }) {
+export function mudancasDoServidor({ atual, urlPadrao, padrao, digitado, chave, apagarChave, temChave, arquivo }) {
   const mudancas = {}
   const texto = digitado.trim()
   if (texto !== (padrao ? '' : atual)) {
@@ -111,7 +114,7 @@ export function mudancasDoServidor({ atual, padrao, digitado, chave, apagarChave
   }
   if (chave.trim()) mudancas.ttsApiKey = chave.trim()
   else if (apagarChave) mudancas.ttsApiKey = ''
-  const outro = mudancas.ttsUrl !== undefined && origem(mudancas.ttsUrl) !== origem(atual)
+  const outro = mudancas.ttsUrl !== undefined && origem(mudancas.ttsUrl || urlPadrao) !== origem(atual)
   if (outro && arquivo) return { campo: 'endereco', erro: 'A voz em uso veio de um arquivo, que iria para o servidor novo. Antes, escolha outra voz na lista ou "Nenhuma". Depois da troca, envie o arquivo de novo.' }
   if (outro && temChave && mudancas.ttsApiKey === undefined) return { campo: 'chave', erro: 'A chave guardada é do servidor atual. Digite a do servidor novo ou marque "Apagar a chave guardada".' }
   return { mudancas }

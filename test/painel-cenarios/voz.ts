@@ -129,7 +129,7 @@ export const cenarios: Cenarios = {
   },
   'voz-pausa': (m) => {
     usar(m)
-    Object.assign(falso(m), { pausadaAte: Date.now() + 8 * MINUTO, ultimaFalha: { quando: ha(2), erro: CLONE_LONGO }, erroNoEnvio: CLONE_LONGO })
+    Object.assign(falso(m), { pausadaAte: Date.now() + 8 * MINUTO, ultimaFalha: { quando: ha(2), erro: CLONE_LONGO } })
   },
   'voz-falha-tempo': (m) => {
     usar(m)
@@ -165,6 +165,11 @@ export const cenarios: Cenarios = {
   'voz-arquivo': (m) => {
     usar(m, 'voz-de-exemplo.ovsvoice')
     falso(m).alcancavel = false
+  },
+  // A voz do arquivo em uso foi apagada no servidor de voz.
+  'voz-arquivo-sumido': (m) => {
+    usar(m, 'voz-de-exemplo.ovsvoice')
+    falso(m).idDoArquivo = 'f00'
   },
   'voz-envio-recusado': (m) => {
     usar(m)

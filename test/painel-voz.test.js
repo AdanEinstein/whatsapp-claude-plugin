@@ -1,7 +1,7 @@
 // A lógica pura da tela de Voz.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cronometro, ehLocal, explicarFalha, fimDaPausa, linhasDeVoz, mudancasDoServidor, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from '../painel/telas/voz-lib.js'
+import { cronometro, ehLocal, explicarFalha, fimDaPausa, linhasDeVoz, mudancasDoServidor, pedeArquivo, perderiaArquivo, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from '../painel/telas/voz-lib.js'
 
 const fuso = 'America/Sao_Paulo'
 const agora = new Date('2026-12-27T17:10:00Z') // 14:10
@@ -104,10 +104,24 @@ test('servidor de voz: outro servidor não recebe a chave nem o arquivo de voz d
   assert.deepEqual(mudancasDoServidor({ ...base, chave: 'k' }).mudancas, { ttsUrl: 'http://192.0.2.99:3900', ttsApiKey: 'k' })
   assert.deepEqual(mudancasDoServidor({ ...base, apagarChave: true }).mudancas, { ttsUrl: 'http://192.0.2.99:3900', ttsApiKey: '' })
   assert.equal(mudancasDoServidor({ ...base, digitado: `${REMOTO}/v2` }).campo, undefined, 'mesma máquina e porta: a chave é a mesma')
+  assert.deepEqual(mudancasDoServidor({ ...base, atual: `${LOCAL}/v2`, urlPadrao: LOCAL, digitado: '' }).mudancas, { ttsUrl: '' }, 'o padrão é o mesmo servidor')
+  assert.equal(mudancasDoServidor({ ...base, urlPadrao: LOCAL, digitado: '' }).campo, 'chave', 'o padrão é outro servidor')
   assert.match(mudancasDoServidor({ ...base, chave: 'k', arquivo: 'x.ovsvoice' }).erro, /arquivo/)
 })
 
 test('voz: endereço local e cronômetro', () => {
   assert.deepEqual([LOCAL, 'http://localhost:3900', 'http://[::1]:3900', REMOTO, 'lixo'].map(ehLocal), [true, true, true, false, false])
   assert.deepEqual([0, 9.7, 72, 3601].map(cronometro), ['0:00', '0:09', '1:12', '60:01'])
+})
+
+test('voz: só avisa que o arquivo se perde quando não dá para escolhê-lo de novo', () => {
+  const casos = [
+    [{ arquivo: null, vozAtual: 'a1', vozes }, false],
+    [{ arquivo: 'x.ovsvoice', vozAtual: '', vozes: null }, true],
+    [{ arquivo: 'x.ovsvoice', vozAtual: 'a1', vozes }, false],
+    [{ arquivo: 'x.ovsvoice', vozAtual: 'a1', vozes: null }, false],
+    [{ arquivo: 'x.ovsvoice', vozAtual: 'sumiu', vozes }, true],
+  ]
+  for (const [dados, perde] of casos) assert.equal(perderiaArquivo(dados), perde, JSON.stringify(dados))
+  assert.deepEqual([{ erro: 'x clone_ref_too_long' }, { erro: 'fetch failed' }, null].map(pedeArquivo), [true, false, false])
 })
