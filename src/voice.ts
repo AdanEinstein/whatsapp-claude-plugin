@@ -10,11 +10,12 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
+import { ehArquivoDeVoz } from './settings.ts'
 
 /** Há voz configurada? Sem ela, tudo segue em texto. */
 export const voiceOn = (): boolean => !!config.ttsVoice
 /** A voz configurada é um arquivo de voz do VoiceStudio (`.ovsvoice`, ou o antigo `.omnivoice`), e não um nome? */
-export const isVoiceFile = (voice: string = config.ttsVoice): boolean => /\.(ovsvoice|omnivoice)$/i.test(voice)
+export const isVoiceFile = (voice: string = config.ttsVoice): boolean => ehArquivoDeVoz(voice)
 /** O caminho do arquivo de voz, com `~/` resolvido: é assim que se costuma escrever na configuração do plugin. */
 export const voiceFilePath = (voice: string = config.ttsVoice): string => (/^~[\\/]/.test(voice) ? join(homedir(), voice.slice(2)) : voice)
 

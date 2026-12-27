@@ -19,8 +19,13 @@ export type Setting<T> = {
   segredo?: boolean
   /** Trava: nenhuma tool MCP muda. Só painel, ambiente, comando e o chat do dono com confirmação. */
   trava?: boolean
+  /** Este valor é um caminho de arquivo? Caminho não muda nem aparece pelo painel: só ambiente e comando. */
+  caminho?: (valor: string) => boolean
   rotulo: string
 }
+
+/** Voz que é um arquivo exportado do VoiceStudio (`.ovsvoice`, ou o antigo `.omnivoice`), e não um nome. */
+export const ehArquivoDeVoz = (valor: string): boolean => /\.(ovsvoice|omnivoice)$/i.test(valor)
 
 type Marcas = { segredo?: boolean; trava?: boolean }
 
@@ -105,7 +110,7 @@ export const SETTINGS = {
   /** Primeira palavra que acorda o chat de configuração (o chat do dono consigo mesmo). */
   agentWakeWord: texto('WHATSAPP_AGENT_WAKE_WORD', 'agente', 'Palavra que chama o assistente'),
   /** Caminho do modelo ggml do whisper.cpp. Vazio = áudios não são transcritos. */
-  whisperModel: texto('WHATSAPP_WHISPER_MODEL', '', 'Modelo de transcrição'),
+  whisperModel: { ...texto('WHATSAPP_WHISPER_MODEL', '', 'Modelo de transcrição'), caminho: () => true },
   whisperLang: texto('WHATSAPP_WHISPER_LANG', 'pt', 'Idioma da transcrição'),
   /** Áudio mais longo que isto não é transcrito. */
   audioMaxSeconds: inteiro('WHATSAPP_AUDIO_MAX_SECONDS', 120, 'Maior áudio transcrito, em segundos'),
@@ -119,7 +124,7 @@ export const SETTINGS = {
    * A voz das respostas em áudio: nome ou id de uma voz salva nesse servidor, ou o caminho de um arquivo
    * `.ovsvoice` exportado do VoiceStudio, que é importado lá no primeiro uso. Vazio = só texto.
    */
-  ttsVoice: { env: 'WHATSAPP_TTS_VOICE', padrao: '', ler: (raw: string) => raw.trim(), rotulo: 'Voz das respostas' },
+  ttsVoice: { env: 'WHATSAPP_TTS_VOICE', padrao: '', ler: (raw: string) => raw.trim(), caminho: ehArquivoDeVoz, rotulo: 'Voz das respostas' },
   ttsApiKey: segredo('WHATSAPP_TTS_API_KEY', 'Chave do servidor de voz'),
   ttsModel: texto('WHATSAPP_TTS_MODEL', '', 'Modelo de voz'),
   ttsLang: texto('WHATSAPP_TTS_LANG', 'pt', 'Idioma da voz'),
