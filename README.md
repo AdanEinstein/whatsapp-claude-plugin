@@ -417,6 +417,9 @@ padrão.
 Com mais de um agente ativo, responde o que lista o contato em `contatos`; se nenhum lista, o
 agente geral (sem contatos). Entre dois que listam o mesmo contato, vale o mais antigo.
 
+Os tempos de cada etapa da resposta (espera, modelo, voz e envio) ficam no registro de atividade e
+aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do WhatsApp?".
+
 | Variável | Padrão | Função |
 |---|---|---|
 | `WHATSAPP_AGENT` | ausente | `on` liga o modo autônomo; qualquer outro valor desliga tudo. Com `on`, `set_autonomous_mode` pausa e retoma sem reiniciar. |
