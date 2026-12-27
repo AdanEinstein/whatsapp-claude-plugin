@@ -103,7 +103,7 @@ main { padding-inline: var(--margem); }
   .faixa { border-block-end-width: 8px; padding-block: var(--e3); }
 }
 @container (min-width: 44rem) {
-  .faixa a { display: inline-flex; justify-content: start; margin-inline-end: var(--e6); }
+  .faixa a { display: inline-flex; vertical-align: top; justify-content: start; margin-inline-end: var(--e6); }
 }
 
 .celulas { display: inline-flex; gap: 2px; perspective: 600px; }
