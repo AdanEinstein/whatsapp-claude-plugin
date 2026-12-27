@@ -17,7 +17,7 @@ import { makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
-import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type ActivityEntry, type Agent, type Outcome, type StoredMessage } from './store.ts'
+import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type ActivityEntry, type ActivityTimes, type Agent, type Outcome, type StoredMessage } from './store.ts'
 
 const MAX_REPLY_CHARS = 4000
 /** Mensagens fora da conversa do cliente, por resposta. */
@@ -131,6 +131,8 @@ export type Deps = {
     send: (chat: string, text: string, agent: string) => Promise<string | undefined>
     /** Resposta mais longa que isto vai em texto: sintetizar demora. */
     maxChars: number
+    /** Chamado quando uma resposta em voz é provável, antes de o modelo responder: liga o servidor de voz. Não pode rejeitar. */
+    warm?: () => void
   }
   /** Presente = foto sem legenda também é respondida, quando o arquivo dela foi guardado. */
   hasPhoto?: (messageId: string) => boolean
@@ -372,9 +374,9 @@ export function makeAgentRunner(d: Deps) {
   const paused = (chat: string) => Math.max(pauses.get(chat), pauses.get(alts.get(chat) ?? chat)) > now()
   const ownerTyping = (chat: string) => (typingUntil.get(chat) ?? 0) - now()
   // O registro nunca derruba a resposta.
-  const note = (chat: string, agent: string, outcome: Outcome, reason = '', detail = ''): void => {
+  const note = (chat: string, agent: string, outcome: Outcome, reason = '', detail = '', times?: ActivityTimes): void => {
     try {
-      d.journal?.({ ts: now(), chat, agent, outcome, reason, detail })
+      d.journal?.({ ts: now(), chat, agent, outcome, reason, detail, ...times })
     } catch (e) {
       logger.error(e)
     }
@@ -405,8 +407,11 @@ export function makeAgentRunner(d: Deps) {
    * O histórico como o agente o lê agora, com o que ele ainda não tinha lido no fim. `markSeen` só é chamada quando
    * a resposta é aceita: se ela for adiada ou descartada, a próxima tentativa precisa das mesmas mensagens no fim.
    */
-  function reading(chat: string): { history: StoredMessage[]; markSeen: () => void } {
+  function reading(chat: string): { history: StoredMessage[]; oldest: number | undefined; markSeen: () => void } {
     const seen = [...(unseen.get(chat)?.keys() ?? [])]
+    // Horário (ms) da mensagem mais antiga que espera resposta: lido agora, porque o mapa muda enquanto o modelo pensa.
+    const at = [...(unseen.get(chat)?.values() ?? [])]
+    const oldest = at.length ? Math.min(...at) : undefined
     const markSeen = (): void => {
       const left = unseen.get(chat)
       if (answered.size > 1000) answered.clear() // ponytail: mesma folga do ownIds; reentrega muito antiga volta a contar
@@ -416,7 +421,7 @@ export function makeAgentRunner(d: Deps) {
       }
       if (left && !left.size) unseen.delete(chat)
     }
-    return { history: unseenLast(d.history(chat), new Set(seen)), markSeen }
+    return { history: unseenLast(d.history(chat), new Set(seen)), oldest, markSeen }
   }
 
   /**
@@ -434,11 +439,29 @@ export function makeAgentRunner(d: Deps) {
       lastId,
       voice,
       noVoice,
-    }: { image?: string; emoji?: string; lastId?: string; voice?: boolean; /** Era voz e foi texto: o motivo. */ noVoice?: (why: string) => void } = {},
+      times,
+    }: {
+      image?: string
+      emoji?: string
+      lastId?: string
+      voice?: boolean
+      /** Era voz e foi texto: o motivo. */
+      noVoice?: (why: string) => void
+      /** Preenchido com o tempo gasto na voz e nos envios, inclusive nas tentativas que falharam. */
+      times?: ActivityTimes
+    } = {},
     out: string[] = [],
   ): Promise<string[]> {
     const parts = splitParts(text.slice(0, MAX_REPLY_CHARS))
     sending.add(chat)
+    const timed = async <T>(step: 'msVoice' | 'msSend', run: () => Promise<T>): Promise<T> => {
+      const start = now()
+      try {
+        return await run()
+      } finally {
+        if (times) times[step] = (times[step] ?? 0) + now() - start
+      }
+    }
     try {
       if (ownIds.size > 1000) ownIds.clear() // ponytail: ecos que nunca chegaram
       const track = (id?: string) => void (id && ownIds.add(id))
@@ -453,7 +476,7 @@ export function makeAgentRunner(d: Deps) {
         // Legenda curta vai junto da imagem; texto longo segue numa mensagem separada.
         const caption = (parts[0]?.length ?? 0) <= MAX_CAPTION_CHARS ? (parts[0] ?? '') : ''
         try {
-          track(await d.images!.send(chat, image, caption, agent.nome))
+          track(await timed('msSend', () => d.images!.send(chat, image, caption, agent.nome)))
           out.push(`[imagem: ${image}] ${caption}`.trim())
           if (caption) parts.shift()
         } catch (e) {
@@ -466,7 +489,7 @@ export function makeAgentRunner(d: Deps) {
         if (parts.length !== 1 || parts[0]!.length > voz.maxChars) noVoice?.(`a mensagem passou de ${voz.maxChars} caracteres`)
         else
           try {
-            track(await voz.send(chat, parts[0]!, agent.nome))
+            track(await timed('msVoice', () => voz.send(chat, parts[0]!, agent.nome)))
             out.push(parts.shift()!)
           } catch (e) {
             logger.error(e) // servidor de voz fora, lento demais ou sem a voz: a resposta segue em texto
@@ -483,7 +506,7 @@ export function makeAgentRunner(d: Deps) {
         extra++
       }
       for (const part of fitParts(parts, 1 + extra)) {
-        track(await d.send(chat, part, agent.nome))
+        track(await timed('msSend', () => d.send(chat, part, agent.nome)))
         out.push(part)
       }
     } finally {
@@ -518,7 +541,7 @@ export function makeAgentRunner(d: Deps) {
     let typing: NodeJS.Timeout | undefined
     let etapa: 'motor' | 'envio' = 'motor'
     try {
-      const { history, markSeen } = reading(chat)
+      const { history, oldest, markSeen } = reading(chat)
       if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
       // Agente silencioso só observa: o contato não vê "digitando" nem recebe texto, imagem ou reação.
       const quiet = !!agent.silencioso
@@ -545,7 +568,20 @@ export function makeAgentRunner(d: Deps) {
       const voz = quiet ? undefined : speaking()
       const speaks = voz?.maxChars ?? 0
       const notes = d.notes?.(agent, [chat, alts.get(chat) ?? chat])
-      const raw = await d.ask(systemPrompt(agent, catalog, notes, agora(now()), emojis, speaks), history, agent)
+      // A resposta deve ir em áudio (o cliente mandou áudio): o servidor de voz sobe enquanto o modelo pensa.
+      if (speaks && voz!.wasAudio(history.at(-1)!.id)) {
+        try {
+          voz!.warm?.() // sem `await`: esperar anularia o ganho
+        } catch (e) {
+          logger.error(e) // aquecer é só adiantamento: a falha aparece no envio
+        }
+      }
+      const prompt = systemPrompt(agent, catalog, notes, agora(now()), emojis, speaks)
+      const asked = now()
+      // O relógio do cliente vem em segundos e pode estar adiantado: a espera nunca é negativa.
+      const times: ActivityTimes = { msWait: oldest === undefined ? undefined : Math.max(0, asked - oldest) }
+      const raw = await d.ask(prompt, history, agent)
+      times.msModel = now() - asked
       const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
       const reacted = splitReaction(stripReactionLabels(answer.texto), emojis)
       const voiced = splitVoice(reacted.text)
@@ -602,9 +638,9 @@ export function makeAgentRunner(d: Deps) {
       const noVoice = (why: string): void => {
         if (text && !image) semVoz = withoutBody(why)
       }
-      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice })
+      await deliver(chat, agent, text, { image, emoji, lastId, voice, noVoice, times })
       const detalhe = [semVoz, avisados.size ? `avisou em ${destinos}` : ''].filter(Boolean).join(' e ')
-      note(chat, agent.nome, 'respondida', semVoz ? 'sem_voz' : '', detalhe)
+      note(chat, agent.nome, 'respondida', semVoz ? 'sem_voz' : '', detalhe, times)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
       note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', explainEngineError(e))

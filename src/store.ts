@@ -89,7 +89,11 @@ export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
 export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
-export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string }
+/** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
+export type ActivityTimes = { msWait?: number | null; msModel?: number | null; msVoice?: number | null; msSend?: number | null }
+export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string } & ActivityTimes
+/** Mediana de cada etapa nas respostas medidas; nula a etapa que nenhuma delas teve. */
+export type ActivitySummary = { respostas: number; esperaMs: number | null; modeloMs: number | null; vozMs: number | null; envioMs: number | null }
 export type StoredActivity = ActivityEntry & { id: number }
 const SAME_ACTIVITY_MS = 10 * 60_000
 
@@ -175,15 +179,29 @@ export function openStore(path: string) {
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, chat TEXT NOT NULL, agent TEXT NOT NULL,
     outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
     ms_model INTEGER, ms_voice INTEGER, ms_send INTEGER)`)
+  for (const column of ['ms_wait', 'ms_model', 'ms_voice', 'ms_send'])
+    try {
+      db.exec(`ALTER TABLE activity ADD COLUMN ${column} INTEGER`) // bancos de antes dos tempos por etapa
+    } catch {
+      // coluna já existe
+    }
   const lastActivity = db.prepare('SELECT id, ts, outcome, reason FROM activity WHERE chat = ? ORDER BY id DESC LIMIT 1')
-  const addActivity = db.prepare('INSERT INTO activity (ts, chat, agent, outcome, reason, detail) VALUES (?,?,?,?,?,?)')
+  const addActivity = db.prepare(
+    'INSERT INTO activity (ts, chat, agent, outcome, reason, detail, ms_wait, ms_model, ms_voice, ms_send) VALUES (?,?,?,?,?,?,?,?,?,?)',
+  )
   const repeatActivity = db.prepare('UPDATE activity SET ts = ?, detail = ? WHERE id = ?')
   const listActivity = db.prepare(
-    `SELECT id, ts, chat, agent, outcome, reason, detail FROM activity
+    `SELECT id, ts, chat, agent, outcome, reason, detail,
+       ms_wait AS msWait, ms_model AS msModel, ms_voice AS msVoice, ms_send AS msSend FROM activity
      WHERE (?1 IS NULL OR id < ?1) AND (?2 IS NULL OR chat IN (SELECT value FROM json_each(?2)))
      ORDER BY id DESC LIMIT ?3`,
   )
   const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
+  // `ms_model` só existe em resposta a mensagem: ficam de fora as linhas antigas e os envios a pedido do dono.
+  const timedActivity = db.prepare(
+    `SELECT ms_wait AS esperaMs, ms_model AS modeloMs, ms_voice AS vozMs, ms_send AS envioMs FROM activity
+     WHERE ts >= ? AND outcome = 'respondida' AND ms_model IS NOT NULL`,
+  )
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
      FROM messages WHERE chat = ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
@@ -299,11 +317,23 @@ export function openStore(path: string) {
         if (last && last.outcome === e.outcome && last.reason === e.reason && e.ts - last.ts < SAME_ACTIVITY_MS)
           return void repeatActivity.run(e.ts, e.detail, last.id)
       }
-      addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail)
+      addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail, e.msWait ?? null, e.msModel ?? null, e.msVoice ?? null, e.msSend ?? null)
     },
     /** As mais recentes primeiro. `before`: só linhas com `id` menor (paginação); `chats`: só esses endereços. */
     activity: (limit = 50, before?: number, chats?: string[]): StoredActivity[] =>
       listActivity.all(before ?? null, chats ? JSON.stringify(chats) : null, limit).map((r) => ({ ...r }) as StoredActivity),
+    /** Mediana dos tempos de cada etapa nas respostas desde `sinceSeconds`; nulo = nenhuma resposta medida. */
+    activityTimes(sinceSeconds: number): ActivitySummary | null {
+      // ponytail: mediana em memória sobre os últimos 7 dias; milhares de linhas no máximo
+      const rows = timedActivity.all(sinceSeconds * 1000)
+      if (!rows.length) return null
+      const median = (column: string): number | null => {
+        const v = rows.flatMap((r) => (r[column] === null ? [] : [Number(r[column])])).sort((a, b) => a - b)
+        const half = v.length >> 1
+        return v.length ? Math.round(v.length % 2 ? v[half]! : (v[half - 1]! + v[half]!) / 2) : null
+      }
+      return { respostas: rows.length, esperaMs: median('esperaMs'), modeloMs: median('modeloMs'), vozMs: median('vozMs'), envioMs: median('envioMs') }
+    },
     /** Catálogo de imagens que os agentes podem enviar. */
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),
