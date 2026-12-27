@@ -55,20 +55,24 @@ const folhas = Promise.all(
   ),
 )
 
+const voltar = () => el('a', { className: 'voltar', href: '#/inicio' }, icone('voltar'), 'Início')
+
 function abrirTela({ focarTitulo = true } = {}) {
   if (naEntrada || !estado) return
   aberta?.fechar()
   const { rota, parametros } = lerRota(location.hash)
   if (naoChegou(rota)) {
     aberta = undefined
-    raiz.replaceChildren(el('div', { className: 'tela' }, falha(new ErroDaApi(0, 'Uma parte da página não chegou. Confira a sua internet.'), () => location.reload())))
+    document.title = 'Tela não carregada · Painel do WhatsApp'
+    const erro = new ErroDaApi(0, 'O arquivo desta tela não chegou. Confira a sua internet.')
+    raiz.replaceChildren(el('div', { className: 'tela' }, voltar(), el('h1', {}, 'Tela não carregada'), falha(erro, () => location.reload())))
     return focar(raiz)
   }
   const tela = telaDa(rota) ?? telaDa('inicio')
   if (tela.rota !== rota) history.replaceState(null, '', '#/inicio')
   const desligar = []
   const conteudo = el('div', { className: 'tela' })
-  if (!tela.semTitulo) conteudo.append(el('header', { className: 'tela-topo' }, !tela.area && el('a', { className: 'voltar', href: '#/inicio' }, icone('voltar'), 'Início'), el('h1', {}, tela.titulo)))
+  if (!tela.semTitulo) conteudo.append(el('header', { className: 'tela-topo' }, !tela.area && voltar(), el('h1', {}, tela.titulo)))
   raiz.replaceChildren(conteudo)
   aberta = { fechar: () => desligar.forEach((d) => d()) }
   try {

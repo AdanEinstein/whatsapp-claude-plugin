@@ -60,7 +60,7 @@ export const tela = {
           atualizar(atual)
         }, RESPOSTA_MS)
       } catch (e) {
-        if (fechada) return
+        if (fechada || pedido !== este) return // só a resposta se perdeu: o servidor já começou
         querQr = false
         encerrarPedido()
         atualizar(atual)
@@ -83,7 +83,8 @@ export const tela = {
         // A situação pode ter mudado durante a espera: o recado é sobre a de agora.
         const agora = situacaoDaConexao(atual.conexao)
         if (conectado || agora.chave === 'conectado') return
-        chaveDoRecado = agora.chave
+        // "Conectando" é passagem: o evento que falta traz a situação de antes, e o recado continua valendo.
+        if (agora.semSucesso) chaveDoRecado = agora.chave
         resposta.erro(agora.semSucesso ?? s.semSucesso)
       } catch (e) {
         resposta.erro(e)

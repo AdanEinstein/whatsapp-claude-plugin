@@ -140,7 +140,7 @@ main { padding-inline: var(--margem-i) var(--margem-f); }
 
 .lista { list-style: none; padding: 0; margin-block-start: var(--e4); border-block-end: 1px solid var(--rule); }
 .lista li { border-block-start: 1px solid var(--rule); }
-.linha { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-content: center; align-items: center; min-height: 4.5rem; margin-inline: calc(-1 * var(--e3)); padding: var(--e3); text-decoration: none; }
+.linha { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-content: center; align-items: center; --avanco: min(var(--e3), var(--margem)); min-height: 4.5rem; margin-inline: calc(-1 * var(--avanco)); padding: var(--e3) var(--avanco); text-decoration: none; }
 .linha-titulo { font-size: var(--t-linha); line-height: 1.3; overflow-wrap: anywhere; }
 .linha-texto { grid-row: 2; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
 .linha > .icone { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); }

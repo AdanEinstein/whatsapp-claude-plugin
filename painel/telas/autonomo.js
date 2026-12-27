@@ -39,7 +39,7 @@ export const tela = {
     /** Ligado sem conexão não atende ninguém: a tela diz, e leva a quem resolve. */
     function explicar() {
       const falta = ligado && !conectado(atual)
-      if (falta !== !!semWhatsapp.firstChild) trocar(semWhatsapp, falta && el('p', { className: 'nota observacao' }, 'O WhatsApp está desconectado, então ninguém está respondendo agora. ', el('a', { href: '#/conexao' }, 'Ver a conexão')))
+      if (falta !== !!semWhatsapp.firstChild) trocar(semWhatsapp, falta && el('p', { className: 'nota observacao' }, 'O WhatsApp ainda não está conectado, então ninguém está respondendo agora. ', el('a', { href: '#/conexao' }, 'Ver a conexão')))
     }
     explicar()
 
@@ -62,7 +62,8 @@ export const tela = {
       } catch (e) {
         // O pedido pode ter valido e só a resposta se perdido: vale o que o servidor contou por último.
         ligado = atual.modoAutonomo
-        resposta.erro(e)
+        if (e.status === 0 && ligado === ligar) resposta.certo('A resposta do servidor se perdeu, mas a mudança valeu.')
+        else resposta.erro(e)
       } finally {
         gravando = false
         controle.controle.removeAttribute('aria-busy')
