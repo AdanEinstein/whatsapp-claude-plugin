@@ -24,7 +24,7 @@ COPY src ./src
 RUN npm run build
 
 FROM node:26-slim
-ENV NODE_ENV=production WHATSAPP_DATA_DIR=/data PORT=8080 HOST=0.0.0.0 \
+ENV NODE_ENV=production WHATSAPP_DATA_DIR=/data PORT=8080 WHATSAPP_PORT=8080 HOST=0.0.0.0 \
     WHATSAPP_WHISPER_MODEL=/opt/whisper/model.bin
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=whisper /whisper/build/bin/whisper-cli /usr/local/bin/whisper-cli
