@@ -1,0 +1,544 @@
+// Catálogo de imagens: o que os agentes podem mandar aos clientes. Guardar, mudar a descrição e apagar, tudo na lista.
+import { api } from '../api.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { ajustarNome, contagem, erroDaDescricao, erroDoArquivo, erroDoNome, limparDescricao, MAX_DESCRICAO, quemUsa, sugerirNome, tamanho, tipoDaImagem } from './catalogo-lib.js'
+
+const ENVIO_MS = 180_000 // 5 MB viram 7 MB no pedido, e a rede pode ser a do celular
+const TIPOS = 'image/jpeg,image/png,image/webp'
+const caminhoDe = (nome) => `/api/imagens/${encodeURIComponent(nome)}`
+
+/** Falha com frase nossa, pronta para mostrar. */
+class Recusa extends Error {}
+const frase = (e) => (e instanceof Recusa ? e.message : fraseDoErro(e))
+
+const lerComoUrl = (blob) =>
+  new Promise((pronto, falhou) => {
+    const leitor = new FileReader()
+    leitor.onload = () => pronto(leitor.result)
+    leitor.onerror = () => falhou(leitor.error)
+    leitor.readAsDataURL(blob)
+  })
+/** O servidor quer só os bytes, sem o prefixo do endereço `data:`. */
+const base64De = (url) => url.slice(url.indexOf(',') + 1)
+
+/**
+ * Baixa as miniaturas que estão à vista, poucas de cada vez. Cada uma é o arquivo inteiro, de até 5 MB, e o navegador só
+ * abre seis conexões com o servidor: com `loading="lazy"` as imagens tomariam todas, e a tela acusaria falta de contato.
+ */
+function filaDeMiniaturas(juntas = 3) {
+  const espera = new Map() // <img> à vista → endereço
+  const enderecos = new WeakMap()
+  let baixando = 0
+  const olho = new IntersectionObserver((vistas) => {
+    for (const { target, isIntersecting } of vistas) isIntersecting ? espera.set(target, enderecos.get(target)) : espera.delete(target)
+    andar()
+  }, { rootMargin: '200px' })
+  function andar() {
+    for (const [img, endereco] of espera) {
+      if (baixando >= juntas) return
+      baixando++
+      espera.delete(img)
+      olho.unobserve(img)
+      const fim = () => {
+        baixando--
+        andar()
+      }
+      img.addEventListener('load', fim, { once: true })
+      img.addEventListener('error', fim, { once: true })
+      img.src = endereco
+    }
+  }
+  return {
+    pedir(img, endereco) {
+      enderecos.set(img, endereco)
+      olho.observe(img)
+    },
+    parar() {
+      espera.clear()
+      olho.disconnect()
+    },
+  }
+}
+
+/** Confere o arquivo escolhido e devolve `{ url, nome, bytes }`, com a imagem em `data:` (a CSP não aceita `blob:`). */
+async function abrirArquivo(arquivo) {
+  let inicio
+  try {
+    inicio = new Uint8Array(await arquivo.slice(0, 12).arrayBuffer())
+  } catch {
+    throw new Recusa('Não deu para ler este arquivo. Se ele está na nuvem, baixe para o aparelho e escolha de novo.')
+  }
+  const erro = erroDoArquivo(arquivo.size, inicio)
+  if (erro) throw new Recusa(erro)
+  try {
+    const url = await lerComoUrl(new Blob([arquivo], { type: tipoDaImagem(inicio) }))
+    await el('img', { src: url }).decode() // o servidor confere só o começo: uma imagem cortada passaria
+    return { url, nome: arquivo.name, bytes: arquivo.size }
+  } catch {
+    throw new Recusa('Esta imagem está incompleta ou estragada. Escolha outra.')
+  }
+}
+
+export const tela = {
+  rota: 'catalogo',
+  titulo: 'Catálogo de imagens',
+  folha: true,
+  tarefas: () => [{ ordem: 500, titulo: 'Ver ou guardar imagens para os agentes', texto: 'Cardápio, tabela de preços, mapa: o que eles podem enviar.', href: '#/catalogo' }],
+  abrir(raiz, { estado, ouvir, tarefas }) {
+    let imagens // undefined = ainda não chegaram
+    let teto
+    let uso
+    let painel // o que está aberto, um por vez: { sujo(), chamar(), fechar() }
+    let fechada = false
+    const linhas = new Map() // nome → linha da lista
+    const fila = filaDeMiniaturas()
+    const temAgentes = tarefas(estado).some((t) => t.href === '#/agentes')
+
+    const topo = el('div', { className: 'catalogo-topo' })
+    const lugar = el('div') // o formulário de imagem nova
+    const resposta = recado()
+    const corpo = el('div', {}, esqueleto(4))
+    const seletor = el('input', { type: 'file', accept: TIPOS, hidden: true, tabIndex: -1, 'aria-label': 'Arquivo da imagem' })
+    const escolherNova = botao('Escolher uma imagem', () => vez() && escolher(novaImagem, resposta), { principal: true })
+    const risco = el('div', { className: 'quadro de-risco' }, el('p', { className: 'risco' }, 'O que está aqui pode ir para qualquer contato que um agente atende, sem a sua aprovação. Não guarde documento nem foto pessoal.'))
+    raiz.append(risco, topo, lugar, resposta.no, corpo, seletor)
+
+    // ---- Dados ----
+
+    async function carregar() {
+      try {
+        const [lista, agentes, ajustes] = await Promise.all([
+          api('/api/imagens'),
+          // Sem estes dois a lista ainda serve: some só a frase de quem usa, ou o teto.
+          api('/api/agentes').catch(() => undefined),
+          api('/api/ajustes').catch(() => undefined),
+        ])
+        if (fechada || painel) return
+        imagens = lista
+        uso = agentes && quemUsa(agentes.agentes)
+        teto = ajustes?.find((a) => a.chave === 'maxImages')?.valor
+        desenhar()
+      } catch (e) {
+        if (!fechada && !imagens) trocar(corpo, falha(e, carregar))
+      }
+    }
+
+    // ---- Topo e lista ----
+
+    function desenharTopo() {
+      const conta = contagem(imagens.length, teto)
+      const cheioDe = conta.cheio && 'Não cabe mais nenhuma. Apague uma para guardar outra.'
+      escolherNova.classList.toggle('principal', !painel) // um âmbar por vez: com um formulário aberto, é o dele
+      topo.replaceChildren(
+        ...[
+          imagens.length > 0 && el('h2', {}, conta.texto),
+          // Sem nada guardado, só interessa saber se falta ligar um agente.
+          uso && !(uso.alguem && !imagens.length) && el('p', { className: 'nota' }, uso.texto, !uso.alguem && temAgentes && [' ', el('a', { href: '#/agentes' }, 'Ver os agentes')]),
+          cheioDe && el('p', { className: 'catalogo-cheio' }, icone('atencao'), el('span', {}, cheioDe)),
+          imagens.length > 0 && !conta.cheio && escolherNova,
+        ].filter(Boolean),
+      )
+    }
+
+    function desenhar() {
+      desenharTopo()
+      if (!imagens.length) {
+        linhas.clear()
+        return trocar(corpo, vazio({ titulo: 'Nenhuma imagem guardada', texto: 'Guarde o que os clientes mais pedem, como o cardápio do almoço, a tabela de preços ou o mapa de como chegar. O agente envia a imagem quando a conversa pedir.', acao: escolherNova }))
+      }
+      const nomes = new Set(imagens.map((i) => i.nome))
+      for (const nome of linhas.keys()) if (!nomes.has(nome)) linhas.delete(nome)
+      // A linha que não mudou fica: refazer a miniatura baixaria a imagem de novo.
+      const itens = imagens.map((imagem) => {
+        const linha = linhas.get(imagem.nome) ?? novaLinha()
+        linhas.set(imagem.nome, linha)
+        linha.mostrar(imagem)
+        return linha.no
+      })
+      const lista = corpo.querySelector('.catalogo') ?? el('ul', { className: 'lista catalogo' })
+      if (!lista.isConnected) trocar(corpo, lista)
+      if (itens.length !== lista.children.length || itens.some((no, i) => no !== lista.children[i])) lista.replaceChildren(...itens)
+    }
+
+    function novaLinha() {
+      const miolo = el('div')
+      const dela = recado()
+      const no = el('li', {}, miolo, dela.no)
+      let imagem
+      let versao = 0
+      let quebrada = false
+      let miniatura // a mesma a cada redesenho: outra baixaria o arquivo de novo
+      const url = () => `${caminhoDe(imagem.nome)}/arquivo${versao ? `?v=${versao}` : ''}`
+      const editar = botao('Editar', () => vez() && abrirEdicao(linha), { discreto: true })
+      const apagar = botao('Apagar', () => vez() && perguntarSeApaga(linha), { discreto: true })
+      const linha = {
+        no,
+        miolo,
+        recado: dela,
+        url,
+        editar,
+        apagar,
+        get imagem() {
+          return imagem
+        },
+        get miniatura() {
+          return miniatura
+        },
+        get quebrada() {
+          return quebrada
+        },
+        mostrar(nova, { arquivoNovo = false } = {}) {
+          if (imagem?.descricao === nova.descricao && !arquivoNovo) return
+          imagem = nova
+          if (arquivoNovo) linha.tentarDeNovo()
+          else linha.desenhar()
+        },
+        desenhar() {
+          editar.setAttribute('aria-label', `Editar ${imagem.nome}`)
+          apagar.setAttribute('aria-label', `Apagar ${imagem.nome}`)
+          if (!miniatura) {
+            miniatura = el('img', { decoding: 'async', width: 80, height: 80, onerror: () => {
+              quebrada = true
+              if (!no.querySelector('form')) linha.desenhar()
+            } })
+            fila.pedir(miniatura, url())
+          }
+          miniatura.alt = imagem.descricao
+          const ver = quebrada
+            ? el('span', { className: 'miniatura' })
+            : el('button', { type: 'button', className: 'miniatura', 'aria-label': `Ver ${imagem.nome} inteira`, onclick: () => verInteira(linha) }, miniatura)
+          const semArquivo = quebrada && el('p', { className: 'imagem-aviso' }, icone('atencao'), el('span', {}, 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.'))
+          miolo.replaceChildren(el('div', { className: 'imagem' }, ver, el('div', { className: 'imagem-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'imagem-acoes' }, editar, apagar)))
+        },
+        /** Baixa a imagem de novo: ela mudou, ou não tinha aberto. */
+        tentarDeNovo() {
+          versao++
+          quebrada = false
+          miniatura = undefined
+          linha.desenhar()
+        },
+      }
+      return linha
+    }
+
+    function verInteira({ imagem, url, miniatura }) {
+      // Com a medida da miniatura, a janela já abre do tamanho certo.
+      const medida = miniatura.naturalWidth ? { width: miniatura.naturalWidth, height: miniatura.naturalHeight } : {}
+      const titulo = el('h2', { id: 'imagem-inteira', tabIndex: -1 }, imagem.nome)
+      const fechar = botao('Fechar', () => janela.close())
+      const janela = el('dialog', { className: 'imagem-inteira', 'aria-labelledby': 'imagem-inteira', onclose: () => janela.remove(), onclick: (e) => e.target === janela && janela.close() },
+        el('div', {}, el('header', {}, titulo, fechar), el('img', { alt: imagem.descricao, ...medida, src: url() }), el('p', { className: 'nota' }, imagem.descricao)))
+      raiz.append(janela)
+      janela.showModal() // Esc e o gesto de voltar fecham, e o foco volta sozinho à miniatura
+      titulo.focus()
+    }
+
+    // ---- Um painel por vez ----
+
+    /** Dá para abrir outro? Fecha o que está aberto, menos se há texto escrito ou pedido a caminho. */
+    function vez() {
+      resposta.limpar()
+      for (const l of linhas.values()) l.recado.limpar()
+      if (!painel) return true
+      if (painel.sujo()) return painel.chamar()
+      painel.fechar()
+      return true
+    }
+    function abrirPainel(novo) {
+      painel = novo
+      desenharTopo()
+    }
+    function fecharPainel() {
+      painel = undefined
+      desenharTopo()
+    }
+
+    // ---- Escolher o arquivo ----
+
+    let aoEscolher
+    /** Abre a escolha de arquivo (no celular, a galeria). O erro sai em `onde`, ao lado de quem pediu. */
+    function escolher(faz, onde) {
+      aoEscolher = async (arquivo) => {
+        onde.limpar()
+        try {
+          const lido = await abrirArquivo(arquivo)
+          if (!fechada) faz(lido)
+        } catch (e) {
+          onde.erro(frase(e))
+        }
+      }
+      seletor.value = '' // escolher o mesmo arquivo de novo também conta
+      seletor.click()
+    }
+    seletor.addEventListener('change', () => seletor.files[0] && aoEscolher(seletor.files[0]))
+
+    // ---- Formulário: o mesmo para imagem nova e para editar ----
+
+    /**
+     * `linha`: a que está sendo editada; sem ela, imagem nova. `arquivo`: o escolhido.
+     * `gravar({ nome, descricao, arquivo })` lança o que deu errado.
+     */
+    function formulario({ linha, arquivo, gravar, aoFechar }) {
+      const antiga = linha?.imagem
+      const erros = recado()
+      const andamento = el('p', { className: 'andamento', role: 'status' })
+      const previa = el('img', { className: 'previa', alt: arquivo ? 'A imagem escolhida' : antiga.descricao, src: arquivo?.url ?? linha.url() })
+      previa.hidden = !arquivo && linha.quebrada
+      const peso = el('span', { className: 'nota' }, arquivo && tamanho(arquivo.bytes))
+      const outra = botao(linha ? 'Trocar a imagem' : 'Escolher outra', () => escolher((novo) => {
+        arquivo = novo
+        previa.src = novo.url
+        previa.alt = 'A imagem escolhida'
+        previa.hidden = false
+        peso.textContent = tamanho(novo.bytes)
+      }, erros), { discreto: true })
+
+      const nome = !linha && campo({
+        rotulo: 'Nome',
+        ajuda: 'Curto, sem espaço nem acento. Exemplo: cardapio-almoco.',
+        controle: el('input', { type: 'text', value: sugerirNome(arquivo.nome), autocomplete: 'off', autocapitalize: 'none', spellcheck: false, required: true }),
+      })
+      const descricao = campo({
+        rotulo: 'Descrição',
+        ajuda: 'O agente não vê a imagem: escolhe só por este texto. Diga o que ela mostra e quando enviar.',
+        controle: el('textarea', { rows: 4, value: antiga?.descricao ?? '', placeholder: 'Cardápio do almoço com preços. Enviar quando perguntarem o que tem hoje.', required: true }),
+      })
+      const conta = el('span', { className: 'nota conta' })
+      const contar = () => (conta.textContent = `${limparDescricao(descricao.controle.value).length} de ${MAX_DESCRICAO}`)
+      contar()
+      descricao.no.append(conta)
+      descricao.controle.addEventListener('input', () => {
+        contar()
+        descricao.erro('')
+      })
+      const conferirNome = () => {
+        const erro = erroDoNome(nome.controle.value, imagens.map((i) => i.nome))
+        nome.erro(erro)
+        return !erro
+      }
+      // O teclado do celular põe maiúscula e espaço: a tela arruma em vez de reclamar.
+      nome && nome.controle.addEventListener('change', () => {
+        nome.controle.value = ajustarNome(nome.controle.value)
+        if (nome.controle.value) conferirNome()
+      })
+
+      let enviando = false
+      const mudou = () => !linha || !!arquivo || limparDescricao(descricao.controle.value) !== antiga.descricao
+      const cancelar = botao('Cancelar', () => enviando || aoFechar())
+      const salvar = botao(linha ? 'Salvar' : 'Guardar no catálogo', enviar, { principal: true, ocupado: linha ? 'Salvando…' : 'Guardando…' })
+      salvar.type = 'submit' // Enter no nome também guarda
+
+      async function enviar() {
+        erros.limpar()
+        if (!mudou()) return aoFechar()
+        const texto = limparDescricao(descricao.controle.value)
+        const erroTexto = erroDaDescricao(texto)
+        descricao.erro(erroTexto)
+        const nomeServe = !nome || conferirNome()
+        if (!nomeServe) return nome.controle.focus()
+        if (erroTexto) return descricao.controle.focus()
+        enviando = true
+        for (const c of [nome?.controle, descricao.controle]) if (c) c.readOnly = true
+        for (const b of [cancelar, outra]) b.setAttribute('aria-disabled', 'true')
+        andamento.replaceChildren(arquivo ? `Enviando ${tamanho(arquivo.bytes)}…` : 'Enviando…', el('span', { className: 'barra', 'aria-hidden': 'true' }))
+        try {
+          await gravar({ nome: nome ? nome.controle.value : antiga.nome, descricao: texto, arquivo })
+        } catch (e) {
+          if (nome && e.noNome) {
+            nome.erro(e.message)
+            nome.controle.focus()
+          } else erros.erro(frase(e))
+        } finally {
+          enviando = false
+          for (const c of [nome?.controle, descricao.controle]) if (c) c.readOnly = false
+          for (const b of [cancelar, outra]) b.removeAttribute('aria-disabled')
+          andamento.replaceChildren()
+        }
+      }
+
+      const titulo = el('h2', { tabIndex: -1 }, linha ? `Editar ${antiga.nome}` : 'Guardar no catálogo')
+      const no = el(
+        'form',
+        { className: 'quadro formulario', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudouTexto() && aoFechar() },
+        titulo,
+        el('div', { className: 'formulario-imagem' }, previa, el('div', { className: 'formulario-troca' }, outra, peso)),
+        el('div', { className: 'formulario-campos' }, nome && nome.no, descricao.no),
+        erros.no,
+        andamento,
+        el('div', { className: 'acoes' }, salvar, cancelar),
+      )
+      const mudouTexto = () => limparDescricao(descricao.controle.value) !== (antiga?.descricao ?? '') || !!(linha && arquivo)
+      return {
+        no,
+        sujo: () => enviando || mudouTexto(),
+        fechar: aoFechar,
+        /** Outro botão da tela foi tocado com este formulário no meio: leva de volta a ele. */
+        chamar() {
+          if (!enviando) erros.erro('Salve ou cancele aqui antes de mexer em outra imagem.')
+          no.scrollIntoView({ block: 'nearest' })
+          titulo.focus({ preventScroll: true })
+          return false
+        },
+      }
+    }
+
+    // ---- Guardar ----
+
+    const noNome = (texto) => Object.assign(new Recusa(texto), { noNome: true })
+
+    /** Manda ao servidor. O nome repetido é trocado em silêncio lá: quem confere na hora é esta tela. */
+    async function mandar({ nome, descricao, base64 }, conferir) {
+      conferir(await api('/api/imagens'))
+      try {
+        await api('/api/imagens', { corpo: { nome, descricao, base64 }, prazoMs: ENVIO_MS })
+      } catch (e) {
+        if (/^Catálogo cheio/.test(e.message)) throw new Recusa('O catálogo encheu. Apague uma imagem para guardar outra.')
+        // Pode ter chegado e só a resposta se perdido: vale o que está na lista.
+        const depois = e.status === 0 && (await api('/api/imagens').catch(() => undefined))
+        if (!depois || !depois.some((i) => i.nome === nome && i.descricao === descricao)) throw e
+      }
+    }
+
+    function novaImagem(arquivo) {
+      const form = formulario({
+        arquivo,
+        async gravar({ nome, descricao, arquivo: { url } }) {
+          let atuais
+          await mandar({ nome, descricao, base64: base64De(url) }, (lista) => {
+            atuais = lista
+            if (lista.some((i) => i.nome === nome)) throw noNome(erroDoNome(nome, [nome]))
+            if (contagem(lista.length, teto).cheio) throw new Recusa('O catálogo encheu. Apague uma imagem para guardar outra.')
+          })
+          if (fechada) return
+          imagens = [...atuais, { nome, descricao }].sort((a, b) => (a.nome < b.nome ? -1 : 1))
+          fecharNova()
+          resposta.certo(uso?.alguem === false ? `Salvo. ${nome} está no catálogo, mas nenhum agente envia imagens ainda.` : `Salvo. ${nome} já pode ser enviada.`)
+          resposta.no.scrollIntoView({ block: 'nearest' })
+        },
+        aoFechar: fecharNova,
+      })
+      lugar.replaceChildren(form.no)
+      topo.hidden = true
+      corpo.hidden = !imagens.length // o convite do catálogo vazio já foi aceito
+      abrirPainel(form)
+      focar(lugar)
+      risco.scrollIntoView({ block: 'start' }) // o aviso fica à vista na hora de guardar
+    }
+    function fecharNova() {
+      lugar.replaceChildren()
+      topo.hidden = corpo.hidden = false
+      painel = undefined
+      desenhar()
+      if (escolherNova.isConnected) escolherNova.focus({ preventScroll: true })
+      else focar(topo)
+    }
+
+    function abrirEdicao(linha) {
+      const { nome } = linha.imagem
+      const fechar = () => {
+        linha.desenhar()
+        fecharPainel()
+        linha.editar.focus()
+      }
+      const form = formulario({
+        linha,
+        async gravar({ descricao, arquivo }) {
+          const url = arquivo?.url ?? (await lerComoUrl(await api(`${caminhoDe(nome)}/arquivo`, { como: 'blob', prazoMs: ENVIO_MS }).catch((e) => {
+            throw e.status === 404 ? new Recusa('O arquivo desta imagem não está mais no servidor. Use Trocar a imagem e salve de novo.') : e
+          })))
+          await mandar({ nome, descricao, base64: base64De(url) }, (lista) => {
+            if (!lista.some((i) => i.nome === nome)) throw new Recusa('Esta imagem foi apagada em outro lugar. Cancele e guarde como imagem nova.')
+          })
+          if (fechada) return
+          const nova = { nome, descricao }
+          imagens = imagens.map((i) => (i.nome === nome ? nova : i))
+          linha.mostrar(nova, { arquivoNovo: !!arquivo })
+          fechar()
+          linha.recado.certo('Salvo. Vale a partir da próxima resposta.')
+        },
+        aoFechar: fechar,
+      })
+      linha.miolo.replaceChildren(form.no)
+      abrirPainel(form)
+      focar(linha.miolo)
+      form.no.scrollIntoView({ block: 'nearest' })
+    }
+
+    // ---- Apagar ----
+
+    function perguntarSeApaga(linha) {
+      const { nome } = linha.imagem
+      let apagando = false
+      const fechar = () => {
+        lugarDela.remove()
+        fecharPainel()
+        linha.apagar.focus()
+      }
+      const pergunta = confirmacao({
+        titulo: `Apagar ${nome}?`,
+        texto: 'Os agentes deixam de poder enviar esta imagem, e o arquivo sai do servidor. Não dá para desfazer.',
+        confirmar: 'Apagar a imagem',
+        ocupado: 'Apagando…',
+        principal: false,
+        async aoConfirmar() {
+          apagando = true
+          try {
+            await api(caminhoDe(nome), { metodo: 'DELETE' }).catch(async (e) => {
+              if (e.status === 404) return // outra aba ou o Claude já apagou: é o que o dono queria
+              const depois = e.status === 0 && (await api('/api/imagens').catch(() => undefined))
+              if (!depois || depois.some((i) => i.nome === nome)) throw e
+            })
+            if (!fechada) await tirar(linha)
+          } catch (e) {
+            if (fechada) return
+            fechar()
+            linha.recado.erro(frase(e))
+          } finally {
+            apagando = false
+          }
+        },
+        aoCancelar: fechar,
+      })
+      const lugarDela = el('div', {}, pergunta)
+      linha.miolo.append(lugarDela)
+      abrirPainel({ sujo: () => apagando, chamar: () => focar(lugarDela) ?? false, fechar })
+      focar(lugarDela)
+      pergunta.scrollIntoView({ block: 'nearest' })
+    }
+
+    async function tirar({ no, imagem: { nome } }) {
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        no.classList.add('saindo')
+        await no.animate([{ blockSize: `${no.offsetHeight}px`, opacity: 1 }, { blockSize: 0, opacity: 0 }], { duration: 200, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' }).finished.catch(() => {})
+        if (fechada) return
+      }
+      const posicao = imagens.findIndex((i) => i.nome === nome)
+      imagens = imagens.filter((i) => i.nome !== nome)
+      painel = undefined
+      desenhar()
+      resposta.certo(`${nome} foi apagada. Nenhum agente envia mais essa imagem.`)
+      const vizinha = imagens[Math.min(posicao, imagens.length - 1)]
+      if (vizinha) linhas.get(vizinha.nome).editar.focus()
+      else focar(corpo)
+    }
+
+    // ---- Vida da tela ----
+
+    ouvir('contato', (tem) => {
+      if (!tem) return
+      for (const l of linhas.values()) if (l.quebrada && !painel) l.tentarDeNovo()
+      if (!painel) void carregar()
+    })
+    // O Claude também guarda imagem: na volta à aba, a lista pode ser outra.
+    const voltou = () => !document.hidden && !painel && void carregar()
+    document.addEventListener('visibilitychange', voltou)
+    void carregar()
+    return {
+      fechar() {
+        fechada = true
+        fila.parar()
+        document.removeEventListener('visibilitychange', voltou)
+      },
+    }
+  },
+}
