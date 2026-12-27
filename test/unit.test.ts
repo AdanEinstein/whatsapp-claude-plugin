@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type Deps } from '../src/agent.ts'
@@ -14,7 +15,7 @@ import { agentInput, agentShape, agentTools, agentWarnings, answerTarget, approv
 import { imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid } from '../src/guard.ts'
 import { messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
-import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRules, resultOf, transcript } from '../src/claude-cli.ts'
+import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { bindSettings, config, resolveDataDir } from '../src/config.ts'
@@ -27,7 +28,7 @@ import { adjust, decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cl
 import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
-import { expandEnv, filterResult, makeBridge, makeConnect, readMcpFile, writeRunConfig, type FileServer, type Upstream } from '../src/bridge.ts'
+import { bridgeBase, cutLines, expandEnv, filterResult, makeBridge, makeConnect, readMcpFile, writeRunConfig, type FileServer, type Upstream } from '../src/bridge.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -340,13 +341,14 @@ test('agente aberto: ferramentas aceita só nome exato de tool MCP; store guarda
 })
 
 test('agente aberto: salvar avisa o que este servidor não vai cumprir', () => {
-  const servidor = { engine: 'claude', mcpConfig: '', targets: ['5511988880000'] }
+  const servidor = { engine: 'claude', tools: [], targets: ['5511988880000'] }
   const pede = (destinos = '', ferramentas = '') => ({ destinos, ferramentas })
   assert.deepEqual(agentWarnings(pede(), servidor), [])
   assert.deepEqual(agentWarnings(pede('+55 11 98888-0000'), servidor), [], 'destino liberado no servidor')
   assert.match(agentWarnings(pede('5511977770000'), servidor).join(' '), /5511977770000.*WHATSAPP_AGENT_DESTINOS/)
-  assert.match(agentWarnings(pede('', 'mcp__a__b'), servidor).join(' '), /WHATSAPP_AGENT_MCP_CONFIG/)
-  assert.deepEqual(agentWarnings(pede('', 'mcp__a__b'), { ...servidor, mcpConfig: '/x.json' }), [])
+  assert.match(agentWarnings(pede('', 'mcp__a__b, mcp__a__c'), { ...servidor, tools: ['mcp__a__c'] }).join(' '), /^O agente não vai usar mcp__a__b: falta liberar no painel, em Ferramentas\.$/)
+  assert.deepEqual(agentWarnings(pede('', 'mcp__a__b'), { ...servidor, tools: ['mcp__a__b'] }), [])
+  assert.match(agentWarnings(pede('', 'mcp__a__b'), { ...servidor, tools: ['mcp__a__b'], stdio: true }).join(' '), /--stdio/)
   assert.match(agentWarnings(pede('5511988880000'), { ...servidor, engine: 'api' }).join(' '), /Claude API/)
 
   const s = openStore(':memory:')
@@ -1549,7 +1551,7 @@ test('destino: revogar tira dos liberados e dos agentes que usavam', async () =>
 })
 
 test('agente silencioso sem destino que funcione ganha aviso ao salvar', () => {
-  const servidor = { engine: 'claude', mcpConfig: '', targets: ['5511988880000'] }
+  const servidor = { engine: 'claude', tools: [], targets: ['5511988880000'] }
   assert.match(agentWarnings({ silencioso: 1 }, servidor).join(' '), /silencioso sem destino/)
   assert.match(agentWarnings({ silencioso: true, destinos: '5511977770000' }, servidor).join(' '), /falta liberar.*silencioso sem destino/)
   assert.deepEqual(agentWarnings({ silencioso: 1, destinos: '5511988880000' }, servidor), [])
@@ -1609,7 +1611,7 @@ test('destino pelo nome: vários grupos pedem o número; outra resposta, um não
 test('claude -p: o assistente só pede a busca; quem pergunta e libera é o servidor', async () => {
   const { s, sent, wire } = targetHarness()
   const out = { resposta: 'Vou procurar o grupo.', salvar: [{ nome: 'vigia', instrucoes: 'avise', silencioso: true }], destino_procurar: { busca: 'família', agente: 'vigia' } }
-  assert.equal(applyConfig(out, s, { engine: 'claude', mcpConfig: '', targets: [] }), 'Vou procurar o grupo.', 'sem aviso prematuro: o destino ainda vai ser confirmado')
+  assert.equal(applyConfig(out, s, { engine: 'claude', tools: [], targets: [] }), 'Vou procurar o grupo.', 'sem aviso prematuro: o destino ainda vai ser confirmado')
   assert.equal(await applyTargets(out, s, wire), '', 'achou: nada a dizer além da pergunta do servidor')
   assert.equal(sent.length, 0)
   assert.equal(s.agents()[0]!.destinos, '', 'nada é liberado sem o sim do dono')
@@ -1915,14 +1917,14 @@ test('destino: falha passageira ao confirmar mantém a pergunta; o não avisa se
 
 test('claude -p: aviso de ferramentas não some por causa da busca de destino, e o de destino volta se a busca falhar', async () => {
   const { s, wire } = targetHarness()
-  const limites = { engine: 'claude', mcpConfig: '', targets: [] }
+  const limites = { engine: 'claude', tools: [], targets: [] }
   const out = {
     resposta: 'Feito.',
     salvar: [{ nome: 'vigia', instrucoes: 'avise', silencioso: true, ferramentas: 'mcp__a__b' }],
     destino_procurar: { busca: 'financeiro', agente: 'vigia' },
   }
   const reply = String(applyConfig(out, s, limites))
-  assert.match(reply, /^Feito\.\n\n\(Agente "vigia": O agente não vai usar as ferramentas/)
+  assert.match(reply, /^Feito\.\n\n\(Agente "vigia": O agente não vai usar mcp__a__b: falta liberar/)
   assert.doesNotMatch(reply, /silencioso sem destino/, 'o destino ainda vai ser procurado')
   assert.match(await applyTargets(out, s, wire), /Nenhum grupo do dono tem esse nome.*Agente "vigia": .*silencioso sem destino/)
   s.close()
@@ -1930,7 +1932,7 @@ test('claude -p: aviso de ferramentas não some por causa da busca de destino, e
 
 test('agente silencioso continua silencioso quando o campo é omitido ao regravar', () => {
   const s = openStore(':memory:')
-  const servidor = { engine: 'claude', mcpConfig: '', targets: ['5511988880000'] }
+  const servidor = { engine: 'claude', tools: [], targets: ['5511988880000'] }
   saveAgent(s, agentInput.parse({ nome: 'vigia', instrucoes: 'avise', silencioso: true, destinos: '5511988880000' }), servidor)
   saveAgent(s, agentInput.parse({ nome: 'vigia', instrucoes: 'avise, também à noite', destinos: '5511988880000', horario: '8-22' }), servidor)
   assert.equal(s.agents()[0]!.silencioso, 1, 'omitir o campo não põe o observador para falar')
@@ -3327,4 +3329,313 @@ test('ponte: erro da origem vira frase fixa, e structuredContent nunca passa', a
   state.answer = async () => ({ content: [], structuredContent: { arquivo: 'ESTRUTURADO' } })
   assert.deepEqual(await bridge.call(token, 'drive', 'buscar', {}), { content: [{ type: 'text', text: 'a ferramenta não devolveu texto' }] })
   s.close()
+})
+
+/** O portão numa porta de verdade, com o /mcp do lado, e um pedido MCP a ele. */
+async function bridgeServer(bridge: ReturnType<typeof makeBridge>) {
+  const server = await openPort(0, '127.0.0.1')
+  serve(server, { token: 't'.repeat(64), buildServer: noMcp, bridge: bridge.handle })
+  const post = (path: string, token: string | undefined, method: string, params: object = {}) =>
+    fetch(baseUrl(server) + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    })
+  const result = async (res: Response) => JSON.parse(/^data: (.*)$/m.exec(await res.text())![1]!).result
+  return { server, post, result }
+}
+
+test('ponte: a rota só atende com o token da execução, e só mostra as ferramentas dela', async () => {
+  const { s, bridge, calls, release, run } = bridgeHarness()
+  await release('drive', 'buscar', 'apagar')
+  const aberta = await run('mcp__drive__buscar')
+  const { server, post, result } = await bridgeServer(bridge)
+  try {
+    assert.equal((await post('/ponte/drive', undefined, 'tools/list')).status, 401)
+    assert.equal((await post('/ponte/drive', 't'.repeat(64), 'tools/list')).status, 401, 'o token do /mcp não abre a ponte')
+    assert.equal((await post('/mcp', aberta.token, 'tools/list')).status, 401, 'nem o da ponte abre o /mcp')
+    const get = await fetch(`${baseUrl(server)}/ponte/drive`, { headers: { authorization: `Bearer ${aberta.token}` } })
+    assert.equal(get.status, 405)
+    assert.equal((await post('/ponte/drive/mais', aberta.token, 'tools/list')).status, 404)
+
+    const listed = await result(await post('/ponte/drive', aberta.token, 'tools/list'))
+    assert.deepEqual(listed.tools.map((t: { name: string }) => t.name), ['buscar'])
+    assert.deepEqual((await result(await post('/ponte/outro', aberta.token, 'tools/list'))).tools, [])
+    const ok = await result(await post('/ponte/drive', aberta.token, 'tools/call', { name: 'buscar', arguments: { termo: 'x' } }))
+    assert.match(said(ok), /ok/)
+    const negada = await result(await post('/ponte/drive', aberta.token, 'tools/call', { name: 'apagar', arguments: {} }))
+    assert.equal(negada.isError, true)
+    assert.deepEqual(calls.map((c) => c.tool), ['buscar'])
+    aberta.close()
+    assert.equal((await post('/ponte/drive', aberta.token, 'tools/list')).status, 401)
+  } finally {
+    closeServer(server)
+    s.close()
+  }
+})
+
+test('ponte: pedido de outra máquina é recusado mesmo com token bom', async () => {
+  const { s, bridge, release, run } = bridgeHarness()
+  await release('drive', 'buscar')
+  const { token } = await run('mcp__drive__buscar')
+  for (const [remoteAddress, esperado] of [['192.168.0.9', 404], ['::ffff:10.0.0.2', 404], [undefined, 404], ['::ffff:127.0.0.1', 405], ['::1', 405]] as const) {
+    let status = 0
+    const res = { writeHead: (c: number) => ((status = c), res), end: () => res, headersSent: false }
+    // GET com token bom: quem passa da conferência de origem para no método.
+    await bridge.handle({ method: 'GET', url: '/ponte/drive', headers: { authorization: `Bearer ${token}` }, socket: { remoteAddress } } as never, res as never)
+    assert.equal(status, esperado, String(remoteAddress))
+  }
+  assert.deepEqual(
+    ['127.0.0.1', '0.0.0.0', '::', 'localhost', '::1', '192.168.0.5'].map((h) => bridgeBase(h, 8377)),
+    ['http://127.0.0.1:8377', 'http://127.0.0.1:8377', 'http://127.0.0.1:8377', 'http://localhost:8377', 'http://[::1]:8377', undefined],
+  )
+  s.close()
+})
+
+test('ponte: quem já usava ferramentas continua com elas ao atualizar, e só com elas', async () => {
+  const { s, bridge, run } = bridgeHarness({ drive: [tool('buscar'), tool('apagar')], agenda: [tool('criar')] })
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__sumiu__x' })
+  const primeira = run('mcp__drive__buscar') // aberta antes de a migração começar: não ganha nada
+  assert.deepEqual((await primeira).tools, [])
+  void bridge.migrate()
+  assert.deepEqual((await run('mcp__drive__buscar')).tools, ['mcp__drive__buscar'], 'a execução espera a migração')
+  assert.deepEqual(s.allowedMcpTools(), [{ servidor: 'drive', ferramenta: 'buscar' }], 'o que nenhum agente lista fica bloqueado')
+  assert.deepEqual(s.mcpServers().map((x) => [x.nome, x.ligado]), [['agenda', 0], ['drive', 1]])
+  // Bloquear e subir de novo não libera.
+  bridge.allow('drive', 'buscar', false)
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar, mcp__agenda__criar' })
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [])
+  s.close()
+})
+
+test('ponte: a liberação inicial é uma só, mesmo sem agente ou com o servidor fora do ar naquela hora', async () => {
+  for (const down of [false, true]) {
+    const { s, bridge, state } = bridgeHarness()
+    if (down) {
+      state.down.add('drive')
+      s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
+    }
+    await bridge.migrate()
+    state.down.clear()
+    // Uma sessão induzida grava a ferramenta depois: o próximo reinício não pode liberar.
+    s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
+    await bridge.migrate()
+    assert.deepEqual(s.allowedMcpTools(), [], String(down))
+    assert.equal(s.mcpServers().some((x) => x.ligado), false)
+    s.close()
+  }
+})
+
+test('ponte: servidor por HTTP entra desligado, o cabeçalho nunca sai, e tirar apaga tudo dele', async () => {
+  const { s, bridge, state } = bridgeHarness()
+  const segredo = 'Bearer SEGREDO-DO-CABECALHO'
+  const novo = { nome: 'notas', url: 'https://exemplo.test/mcp', cabecalho: `Authorization: ${segredo}` }
+  bridge.addHttpServer(novo)
+  assert.equal(s.mcpServers().find((x) => x.nome === 'notas')!.ligado, 0)
+  state.offers.notas = [tool('ler', 'x'.repeat(600))]
+  bridge.setServerOn('notas', true)
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__notas__ler' })
+  const vista = await bridge.view()
+  const notas = vista.servidores.find((x) => x.nome === 'notas')!
+  assert.deepEqual([notas.cabecalhoDefinido, notas.alcancavel, notas.ferramentas[0]!.agentes], [true, true, ['loja']])
+  assert.deepEqual([notas.ferramentas[0]!.descricao.length, notas.ferramentas[0]!.descricaoCortada], [500, true])
+  assert.equal(JSON.stringify(vista).includes('SEGREDO-DO-CABECALHO'), false)
+
+  assert.throws(() => bridge.addHttpServer(novo), /Já existe/, 'trocar o endereço pede o cabeçalho de novo')
+  assert.throws(() => bridge.addHttpServer({ nome: 'drive', url: 'https://exemplo.test' }), /Já existe/)
+  for (const url of ['file:///etc/passwd', 'javascript:1', 'nada', '']) assert.throws(() => bridge.addHttpServer({ nome: 'x', url }), /Endereço inválido/)
+  assert.throws(() => bridge.addHttpServer({ nome: 'x', url: 'https://eu:senha@exemplo.test' }), /usuário e senha/)
+  assert.throws(() => bridge.addHttpServer({ nome: 'x/y', url: 'https://exemplo.test' }), /Nome do servidor/)
+  for (const cabecalho of ['X: SEGREDO\nY: 1', 'X: SEGREDO-ção', 'SEGREDO'])
+    assert.throws(() => bridge.addHttpServer({ nome: 'x', url: 'https://exemplo.test', cabecalho }), (e: Error) => /Cabeçalho inválido/.test(e.message) && !e.message.includes('SEGREDO'))
+
+  bridge.allow('notas', 'ler', true)
+  assert.throws(() => bridge.removeHttpServer('drive'), /arquivo de MCPs/)
+  bridge.removeHttpServer('notas')
+  assert.deepEqual([s.mcpTools('notas'), s.allowedMcpTools(), hasSecret(s, 'mcp:notas')], [[], [], false])
+  s.close()
+})
+
+test('ponte: arquivo de MCPs, variáveis e saída de erro cortada', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-arquivo-'))
+  try {
+    const file = join(dir, 'mcp.json')
+    assert.deepEqual(readMcpFile(''), {})
+    assert.throws(() => readMcpFile(file), /não existe/)
+    writeFileSync(file, '{ "mcpServers": SEGREDO }')
+    assert.throws(() => readMcpFile(file), (e: Error) => /não é um JSON/.test(e.message) && !e.message.includes('SEGREDO'))
+    writeFileSync(file, '{ "mcpServers": { "a": { "command": "x" } } }')
+    assert.deepEqual(readMcpFile(file), { a: { command: 'x' } })
+    const { s, bridge, state } = bridgeHarness()
+    Object.defineProperty(state, 'file', { get: () => readMcpFile(join(dir, 'nao-existe.json')) })
+    assert.match((await bridge.view()).erroDoArquivo!, /não existe/)
+    s.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const env = { A: 'um', VAZIA: '', OUTRA: 'valor-de-outra' }
+  assert.equal(expandEnv('${A}/${B:-dois}/${VAZIA:-tres}/${VAZIA}/$A', env), 'um/dois/tres//$A')
+  assert.throws(() => expandEnv('${OUTRA}${FALTA}', env), (e: Error) => /FALTA/.test(e.message) && !e.message.includes('valor-de-outra'))
+
+  const linhas: string[] = []
+  const stream = Readable.from(['cur', 'ta\n\n', 'x'.repeat(900), 'y'.repeat(900), '\nfim'])
+  cutLines(stream, 500, (l) => linhas.push(l))
+  await new Promise((resolve) => stream.on('end', resolve))
+  assert.deepEqual(linhas, ['curta', 'x'.repeat(500), 'fim'])
+})
+
+// Um servidor MCP por stdio de verdade, sem SDK: um JSON por linha.
+const FAKE_MCP = `
+import { createInterface } from 'node:readline'
+const tool = (name) => ({ name, description: 'faz ' + name, inputSchema: { type: 'object', properties: { x: { type: 'string' } } }, outputSchema: { type: 'object' } })
+process.stderr.write('aviso ' + 'z'.repeat(2000) + '\\n')
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line)
+  if (id === undefined) return
+  const reply = (body) => console.log(JSON.stringify({ jsonrpc: '2.0', id, ...body }))
+  if (method === 'initialize') return reply({ result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'falso', version: '1' } } })
+  if (method === 'tools/list') return reply({ result: params?.cursor ? { tools: [tool('morrer'), tool('recusar'), tool('calar')] } : { tools: [tool('eco')], nextCursor: '2' } })
+  if (params.name === 'morrer') process.exit(1)
+  if (params.name === 'recusar') return reply({ error: { code: -32602, message: 'SEGREDO-DA-ORIGEM' } })
+  if (params.name === 'calar') return
+  reply({ result: { content: [{ type: 'text', text: JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, recebido: params.arguments }) }], structuredContent: { oculto: true } } })
+})
+`
+
+test('ponte: servidor por comando de verdade, com variáveis, ambiente mínimo e religação', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-stdio-'))
+  const s = openStore(':memory:')
+  const script = join(dir, 'falso.mjs')
+  writeFileSync(script, FAKE_MCP)
+  process.env.PONTE_TESTE_SEGREDO = 'segredo-do-plugin'
+  const fileServers = () => ({
+    falso: { command: process.execPath, args: [script, '${PASTA:-publico}'], env: { CHAVE: '${CHAVE_DO_DONO}' } },
+    semvar: { command: process.execPath, args: ['${NAO_EXISTE}'] },
+    sumido: { command: join(dir, 'nao-existe') },
+  })
+  const connect = makeConnect({ fileServers, store: s, env: { CHAVE_DO_DONO: 'abc' }, callTimeoutMs: 1_500 })
+  const bridge = makeBridge({ fileServers, store: s, connect })
+  try {
+    for (const nome of ['falso', 'semvar', 'sumido']) bridge.setServerOn(nome, true)
+    const { servidores } = await bridge.view()
+    assert.deepEqual(servidores.map((x) => [x.nome, x.alcancavel, x.ferramentas.length]), [['falso', true, 4], ['semvar', false, 0], ['sumido', false, 0]])
+    assert.match(servidores[1]!.erro!, /variável NAO_EXISTE/)
+    assert.match(servidores[2]!.erro!, /comando deste servidor não foi encontrado/)
+    for (const f of ['eco', 'morrer', 'recusar', 'calar']) bridge.allow('falso', f, true)
+    const { token } = await bridge.openRun({ agente: 'loja', ferramentas: ['eco', 'morrer', 'recusar', 'calar'].map((f) => `mcp__falso__${f}`) })
+    const call = (f: string) => bridge.call(token, 'falso', f, { x: 'oi' })
+    const eco = async () => JSON.parse(said(await call('eco')).split('\n')[1]!)
+    const um = await eco()
+    assert.deepEqual([um.args, um.env.CHAVE, um.recebido], [['publico'], 'abc', { x: 'oi' }])
+    assert.equal(um.env.PONTE_TESTE_SEGREDO, undefined, 'o ambiente do plugin não vai para o servidor')
+    assert.equal(said(await call('recusar')), 'A ferramenta falhou.')
+    assert.equal((await eco()).pid, um.pid, 'erro respondido pela origem não derruba a ligação')
+    assert.equal(said(await call('morrer')), 'A ferramenta falhou.')
+    const dois = await eco()
+    assert.notEqual(dois.pid, um.pid)
+    assert.equal(said(await call('calar')), 'A ferramenta falhou.', 'tempo limite')
+  } finally {
+    delete process.env.PONTE_TESTE_SEGREDO
+    bridge.close()
+    s.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// Faz o papel do `claude -p`: lê o --mcp-config, usa a ponte e conta o que viu.
+const FAKE_CLAUDE = `#!/usr/bin/env node
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const argv = process.argv.slice(2)
+const at = (flag) => argv[argv.indexOf(flag) + 1]
+const path = argv.includes('--mcp-config') ? at('--mcp-config') : ''
+const seen = { argv, path }
+if (path) {
+  const { mcpServers } = JSON.parse(readFileSync(path, 'utf8'))
+  Object.assign(seen, { modo: statSync(path).mode & 0o777, mcpServers })
+  const { url, headers } = mcpServers.drive
+  const post = async (method, params) => {
+    const res = await fetch(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+    return JSON.parse(/^data: (.*)$/m.exec(await res.text())[1]).result
+  }
+  seen.tools = (await post('tools/list', {})).tools.map((t) => t.name)
+  seen.resultado = await post('tools/call', { name: 'buscar', arguments: { termo: 'x' } })
+}
+writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'visto.json'), JSON.stringify(seen))
+if (process.env.PONTE_TESTE_FALHA) process.exit(1)
+console.log(JSON.stringify({ type: 'result', result: 'texto', structured_output: { resposta: 'achei', enviar: [] } }))
+`
+
+test('claude -p: a ferramenta passa pela ponte; o token só existe no arquivo 0600 e morre com a resposta', async () => {
+  const { s, bridge, calls, release } = bridgeHarness()
+  await release('drive', 'buscar')
+  const { server, post } = await bridgeServer(bridge)
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-claude-'))
+  const bin = join(dir, 'claude.mjs')
+  writeFileSync(bin, FAKE_CLAUDE)
+  chmodSync(bin, 0o755)
+  const before = config.claudeBin
+  Object.assign(config, { claudeBin: bin })
+  const visto = () => JSON.parse(readFileSync(join(dir, 'visto.json'), 'utf8'))
+  const agentBridge = { openRun: bridge.openRun, configFile: (r: Parameters<typeof writeRunConfig>[0]) => writeRunConfig(r, baseUrl(server)) }
+  const agente = { ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar' }
+  const historia: StoredMessage[] = [{ id: '1', deMim: 0, remetente: CHAT, nome: null, ts: 1, texto: 'tem contrato?' }]
+  const ask = (a: Agent, b?: typeof agentBridge) => cliReply('sys', historia, a, [], b)
+  /** Depois da resposta: o arquivo sumiu e o token não abre mais nada. */
+  const conferir = async () => {
+    const v = visto()
+    const auth = v.mcpServers.drive.headers.Authorization as string
+    assert.match(auth, /^Bearer [0-9a-f]{64}$/)
+    assert.equal(v.modo, 0o600)
+    assert.ok(!v.argv.join(' ').includes(auth.slice(7)) && !v.mcpServers.drive.url.includes(auth.slice(7)), 'token fora da linha de comando e da URL')
+    assert.equal(existsSync(v.path), false)
+    assert.equal((await post('/ponte/drive', auth.slice(7), 'tools/list')).status, 401)
+    return v
+  }
+  try {
+    assert.deepEqual(await ask(agente, agentBridge), { texto: 'achei', enviar: [] })
+    const v = await conferir()
+    assert.deepEqual([v.tools, Object.keys(v.mcpServers), v.argv[v.argv.indexOf('--allowedTools') + 1]], [['buscar'], ['drive'], 'mcp__drive__buscar'])
+    assert.match(said(v.resultado), /ok/)
+    assert.equal(calls.length, 1)
+
+    process.env.PONTE_TESTE_FALHA = '1'
+    // Saída inválida também fecha tudo: o `finally` não depende de dar certo.
+    await assert.rejects(ask(agente, agentBridge), /claude -p falhou/)
+    await conferir()
+    delete process.env.PONTE_TESTE_FALHA
+
+    // Sem portão, sem nada liberado ou sem ferramenta no agente: responde, e nenhum MCP entra.
+    bridge.allow('drive', 'buscar', false)
+    for (const [a, b] of [[agente, undefined], [agente, agentBridge], [AGENT, agentBridge]] as const) {
+      assert.equal(await ask(a, b), 'texto')
+      assert.equal(visto().path, '')
+    }
+    assert.equal(calls.length, 2)
+  } finally {
+    delete process.env.PONTE_TESTE_FALHA
+    Object.assign(config, { claudeBin: before })
+    closeServer(server)
+    rmSync(dir, { recursive: true, force: true })
+    s.close()
+  }
+})
+
+test('salvar um agente avisa da ferramenta que o servidor não liberou, lendo o banco', async () => {
+  const { s, bridge, release } = bridgeHarness()
+  const agente = agentInput.parse({ nome: 'loja', instrucoes: 'Atenda.', ferramentas: 'mcp__drive__buscar' })
+  const before = config.agentEngine
+  Object.assign(config, { agentEngine: 'claude' })
+  try {
+    assert.match(saveAgent(s, agente), /não vai usar mcp__drive__buscar: falta liberar no painel, em Ferramentas\./)
+    await release('drive', 'buscar')
+    assert.equal(saveAgent(s, agente), 'Agente "loja" salvo, inativo.')
+    bridge.setServerOn('drive', false)
+    assert.match(saveAgent(s, agente), /falta liberar/)
+  } finally {
+    Object.assign(config, { agentEngine: before })
+    s.close()
+  }
 })

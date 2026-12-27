@@ -10,7 +10,7 @@ import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { voiceOn } from './voice.ts'
 import type { WriteResult } from './agent.ts'
-import type { Agent } from './store.ts'
+import { mcpToolName, type Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
 export const BOT_PREFIX = '🤖 '
@@ -93,6 +93,8 @@ export type AgentStore = {
   deleteAgent(nome: string): boolean
   setting(key: string): string | undefined
   setSetting(key: string, value: string): void
+  /** Ferramentas MCP liberadas no servidor. Ausente = nenhuma. */
+  allowedMcpTools?(): { servidor: string; ferramenta: string }[]
 }
 
 /** Liga ou desliga um agente sem tocar nos outros campos. `undefined` = não existe agente com esse nome. */
@@ -109,7 +111,14 @@ export const agentInput = z.object(agentShape)
 export type AgentInput = z.infer<typeof agentInput>
 
 /** O que este servidor deixa um agente fazer fora da conversa do cliente. Os testes passam o seu. */
-export type OpenLimits = { engine: string; mcpConfig: string; targets: readonly string[] }
+export type OpenLimits = {
+  engine: string
+  /** Nomes `mcp__servidor__tool` liberados no servidor. */
+  tools: readonly string[]
+  targets: readonly string[]
+  /** Servidor por sessão (`--stdio`): sem o portão MCP, ferramenta nenhuma funciona. */
+  stdio?: boolean
+}
 const items = (s = ''): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 /**
@@ -127,10 +136,11 @@ export function approvedTargets(store: Pick<AgentStore, 'setting'>): string[] {
 /** Tudo para onde um agente pode escrever além do cliente: a lista do servidor e o que o dono liberou no chat. */
 export const serverTargets = (store: Pick<AgentStore, 'setting'>): string[] => [...config.agentTargets, ...approvedTargets(store)]
 /** Os limites deste servidor. Com `store`, inclui os destinos liberados no chat. */
-export const serverLimits = (store?: Pick<AgentStore, 'setting'>): OpenLimits => ({
+export const serverLimits = (store?: Pick<AgentStore, 'setting' | 'allowedMcpTools'>): OpenLimits => ({
   engine: config.agentEngine,
-  mcpConfig: config.agentMcpConfig,
+  tools: (store?.allowedMcpTools?.() ?? []).map((t) => mcpToolName(t.servidor, t.ferramenta)),
   targets: store ? serverTargets(store) : config.agentTargets,
+  stdio: config.stdio,
 })
 
 /**
@@ -158,15 +168,16 @@ export function agentWarnings(
     out.push(
       `O agente não vai escrever para ${blocked.join(', ')}: falta liberar. Grupo seu ou o seu número: peça no chat com você mesmo ("agente, libera o grupo tal para o agente tal"). Outro número: "Destinos dos agentes" do plugin (WHATSAPP_AGENT_DESTINOS), e reiniciar.`,
     )
-  if (tools.length && !limits.mcpConfig)
-    out.push('O agente não vai usar as ferramentas: falta apontar o arquivo de MCPs em "MCPs dos agentes" do plugin (WHATSAPP_AGENT_MCP_CONFIG) e reiniciar.')
+  const missing = tools.filter((t) => !limits.tools.includes(t))
+  if (tools.length && limits.stdio) out.push('O agente não vai usar as ferramentas: elas só funcionam no servidor único por HTTP, e este roda com --stdio.')
+  else if (missing.length) out.push(`O agente não vai usar ${missing.join(', ')}: falta liberar no painel, em Ferramentas.`)
   if (blocked.length === destinos.length) out.push(...mute)
   return out
 }
 
 /** Salva o agente e devolve a frase para quem pediu, com o que não vai funcionar neste servidor. */
 export function saveAgent(
-  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'allowedMcpTools'>,
   a: AgentInput,
   limits: OpenLimits = serverLimits(store),
   targetPending = false,
@@ -182,7 +193,7 @@ export function saveAgent(
  * Junta o gravado com o pedido e valida o agente inteiro: nenhum padrão entra, porque nenhum campo falta.
  */
 export function updateAgent(
-  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting'>,
+  store: Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'allowedMcpTools'>,
   patch: z.infer<z.ZodObject<typeof agentPatchShape>>,
   limits: OpenLimits = serverLimits(store),
 ): string | undefined {
@@ -246,7 +257,7 @@ export const findShape = {
   busca: z.string().min(2).max(60).describe('O nome do grupo como o dono falou, ex. "avisos"; ou "eu", para o próprio número dele'),
   agente: z.string().max(60).default('').describe('Nome do agente que vai avisar nesse destino; vazio = só libera o destino'),
 }
-type TargetStore = Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'setSetting'>
+type TargetStore = Pick<AgentStore, 'agents' | 'setAgent' | 'setting' | 'setSetting' | 'allowedMcpTools'>
 
 /**
  * Libera um destino para os agentes, a pedido do dono no chat de configuração: manda uma mensagem de teste e,
