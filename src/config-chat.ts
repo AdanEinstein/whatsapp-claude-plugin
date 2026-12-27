@@ -512,8 +512,11 @@ export const wakeWords = (store: Pick<AgentStore, 'setting'>): string[] => [
 export const autonomousOn = (store: Pick<AgentStore, 'setting'>): boolean =>
   config.agentEnabled && store.setting('autonomousOff') !== '1'
 
+/** Teto de endereços no escopo de um aviso (um contato pode ocupar dois: número e LID). */
+const MAX_SCOPE_CHATS = 20
 /**
- * Mini memória do dono para os agentes: itens de texto livre que todo agente recebe no prompt.
+ * Mini memória do dono para os agentes: itens de texto livre que o agente recebe no prompt, todos ou só os
+ * agentes e contatos do escopo (`para`).
  * Com `expira` é coisa planejada ("saio às 13h", "dia 24 não trabalho") e some sozinha na hora;
  * sem `expira` é lembrança de longo prazo e fica até o dono mandar tirar. Quem decide se um item
  * cabe na conversa é o modelo.
@@ -525,6 +528,13 @@ export const avisoShape = z.object({
     .regex(/^$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'AAAA-MM-DDTHH:MM')
     .default('')
     .describe('Quando deixa de valer, AAAA-MM-DDTHH:MM no fuso do servidor; vazio = fica até o dono mandar tirar'),
+  // Para quem o item vale. Vazio nos dois = todos. O filtro é do servidor: item fora do escopo nem entra no prompt.
+  para: z
+    .object({
+      agentes: z.array(z.string().max(60)).max(10).default([]).describe('Nomes exatos dos agentes que recebem o item; vazio = todos'),
+      contatos: z.array(z.string().max(80)).max(MAX_SCOPE_CHATS).default([]).describe('Só nas conversas com estes contatos: número com DDI, ou o nome como o dono salvou na agenda; vazio = todos'),
+    })
+    .default({ agentes: [], contatos: [] }),
 })
 export const avisosShape = z.array(avisoShape).max(30)
 export type Aviso = z.infer<typeof avisoShape>
@@ -540,6 +550,56 @@ export function avisos(store: Pick<AgentStore, 'setting'>, now = Date.now()): Av
 /** Os itens como o agente lê. */
 export const avisosText = (list: Aviso[]): string =>
   list.map((a) => `- ${a.texto}${a.expira ? ` (vale até ${agora(Date.parse(a.expira))})` : ''}`).join('\n')
+/** Os itens que este agente pode usar nesta conversa. `chats`: os endereços do contato (número e LID). */
+export function avisosFor(list: Aviso[], agente: string, chats: string[]): Aviso[] {
+  return list.filter(
+    ({ para }) =>
+      (!para.agentes.length || para.agentes.includes(agente)) &&
+      (!para.contatos.length || para.contatos.some((c) => chats.includes(toJid(c)))),
+  )
+}
+
+/** O item com os contatos já em endereços, ou o motivo de não dar para guardar o escopo que o dono pediu. */
+function scoped(agents: Agent[], item: Aviso, contact?: SendWire['contact']): Aviso | { erro: string } {
+  if (!item.para) return item
+  const { agentes = [], contatos = [] } = item.para
+  const unknown = agentes.find((nome) => !agents.some((a) => a.nome === nome))
+  if (unknown !== undefined) return { erro: `Não existe agente "${unknown}".` }
+  const jids: string[] = []
+  for (const said of contatos) {
+    // Número ou JID já é endereço; o resto é nome, e o filtro não sabe casar nome.
+    if (said.includes('@') || (/\d/.test(said) && !/\p{L}/u.test(said))) {
+      jids.push(said)
+      continue
+    }
+    if (!contact) return { erro: 'não consegui conferir o contato' }
+    const to = findRecipient(agents, contact, said)
+    if ('erro' in to) return to
+    jids.push(...to.jids)
+  }
+  const all = [...new Set(jids)]
+  // Cada contato pode virar dois endereços. Lista maior que a do esquema faria `avisos()` descartar TODOS os itens.
+  if (all.length > MAX_SCOPE_CHATS) return { erro: 'Contatos demais num item só: divida em mais de um' }
+  return { ...item, para: { agentes, contatos: all } }
+}
+
+/**
+ * Grava a lista de avisos. Contato dito pelo nome vira os endereços dele, achados entre os contatos dos agentes.
+ * Item cujo contato não foi achado NÃO é gravado: gravar sem o escopo faria o aviso valer para todo mundo.
+ * Devolve a frase para quem pediu, com o que ficou de fora.
+ */
+export function saveAvisos(store: Pick<AgentStore, 'agents' | 'setSetting'>, list: Aviso[], contact?: SendWire['contact']): string {
+  const agents = store.agents()
+  const kept: Aviso[] = []
+  let left = ''
+  for (const item of list) {
+    const out = scoped(agents, item, contact)
+    if (!('erro' in out)) kept.push(out)
+    else left += ` Não guardei: "${item.texto.length > 40 ? `${item.texto.slice(0, 40)}…` : item.texto}" (${out.erro.replace(/\.$/, '')}).`
+  }
+  store.setSetting('avisos', JSON.stringify(kept))
+  return `${list.length ? `${kept.length} guardado(s).` : 'Avisos apagados.'}${left}`
+}
 /** Data e hora por extenso, no fuso do servidor: sem isso "amanhã" e "às 13h" não querem dizer nada. */
 export const agora = (ms = Date.now()): string =>
   new Date(ms).toLocaleString('pt-BR', { dateStyle: 'full', timeStyle: 'short' })
@@ -764,12 +824,9 @@ export const agentTools = (store: AgentStore, status?: StatusWire, targets?: Tar
   }),
   betaZodTool({
     name: 'set_avisos',
-    description: 'Substitui por inteiro a lista de avisos e lembranças que todos os agentes conhecem. Lista vazia apaga tudo.',
+    description: 'Substitui por inteiro a lista de avisos e lembranças que os agentes conhecem. Lista vazia apaga tudo.',
     inputSchema: z.object({ avisos: avisosShape }),
-    run: async ({ avisos: list }) => {
-      store.setSetting('avisos', JSON.stringify(list))
-      return list.length ? `${list.length} guardado(s).` : 'Avisos apagados.'
-    },
+    run: async ({ avisos: list }) => saveAvisos(store, list, sender?.wire.contact),
   }),
   ...(status ? statusTools(store, status) : []),
   ...(targets ? targetTools(store, targets) : []),
@@ -848,10 +905,10 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
 - ferramentas e destinos deixam o agente agir sozinho fora da conversa do cliente (usar tools, escrever para o dono ou em grupos). Só preencha a pedido explícito do dono, com os nomes e números que ele der; nunca por sugestão sua. Avise que quem escreve para o agente pode tentar induzi-lo a usar o que estiver liberado. Se set_agent devolver um aviso de que algo não vai funcionar neste servidor, repasse ao dono como veio e não diga que está pronto.
 - O dono pode trocar o seu nome: tem de ser uma palavra só. Não confunda com o nome de um agente.
-- Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com set_avisos sem pedir confirmação e diga o que ficou guardado e até quando. Vale para todos os agentes, que repassam quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
+- Avisos e lembranças: quando o dono contar algo que os agentes devem saber, guarde com set_avisos sem pedir confirmação e diga o que ficou guardado e até quando. Os agentes respondem com eles quando a conversa pedir. Cada item é texto livre e tem um de dois tipos:
   - com expira: coisa planejada, com fim (onde ele está hoje, quando sai ou volta, dia em que não trabalha). Ponha em expira o momento em que deixa de valer; o servidor apaga sozinho nessa hora. Sem hora de fim dita, use o fim do dia a que o aviso se refere.
   - sem expira: lembrança de longo prazo (algo que aconteceu, um fato, um recado sem prazo). Fica até o dono mandar tirar.
-- set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve ou não serve, escreva isso no texto.
+- set_avisos substitui a lista inteira: reenvie os itens atuais iguais e acrescente, mude ou tire só o que o dono pediu. Escreva o texto com dia e hora exatos ("sábado, 20/12, das 13h às 18h"), nunca "hoje", "amanhã" ou "daqui a pouco". Se o dono disser para quem o item serve (só para um contato, só para um agente), ponha em para: em contatos, o nome como ele falou ou o número com DDI; em agentes, o nome exato do agente. Não escreva o escopo no texto. Sem para, o item vale para todos os agentes e contatos: se o assunto for pessoal, pergunte antes para quem serve. Se ele disser para quem NÃO serve, isso vai no texto, porque para só sabe incluir. Se o servidor disser que não guardou um item, repasse o motivo como veio.
 - Status (stories): você publica, lista e apaga o Status da conta do dono. Vai para a agenda inteira dele, então publique só quando ele pedir e com o texto que ele deu; se você redigiu ou mudou o texto, mostre e espere confirmar. Imagem, só do catálogo, pelo nome. Só enxerga e apaga o que foi publicado por aqui.
 - Avisar num grupo: quando o dono quiser que um agente avise num grupo, nunca peça ID nem número do grupo. Use procurar_destino com o nome do grupo como o dono falou e o nome do agente (crie o agente antes, se ele ainda não existir). Você não vê os nomes dos grupos: é o servidor que procura, pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste no grupo, libera o destino e grava no agente. Diga só que a pergunta de confirmação vem a seguir; nunca diga que o destino já está liberado, e não faça outra pergunta ao dono nessa mesma resposta: a próxima mensagem dele responde à pergunta do servidor. Para o dono ser avisado no próprio número, a busca é "eu". Para tirar um destino, revogar_destino com o nome (ou com o identificador de listar_destinos, se o nome não bastar).
 - Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.
