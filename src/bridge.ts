@@ -523,7 +523,11 @@ export function makeBridge(deps: BridgeDeps) {
    */
   function migrate(): Promise<void> {
     if (store.setting('bridgeMigrated')) return ready
-    const wanted = new Set(store.agents().flatMap((a) => names(a.ferramentas))) // o retrato é de agora, antes de qualquer espera
+    // O retrato é gravado antes de qualquer espera: interrompida no meio, a próxima subida termina com ele, e não com o
+    // que os agentes listarem até lá.
+    const snapshot = store.setting('bridgeSnapshot') ?? JSON.stringify(store.agents().flatMap((a) => names(a.ferramentas)))
+    store.setSetting('bridgeSnapshot', snapshot)
+    const wanted = new Set(JSON.parse(snapshot) as string[])
     const run = async () => {
       if (wanted.size) {
         const erro = syncFile()
@@ -548,6 +552,7 @@ export function makeBridge(deps: BridgeDeps) {
         if (missing.length) logger.warn({ ferramentas: missing }, 'ponte: ferramentas de agentes que não foram achadas e ficaram bloqueadas')
       }
       store.setSetting('bridgeMigrated', '1')
+      store.deleteSetting('bridgeSnapshot')
     }
     return (ready = run().catch((e) => logger.error({ motivo: explain(e) }, 'ponte: a liberação inicial falhou')))
   }

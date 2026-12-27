@@ -3427,6 +3427,18 @@ test('ponte: a liberação inicial é uma só, mesmo sem agente ou com o servido
   }
 })
 
+test('ponte: liberação inicial interrompida termina com os nomes da primeira subida, não com os de agora', async () => {
+  const { s, bridge, state } = bridgeHarness()
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar' })
+  const deps = { store: s, fileServers: () => state.file }
+  void makeBridge({ ...deps, connect: () => new Promise<Upstream>(() => {}) }).migrate() // o processo morre aqui
+  s.setAgent({ ...AGENT, ferramentas: 'mcp__drive__buscar, mcp__drive__apagar' })
+  await bridge.migrate()
+  assert.deepEqual(s.allowedMcpTools(), [{ servidor: 'drive', ferramenta: 'buscar' }])
+  assert.equal(s.setting('bridgeSnapshot'), undefined)
+  s.close()
+})
+
 test('ponte: servidor por HTTP entra desligado, o cabeçalho nunca sai, e tirar apaga tudo dele', async () => {
   const { s, bridge, state } = bridgeHarness()
   const segredo = 'Bearer SEGREDO-DO-CABECALHO'
