@@ -64,8 +64,10 @@ você edite o `.env`, mostre a linha antes e nunca escreva nem repita o valor de
 e mesmo assim a resposta vem em texto: o VoiceStudio precisa estar alcançável nesse endereço (o
 desta máquina o plugin liga sozinho, pelo comando `voicestudio`; `WHATSAPP_TTS_START` troca o
 comando, `0` desliga), o arquivo precisa existir nesse caminho, e a fala pode ter passado do tempo
-de espera (`segundosDeEspera`; sem placa de vídeo leva minutos). O motivo exato fica no log do
-servidor, e o assistente de configuração conta quando o áudio foi pedido por ele. Erro
+de espera (`segundosDeEspera`; sem placa de vídeo leva minutos). `voz.ultimaFalha` traz a hora
+(`quando`, em UTC) e o motivo (`erro`) da última falha; depois de uma falha a voz fica em pausa por
+10 minutos e as respostas vão direto em texto (reiniciar o servidor zera a pausa). O motivo também
+fica no log do servidor, e o assistente de configuração o conta quando o áudio foi pedido por ele. Erro
 `clone_ref_too_long`: o trecho de referência da voz passou de 20 s; no VoiceStudio, corte para 3 a
 10 s e exporte o arquivo de novo. Por
 padrão só quem manda áudio recebe áudio; para responder sempre em áudio, isso vai nas instruções

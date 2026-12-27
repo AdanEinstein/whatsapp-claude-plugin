@@ -13,7 +13,7 @@ import { answerTarget, autonomousOn, avisos, avisosText, pauseKey, claudeConfig,
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
 import { hasPhoto } from './photos.ts'
-import { ensureSpeechServer, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
+import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
 import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 process.on('SIGTERM', () => process.exit(0)) // como PID 1 no contêiner, o Node não encerra sozinho
@@ -68,10 +68,13 @@ if (config.agentEnabled) {
     voice: voiceOn()
       ? {
           wasAudio,
-          send: async (chat, text, via) => {
-            await ensureSpeechServer()
-            return sendVoice(chat, await synthesize(text, await voiceId()), text, via)
-          },
+          send: guardVoice(
+            async (chat: string, text: string, via: string) => {
+              await ensureSpeechServer()
+              return sendVoice(chat, await synthesize(text, await voiceId()), text, via)
+            },
+            (failure) => store.setSetting('ttsLastFailure', JSON.stringify(failure)),
+          ),
           maxChars: 500,
         }
       : undefined,

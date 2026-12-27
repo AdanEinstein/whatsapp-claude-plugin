@@ -88,6 +88,7 @@ export function buildServer(): McpServer {
             voz: isVoiceFile() ? null : config.ttsVoice || null,
             arquivoDeVoz: isVoiceFile() ? voiceFilePath() : null,
             segundosDeEspera: config.ttsTimeoutSeconds,
+            ultimaFalha: voiceOn() ? JSON.parse(store.setting('ttsLastFailure') || 'null') : null,
           },
           retencaoDeMensagensEmDias: config.retentionDays,
           maximoDeImagensNoCatalogo: config.maxImages,

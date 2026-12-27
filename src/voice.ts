@@ -141,3 +141,27 @@ export async function synthesize(text: string, voice: string = config.ttsVoice):
   if (!res.ok) throw new Error(`Servidor de voz respondeu ${res.status}: ${await body(res)}`)
   return toVoiceNote(Buffer.from(await res.arrayBuffer()))
 }
+
+/** Onde fica guardada a última falha de voz, para o dono ver em `whatsapp_config`. */
+export type VoiceFailure = { quando: string; erro: string }
+const RETRY_MS = 10 * 60_000
+
+/**
+ * Envolve o envio em voz: depois de uma falha, a voz fica em pausa por 10 minutos e as chamadas rejeitam
+ * na hora, para a resposta ir em texto sem esperar o tempo limite de novo. `remember` guarda a falha.
+ */
+export function guardVoice<A extends unknown[], R>(send: (...args: A) => Promise<R>, remember: (failure: VoiceFailure) => void, now: () => number = Date.now) {
+  let downUntil = 0
+  let last = ''
+  return async (...args: A): Promise<R> => {
+    if (now() < downUntil) throw new Error(`voz em pausa por 10 minutos depois de falhar (${last})`)
+    try {
+      return await send(...args)
+    } catch (e) {
+      last = (e instanceof Error ? e.message : String(e)).slice(0, 300)
+      downUntil = now() + RETRY_MS
+      remember({ quando: new Date(now()).toISOString(), erro: last })
+      throw e
+    }
+  }
+}

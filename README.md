@@ -658,6 +658,8 @@ no mesmo campo.
   pedido chegou`.
 - Em áudio vai uma mensagem só, de até 500 caracteres. Resposta mais longa, ou dividida em várias
   mensagens, sai escrita.
+- Se a voz falhar, ela fica em pausa por 10 minutos (as respostas vão direto em texto, sem espera),
+  e a última falha aparece quando você pede "como está a configuração do WhatsApp?".
 
 **Com ou sem placa de vídeo**
 

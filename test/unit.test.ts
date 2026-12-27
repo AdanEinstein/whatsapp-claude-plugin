@@ -14,7 +14,7 @@ import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, openRule
 import { hasPhoto, keepPhoto, loadPhotos } from '../src/photos.ts'
 import { sweep, trimLog } from '../src/cleanup.ts'
 import { config } from '../src/config.ts'
-import { ensureSpeechServer, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
+import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 
 const CHAT = 'a@s.whatsapp.net'
 const AGENT: Agent = { nome: 'loja', instrucoes: 'Atenda clientes da padaria.', ativo: 1, contatos: '', horario: '' }
@@ -2215,4 +2215,30 @@ test('voz: envio a pedido do dono que era para ir em áudio e foi por escrito co
     semVoz: 'Servidor de voz respondeu 500',
   })
   assert.deepEqual(h.sent, [{ chat: JOAO, text: 'Oi João, seu pedido chegou.' }])
+})
+
+test('voz: depois de uma falha fica 10 minutos em pausa e guarda o motivo; passado o tempo, tenta de novo', async () => {
+  let t = 0
+  const now = () => t
+  let calls = 0
+  let broken = true
+  const failures: { quando: string; erro: string }[] = []
+  const send = guardVoice(
+    async (text: string) => {
+      calls++
+      if (broken) throw new Error('Servidor de voz respondeu 500')
+      return `voz: ${text}`
+    },
+    (failure) => failures.push(failure),
+    now,
+  )
+  await assert.rejects(send('oi'), /respondeu 500/)
+  assert.deepEqual(failures, [{ quando: new Date(0).toISOString(), erro: 'Servidor de voz respondeu 500' }])
+  broken = false
+  await assert.rejects(send('oi'), /voz em pausa/)
+  assert.equal(calls, 1, 'em pausa não chama o envio')
+  assert.equal(failures.length, 1)
+  t = 10 * 60_000 + 1
+  assert.equal(await send('oi'), 'voz: oi')
+  assert.equal(calls, 2)
 })
