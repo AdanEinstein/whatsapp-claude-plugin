@@ -28,11 +28,12 @@ export function resolveDataDir(o: {
 }): string {
   if (o.env.WHATSAPP_DATA_DIR) return o.env.WHATSAPP_DATA_DIR
   const own = join(o.home, '.whatsapp-claude-plugin')
-  const paired = (...dirs: string[]) => dirs.find((dir) => o.has(join(dir, 'auth.db')))
+  // Primeiro a pasta pareada; sem nenhuma, aquela onde um servidor já rodou: comando e plugin leem o mesmo token.
+  const inUse = (...dirs: string[]) => ['auth.db', 'mcp-token'].flatMap((file) => dirs.filter((dir) => o.has(join(dir, file))))[0]
   const plugin = o.pluginData || o.env.CLAUDE_PLUGIN_DATA
-  if (plugin) return paired(plugin, own) ?? plugin
+  if (plugin) return inUse(plugin, own) ?? plugin
   if (o.has(join(o.root, '.git'))) return join(o.root, 'data')
-  return paired(join(o.home, '.claude', 'plugins', 'data', 'whatsapp-whatsapp-claude-plugin'), own) ?? own
+  return inUse(join(o.home, '.claude', 'plugins', 'data', 'whatsapp-whatsapp-claude-plugin'), own) ?? own
 }
 
 let stored: ((chave: SettingKey) => string | undefined) | undefined

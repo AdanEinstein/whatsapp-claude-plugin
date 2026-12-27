@@ -125,6 +125,8 @@ export const SETTINGS = {
   ttsLang: texto('WHATSAPP_TTS_LANG', 'pt', 'Idioma da voz'),
   /** Passou disso, a resposta vai em texto. Folgado de propósito: sem placa de vídeo a fala leva minutos. */
   ttsTimeoutSeconds: inteiro('WHATSAPP_TTS_TIMEOUT_SECONDS', 300, 'Segundos de espera pela voz'),
+  /** Endereço pelo qual o painel é aberto de fora desta máquina, com `https://`. Vazio = só local. Entra na lista de endereços aceitos. */
+  painelUrl: { env: 'WHATSAPP_PAINEL_URL', padrao: '', ler: (raw: string) => raw.trim(), trava: true, rotulo: 'Endereço público do painel' },
 } satisfies Record<string, Setting<unknown>>
 
 export type SettingKey = keyof typeof SETTINGS

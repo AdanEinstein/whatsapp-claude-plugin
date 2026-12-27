@@ -1,11 +1,12 @@
 // Testes de unidade: sem rede externa (só loopback, 127.0.0.1) e sem disco, fora pastas temporárias. `npm test`.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import type { Server } from 'node:http'
+import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import type { WAMessage } from 'baileys'
 import { z } from 'zod'
@@ -21,9 +22,10 @@ import { bindSettings, config, resolveDataDir } from '../src/config.ts'
 import { anthropic } from '../src/llm.ts'
 import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
-import { openPort, serve, startHttp } from '../src/http.ts'
+import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
+import { makePainel, readJson, requestAccessLink, type PainelState } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
-import { adjust, decide, PLUGIN_OPTIONS, readHealth, serverEnv } from '../src/cli.ts'
+import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
@@ -2366,6 +2368,11 @@ test('resolveDataDir: variável, pasta do plugin, checkout e pasta do dono, nest
   assert.equal(dir({}, paired), plugin)
   assert.equal(dir({}, [`${own}/auth.db`]), own)
   assert.equal(dir({}, []), own)
+  // Antes de parear: vale a pasta onde um servidor já rodou (mcp-token), para todos lerem o mesmo token.
+  assert.equal(dir({}, [`${own}/mcp-token`], plugin), own)
+  assert.equal(dir({}, [`${plugin}/mcp-token`]), plugin)
+  assert.equal(dir({ CLAUDE_PLUGIN_DATA: plugin }, [`${plugin}/mcp-token`, `${own}/auth.db`]), own)
+  assert.equal(dir({}, [`${plugin}/auth.db`, `${own}/mcp-token`]), plugin)
 })
 
 test('token do MCP: nasce na pasta de dados, só o dono lê, e não muda na segunda leitura', () => {
@@ -3060,6 +3067,25 @@ test('cli: o que ligar faz diante de cada resposta de /health', () => {
   assert.equal(action(503), 'esperar')
 })
 
+test('cli: o servidor que iniciar e ligar sobem é o irmão do comando, com a mesma extensão', () => {
+  assert.equal(serverFile(join('/repo', 'src', 'cli.ts')), join('/repo', 'src', 'server.ts'))
+  assert.equal(serverFile(join('/pacote', 'dist', 'cli.js')), join('/pacote', 'dist', 'server.js'))
+})
+
+test('cli: o comando pede Node 23.6 ou mais novo', () => {
+  for (const version of ['18.20.4', '22.18.0', '23.5.0']) assert.equal(nodeSupported(version), false, version)
+  for (const version of ['23.6.0', '23.10.0', '24.0.0', '26.13.1']) assert.equal(nodeSupported(version), true, version)
+})
+
+test('cli: chamado por um atalho com outro nome, como o do npx, o comando roda', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wpp-atalho-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const link = join(dir, 'whatsapp-claude')
+  symlinkSync(join(import.meta.dirname, '..', 'src', 'cli.ts'), link)
+  const out = execFileSync(process.execPath, [link, 'ajuda'], { encoding: 'utf8', env: { ...process.env, WHATSAPP_DATA_DIR: dir } })
+  assert.match(out, /iniciar/)
+})
+
 test('cli: semear de novo leva o campo mudado do plugin ao banco; opção ausente não mexe', () => {
   const s = openStore(':memory:')
   seedFromEnv(s, { WHATSAPP_AGENT_PAUSE_MINUTES: '10' })
@@ -3165,4 +3191,476 @@ test('assistente: na Claude API leva modelo e esforço, e a resposta interrompid
   assert.equal(reply, 'O modelo parou antes de terminar (max_tokens). Confira com "lista o que tem" o que chegou a ser feito.')
   const [body] = run.mock.calls[0]!.arguments as unknown as [{ model: string; output_config: unknown }]
   assert.deepEqual([body.model, body.output_config], ['do-assistente', { effort: 'medium' }])
+})
+
+// ---- Painel ----
+
+const BEARER = 't'.repeat(64)
+type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
+
+/** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
+async function openPanel(t: TestContext, o: { publicUrl?: string; dir?: string } = {}) {
+  const store = openStore(':memory:')
+  const server = await openPort(0, '127.0.0.1')
+  const { port } = server.address() as AddressInfo
+  const world = { now: Date.now(), state: { status: 'desconectado' } as PainelState, paired: 0, fail: false }
+  const painel = makePainel({
+    dir: o.dir ?? join(import.meta.dirname, '..', 'painel'),
+    port: () => port,
+    publicUrl: () => o.publicUrl ?? '',
+    bearerOk: bearerCheck(BEARER),
+    sessions: { add: store.addPanelSession, touch: store.touchPanelSession, list: store.panelSessions, drop: store.dropPanelSession },
+    state: () => world.state,
+    summary: () => ({ modoAutonomo: true, pedemODono: 2 }),
+    pair: async () => {
+      if (world.fail) throw new Error('detalhe interno')
+      world.paired++
+    },
+    resume: async () => false,
+    version: '9.9.9',
+    now: () => world.now,
+  })
+  serve(server, { token: BEARER, buildServer: noMcp, painel: painel.handle })
+  t.after(() => {
+    closeServer(server)
+    store.close()
+  })
+  // `fetch` não deixa trocar o Host nem mandar `..` no caminho: daí a requisição crua.
+  const ask = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+    new Promise<Reply>((resolve, reject) => {
+      request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+        let body = ''
+        res.setEncoding('utf8').on('data', (part) => (body += part)).on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }))
+      })
+        .on('error', reject)
+        .end()
+    })
+  const origin = `http://127.0.0.1:${port}`
+  const enter = async (headers: Record<string, string> = {}) => {
+    const reply = await ask(`/entrar?c=${painel.mint()}`, headers)
+    return { reply, cookie: reply.headers['set-cookie']![0]!.split(';')[0]! }
+  }
+  return { painel, store, world, ask, enter, origin, port }
+}
+
+/** Lê os eventos de /api/eventos, um de cada vez; `undefined` quando a conexão fecha. */
+async function openEvents(origin: string, cookie: string) {
+  const response = await fetch(`${origin}/api/eventos`, { headers: { cookie } })
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  const next = async (): Promise<{ type: string; data: any } | undefined> => {
+    for (;;) {
+      const end = text.indexOf('\n\n')
+      if (end >= 0) {
+        const block = /^event: (.+)\ndata: (.+)$/.exec(text.slice(0, end))
+        text = text.slice(end + 2)
+        if (block) return { type: block[1]!, data: JSON.parse(block[2]!) }
+        continue
+      }
+      const { done, value } = await reader.read()
+      if (done) return undefined
+      text += value
+    }
+  }
+  return { response, next, close: () => reader.cancel() }
+}
+
+test('painel: Host fora da lista é recusado em toda rota, estática inclusive; o MCP não confere Host', async (t) => {
+  const { ask, port, painel } = await openPanel(t)
+  const code = painel.mint()
+  for (const path of ['/', '/painel/entrar.js', '/api/estado', `/entrar?c=${code}`])
+    assert.equal((await ask(path, { host: 'evil.example' })).status, 421, path)
+  assert.equal((await ask('/acesso', { host: `evil.example:${port}`, authorization: `Bearer ${BEARER}` }, 'POST')).status, 421)
+  assert.equal((await ask('/', { host: '127.0.0.1:1' })).status, 421, 'a porta também conta')
+  for (const host of [`localhost:${port}`, `LOCALHOST:${port}`, `[::1]:${port}`]) assert.equal((await ask('/', { host })).status, 200, host)
+  assert.equal((await ask(`/entrar?c=${code}`)).headers.location, '/', 'recusado pelo Host, o código não foi gasto')
+  assert.equal((await ask('/mcp', { host: 'evil.example' }, 'POST')).status, 401)
+  assert.equal((await ask('/outra')).status, 404)
+})
+
+test('painel: nada de /api responde sem sessão válida', async (t) => {
+  const { ask, origin } = await openPanel(t)
+  const own = { origin, 'x-painel': '1' }
+  for (const [method, path] of [
+    ['GET', '/api/estado'], ['GET', '/api/eventos'], ['GET', '/api/acessos'], ['GET', '/api/inexistente'], ['HEAD', '/api/estado'],
+    ['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['DELETE', `/api/acessos/${'a'.repeat(64)}`],
+  ] as const) {
+    assert.equal((await ask(path, own, method)).status, 401, `${method} ${path}`)
+    assert.equal((await ask(path, { ...own, cookie: `painel=${'a'.repeat(64)}` }, method)).status, 401, `${method} ${path} com cookie inventado`)
+  }
+  assert.deepEqual(JSON.parse((await ask('/api/estado')).body), { erro: 'Sessão do painel vencida. Peça um link novo.' })
+})
+
+test('painel: /acesso só entrega link com o Bearer, e recusa Origin de outro site', async (t) => {
+  const { ask, origin } = await openPanel(t)
+  const authorization = `Bearer ${BEARER}`
+  assert.equal((await ask('/acesso', {}, 'POST')).status, 401)
+  assert.equal((await ask('/acesso', { authorization: 'Bearer errado' }, 'POST')).status, 401)
+  assert.equal((await ask('/acesso', { authorization }, 'GET')).status, 405)
+  for (const other of ['https://evil.example', 'null', '']) assert.equal((await ask('/acesso', { authorization, origin: other }, 'POST')).status, 403, other)
+  const { status, body } = await ask('/acesso', { authorization }, 'POST')
+  assert.equal(status, 200)
+  assert.match(JSON.parse(body).link, new RegExp(`^${origin}/entrar\\?c=[0-9a-f]{64}$`))
+  assert.match(await requestAccessLink(origin, BEARER), /\/entrar\?c=[0-9a-f]{64}$/)
+  await assert.rejects(requestAccessLink(origin, 'errado'), (e: Error) => /recusou o token/.test(e.message) && !e.message.includes('errado'))
+})
+
+test('painel: o código entra uma vez só e vira cookie; a página carrega sem ele, e a API responde com ele', async (t) => {
+  const { ask, painel, store, world } = await openPanel(t)
+  const code = painel.mint()
+  assert.equal((await ask(`/entrar?c=${code}`, {}, 'HEAD')).status, 405, 'HEAD não gasta o código')
+  const first = await ask(`/entrar?c=${code}`, { 'user-agent': `Aparelho\tde teste ${'x'.repeat(200)}` })
+  assert.deepEqual([first.status, first.headers.location], [302, '/'])
+  const cookie = first.headers['set-cookie']![0]!
+  assert.match(cookie, /^painel=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=2592000$/)
+  for (const link of [`/entrar?c=${code}`, '/entrar', '/entrar?c=nada']) {
+    const again = await ask(link)
+    assert.deepEqual([again.status, again.headers.location, again.headers['set-cookie']], [302, '/?entrada=invalida', undefined], link)
+    assert.ok(!again.body.includes(code))
+  }
+
+  assert.equal((await ask('/')).status, 200, 'na cadeia de redirecionamento o navegador não manda o cookie')
+  world.state = { status: 'aguardando_qr', qr: 'segredo-do-qr' }
+  const value = cookie.split(';')[0]!
+  const { status, body } = await ask('/api/estado', { cookie: `outro=1; ${value}` })
+  assert.equal(status, 200)
+  assert.ok(!body.includes('"qr"') && !body.includes('segredo-do-qr'))
+
+  const [saved] = store.panelSessions()
+  assert.ok(!JSON.stringify(saved).includes(value.slice('painel='.length)), 'no banco, só o hash')
+  assert.ok(saved!.label.startsWith('Aparelho de teste x') && saved!.label.length === 80)
+  assert.equal((await ask('/api/estado', { cookie: `painel=${saved!.idHash}` })).status, 401, 'o hash do banco não serve de cookie')
+})
+
+test('painel: código vence em 10 minutos, e só os 20 mais novos ficam de pé', async (t) => {
+  const { ask, painel, world } = await openPanel(t)
+  const enters = async (code: string) => (await ask(`/entrar?c=${code}`)).headers.location === '/'
+  const inTime = painel.mint()
+  const late = painel.mint()
+  world.now += 10 * 60_000
+  assert.ok(await enters(inTime))
+  world.now += 1
+  assert.ok(!(await enters(late)))
+  const oldest = painel.mint()
+  const kept = Array.from({ length: 20 }, () => painel.mint())
+  assert.ok(!(await enters(oldest)))
+  assert.ok(await enters(kept[0]!))
+})
+
+test('painel: 30 tentativas de entrada por minuto; a seguinte recebe 429 mesmo com código bom', async (t) => {
+  const { ask, painel, world } = await openPanel(t)
+  for (let i = 0; i < 30; i++) assert.equal((await ask('/entrar?c=x')).status, 302)
+  const code = painel.mint()
+  assert.equal((await ask(`/entrar?c=${code}`)).status, 429)
+  world.now += 60_000
+  assert.equal((await ask(`/entrar?c=${code}`)).headers.location, '/')
+})
+
+test('painel: toda rota que muda algo exige Origin do painel e x-painel; sair derruba a sessão', async (t) => {
+  const { ask, enter, origin, store, world } = await openPanel(t)
+  const { cookie } = await enter()
+  const other = store.panelSessions()[0]!.idHash
+  const bad: Record<string, string>[] = [
+    {}, { origin }, { 'x-painel': '1' }, { origin, 'x-painel': '0' },
+    { origin: 'https://evil.example', 'x-painel': '1' }, { origin: 'null', 'x-painel': '1' }, { origin: 'http://127.0.0.1:1', 'x-painel': '1' },
+  ]
+  for (const [method, path] of [['POST', '/api/sair'], ['POST', '/api/conexao/parear'], ['POST', '/api/conexao/retomar'], ['DELETE', `/api/acessos/${other}`]] as const)
+    for (const headers of bad) assert.equal((await ask(path, { cookie, ...headers }, method)).status, 403, `${method} ${path} ${JSON.stringify(headers)}`)
+  assert.equal(world.paired, 0)
+
+  const own = { cookie, origin, 'x-painel': '1' }
+  assert.equal((await ask('/api/conexao/parear', own, 'POST')).status, 202)
+  assert.equal(world.paired, 1)
+  assert.deepEqual(JSON.parse((await ask('/api/conexao/retomar', own, 'POST')).body), { conectado: false })
+  assert.equal((await ask('/api/sair', { cookie })).status, 405)
+  const out = await ask('/api/sair', own, 'POST')
+  assert.equal(out.status, 200)
+  assert.match(out.headers['set-cookie']![0]!, /^painel=; .*Max-Age=0$/)
+  assert.equal((await ask('/api/estado', { cookie })).status, 401)
+})
+
+test('painel: sessão parada há mais de 30 dias não vale e sai do banco; usada, dura; ficam as 20 mais novas', async (t) => {
+  const { ask, enter, store, world } = await openPanel(t)
+  const day = 24 * 60 * 60_000
+  const { cookie } = await enter()
+  world.now += 29 * day
+  assert.equal((await ask('/api/estado', { cookie })).status, 200)
+  world.now += 29 * day
+  assert.equal((await ask('/api/estado', { cookie })).status, 200, 'o uso renova')
+  world.now += 31 * day
+  assert.equal((await ask('/api/estado', { cookie })).status, 401)
+  assert.deepEqual(store.panelSessions(), [])
+
+  for (let i = 0; i < 21; i++) store.addPanelSession(`h${i}`, 'x', i)
+  assert.deepEqual([store.panelSessions().length, store.panelSessions()[0]!.idHash, store.panelSessions().at(-1)!.idHash], [20, 'h20', 'h1'])
+  assert.ok(store.touchPanelSession('h20', 60 * 60_000, day)) // menos de uma hora de diferença: não escreve
+  assert.equal(store.panelSessions()[0]!.seen, 20)
+})
+
+test('painel: só arquivos de dentro da pasta e de tipo conhecido são servidos, byte a byte', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'painel-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'painel')
+  mkdirSync(join(dir, 'fontes'), { recursive: true })
+  mkdirSync(join(root, 'painel-vizinha'))
+  mkdirSync(join(dir, 'pasta.js'))
+  writeFileSync(join(dir, 'index.html'), '<p>${status} {{conta}}</p>')
+  writeFileSync(join(dir, 'arquivo.exe'), 'x')
+  writeFileSync(join(dir, '.env'), 'x')
+  writeFileSync(join(dir, 'fontes', 'a.woff2'), Buffer.from([0, 255, 128]))
+  writeFileSync(join(root, 'fora.js'), 'fora')
+  writeFileSync(join(root, 'painel-vizinha', 'fora.js'), 'fora')
+  symlinkSync(join(root, 'fora.js'), join(dir, 'atalho.js'))
+  symlinkSync(root, join(dir, 'saida'))
+  const { ask } = await openPanel(t, { dir })
+
+  const page = await ask('/')
+  assert.deepEqual([page.status, page.body, page.headers['content-type']], [200, '<p>${status} {{conta}}</p>', 'text/html; charset=utf-8'])
+  assert.deepEqual([(await ask('/painel/fontes/a.woff2')).headers['content-type'], (await ask('/', {}, 'HEAD')).body], ['font/woff2', ''])
+  assert.equal((await ask('/', {}, 'POST')).status, 405)
+  for (const path of [
+    '/painel/../fora.js', '/painel/..%2ffora.js', '/painel/%2e%2e/fora.js', '/painel/fontes/../../fora.js', '/painel/../painel-vizinha/fora.js',
+    `/painel/${join(root, 'fora.js')}`, `/painel/${encodeURIComponent(join(root, 'fora.js'))}`, '/painel/atalho.js', '/painel/saida/fora.js',
+    '/painel/../src/server.ts', '/painel/arquivo.exe', '/painel/.env', '/painel/', '/painel/pasta.js', '/painel/nao-ha.js', '/painel/index.html%00.js', '/painel/%zz.js',
+  ])
+    assert.equal((await ask(path)).status, 404, path)
+})
+
+test('painel: toda resposta leva os cabeçalhos de segurança; as de dado e de entrada não ficam em cache', async (t) => {
+  const { ask, enter, world, origin } = await openPanel(t)
+  const { cookie, reply } = await enter()
+  world.fail = true
+  const failed = await ask('/api/conexao/parear', { cookie, origin, 'x-painel': '1' }, 'POST')
+  assert.deepEqual([failed.status, failed.body.includes('detalhe interno')], [500, false])
+  const fresh = [reply, failed, await ask('/api/estado'), await ask('/api/estado', { cookie }), await ask('/api/nada', { cookie }), await ask('/acesso', {}, 'POST'), await ask('/entrar')]
+  const all = [...fresh, await ask('/'), await ask('/painel/entrar.js'), await ask('/painel/nao-ha.js'), await ask('/', { host: 'evil.example' })]
+  for (const { headers } of all) {
+    assert.equal(headers['content-security-policy'], "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+    assert.deepEqual([headers['x-content-type-options'], headers['referrer-policy']], ['nosniff', 'no-referrer'])
+    assert.equal(headers['access-control-allow-origin'], undefined)
+  }
+  for (const { headers } of fresh) assert.equal(headers['cache-control'], 'no-store')
+})
+
+test('painel: a página não tem script nem estilo embutido, nem endereço de fora, que a CSP bloquearia', () => {
+  const html = readFileSync(join(import.meta.dirname, '..', 'painel', 'index.html'), 'utf8')
+  assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)|<style|\sstyle=|\son\w+=|https?:\/\//i)
+})
+
+test('painel: /api/estado traz a reconexão, a hora do servidor e, parado, o motivo que pede ação', async (t) => {
+  const { ask, enter, world } = await openPanel(t)
+  const { cookie } = await enter()
+  const estado = async () => JSON.parse((await ask('/api/estado', { cookie })).body)
+  world.state = { status: 'desconectado', lastError: 'caiu', account: '551@s.whatsapp.net', downSince: 0, retryAt: 60_000 }
+  const { agora, fuso, ...rest } = await estado()
+  assert.deepEqual(rest, {
+    versao: '9.9.9',
+    conexao: { status: 'desconectado', conta: '551@s.whatsapp.net', ultimoErro: 'caiu', foraDesde: '1970-01-01T00:00:00.000Z', proximaTentativa: '1970-01-01T00:01:00.000Z', parado: false },
+    modoAutonomo: true,
+    pedemODono: 2,
+  })
+  assert.equal(agora, new Date(world.now).toLocaleString('sv-SE').slice(0, 16).replace(' ', 'T'))
+  assert.equal(fuso, Intl.DateTimeFormat().resolvedOptions().timeZone)
+  world.state = { status: 'desconectado', lastError: 'caiu', halted: 'pareie de novo' }
+  const { conexao } = await estado()
+  assert.deepEqual(conexao, { status: 'desconectado', ultimoErro: 'pareie de novo', parado: true })
+})
+
+test('painel: os eventos trazem o estado, o QR quando aparece e quando some, e o que for publicado', async (t) => {
+  const { enter, painel, origin, world } = await openPanel(t)
+  const events = await openEvents(origin, (await enter()).cookie)
+  assert.equal(events.response.headers.get('content-type'), 'text/event-stream; charset=utf-8')
+  const first = await events.next()
+  assert.deepEqual([first!.type, first!.data.conexao.status], ['estado', 'desconectado'])
+  painel.publish('atividade', { id: 1 })
+  assert.deepEqual(await events.next(), { type: 'atividade', data: { id: 1 } })
+  world.now += 60_000 // só a hora mudou: não é motivo para evento
+  world.state = { status: 'desconectado', qr: 'texto-do-qr' }
+  const qr = await events.next()
+  assert.equal(qr!.type, 'qr')
+  assert.match(qr!.data.svg, /^<svg/)
+  world.state = { status: 'conectado' }
+  assert.equal((await events.next())!.data.conexao.status, 'conectado')
+  assert.deepEqual(await events.next(), { type: 'qr', data: { svg: null } })
+  await events.close()
+})
+
+test('painel: revogar um acesso ou deixá-lo vencer fecha os eventos abertos dele', async (t) => {
+  const { ask, enter, origin, world } = await openPanel(t)
+  const [a, b] = [(await enter()).cookie, (await enter()).cookie]
+  const acessos = async (cookie: string) => JSON.parse((await ask('/api/acessos', { cookie })).body) as { id: string; atual: boolean }[]
+  const list = await acessos(a)
+  assert.deepEqual(Object.keys(list[0]!).sort(), ['atual', 'criado', 'id', 'rotulo', 'visto'])
+  const other = list.find((s) => !s.atual)!
+  const events = await openEvents(origin, b)
+  assert.equal((await events.next())!.type, 'estado')
+  const revoke = () => ask(`/api/acessos/${other.id}`, { cookie: a, origin, 'x-painel': '1' }, 'DELETE').then((r) => r.status)
+  assert.equal(await revoke(), 200)
+  world.state = { status: 'conectado', qr: 'novo' }
+  assert.equal(await events.next(), undefined, 'fechou sem contar a mudança')
+  assert.equal(await revoke(), 404)
+  assert.equal((await acessos(a)).length, 1)
+
+  world.state = { status: 'conectado' }
+  const mine = await openEvents(origin, a)
+  await mine.next()
+  world.now += 31 * 24 * 60 * 60_000
+  assert.equal(await mine.next(), undefined)
+})
+
+test('painel: com endereço público https, o Host dele é aceito e o cookie sai com Secure; localmente, não', async (t) => {
+  const { ask, enter, port } = await openPanel(t, { publicUrl: 'https://Painel.Exemplo.net/' })
+  const host = 'painel.exemplo.net'
+  const { reply, cookie } = await enter({ host })
+  assert.match(reply.headers['set-cookie']![0]!, /; Secure$/)
+  const sair = (origin: string) => ask('/api/sair', { host, cookie, origin, 'x-painel': '1' }, 'POST').then((r) => r.status)
+  assert.equal(await sair('http://painel.exemplo.net'), 403)
+  assert.equal(await sair('https://painel.exemplo.net'), 200)
+  assert.doesNotMatch((await enter({ host: `localhost:${port}` })).reply.headers['set-cookie']![0]!, /Secure/)
+})
+
+test('painel: endereço público que não é http não libera nada, nem a origem "null"', async (t) => {
+  for (const publicUrl of ['data:text/html,x', 'file:///x', 'não é endereço']) {
+    const { ask, enter } = await openPanel(t, { publicUrl })
+    const { cookie } = await enter()
+    assert.equal((await ask('/api/sair', { cookie, origin: 'null', 'x-painel': '1' }, 'POST')).status, 403, publicUrl)
+  }
+})
+
+test('painel: readJson lê o corpo, e recusa o que passa do teto ou não é JSON', async (t) => {
+  const server = createServer((req, res) => {
+    readJson(req, 20).then(
+      (data) => res.end(JSON.stringify(data)),
+      (e) => res.writeHead(e.status, { connection: 'close' }).end(e.message),
+    )
+  }).listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => closeServer(server))
+  const post = async (body: string) => {
+    const r = await fetch(baseUrl(server), { method: 'POST', body })
+    return [r.status, await r.text()]
+  }
+  assert.deepEqual(await post('{"a":"é"}'), [200, '{"a":"é"}'])
+  assert.deepEqual(await post('"' + 'x'.repeat(30) + '"'), [413, 'Conteúdo grande demais.'])
+  assert.equal((await post('{'))[0], 400)
+})
+
+// Tempos de cada etapa da resposta: o relógio do harness só anda quando o teste manda.
+test('tempos: a linha da resposta guarda a espera, o modelo e o envio', async (t) => {
+  let advance = (_ms: number): void => {}
+  const h = logged(t, { ask: async () => (advance(2_000), 'pronto') })
+  advance = h.advance
+  h.receive({})
+  h.advance(8_000) // a espera antes de responder
+  await h.settle()
+  const [line] = h.log
+  assert.deepEqual([line!.msWait, line!.msModel, line!.msSend, line!.msVoice], [8_000, 2_000, 0, undefined])
+})
+
+test('tempos: a voz é medida, e a tentativa que falha também conta', async (t) => {
+  let advance = (_ms: number): void => {}
+  let fails = false
+  const h = logged(t, {
+    voice: {
+      wasAudio: () => true,
+      send: async () => {
+        advance(fails ? 1_000 : 5_000)
+        if (fails) throw new Error('voz fora')
+        return 'voz1'
+      },
+      maxChars: 500,
+    },
+  })
+  advance = h.advance
+  h.receive({})
+  await h.settle()
+  fails = true
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.log.map((e) => [e.msVoice, e.msSend]), [[5_000, undefined], [1_000, 0]])
+  assert.equal(h.sent.length, 1, 'a segunda resposta saiu em texto')
+})
+
+test('voz: o servidor é aquecido antes de o modelo terminar, só quando o cliente mandou áudio', async (t) => {
+  const events: string[] = []
+  const h = harness(t, {
+    ask: async () => {
+      events.push('ask')
+      await new Promise(setImmediate)
+      events.push('ask terminou')
+      return 'ok'
+    },
+    voice: { wasAudio: (id) => id === 'in1', send: async () => 'voz1', maxChars: 500, warm: () => void events.push('warm') },
+  })
+  const answer = async () => {
+    h.receive({})
+    await h.settle()
+    await new Promise(setImmediate) // o `ask` falso cede a vez uma vez
+  }
+  await answer() // in1: áudio
+  assert.deepEqual(events, ['warm', 'ask', 'ask terminou'])
+  events.length = 0
+  await answer() // texto
+  assert.deepEqual(events, ['ask', 'ask terminou'])
+})
+
+test('voz: agente silencioso não aquece o servidor de voz', async (t) => {
+  let warmed = 0
+  const h = harness(
+    t,
+    { voice: { wasAudio: () => true, send: async () => 'voz1', maxChars: 500, warm: () => void warmed++ } },
+    { ...AGENT, silencioso: 1 },
+  )
+  h.receive({})
+  await h.settle()
+  assert.equal(warmed, 0)
+})
+
+test('voz: aquecimento que lança não impede a resposta', async (t) => {
+  const h = voiceHarness(t, {
+    warm: () => {
+      throw new Error('não ligou')
+    },
+  })
+  h.receive({})
+  await h.settle()
+  assert.deepEqual(h.spoken, ['re: oi'])
+})
+
+const answeredLine = (ts: number, over: Partial<ActivityEntry> = {}): ActivityEntry => ({
+  ts, chat: CHAT, agent: 'loja', outcome: 'respondida', reason: '', detail: '', ...over,
+})
+
+test('tempos: o resumo é a mediana de cada etapa das respostas medidas no período', () => {
+  const s = openStore(':memory:')
+  const t0 = 1_800_000_000_000
+  assert.equal(s.activityTimes(t0 / 1000), null)
+  s.recordActivity(answeredLine(t0 - 1, { msModel: 50_000 })) // antes do período
+  s.recordActivity(answeredLine(t0, { reason: 'pedido_do_dono' })) // sem medida
+  assert.equal(s.activityTimes(t0 / 1000), null)
+  s.recordActivity(answeredLine(t0 + 1, { msModel: 1_000, msWait: 8_000, msSend: 100 }))
+  s.recordActivity(answeredLine(t0 + 2, { msModel: 2_000, msWait: 9_000, msSend: 300 }))
+  s.recordActivity(answeredLine(t0 + 3, { msModel: 9_000, msWait: 30_000 }))
+  assert.deepEqual(s.activityTimes(t0 / 1000), { respostas: 3, esperaMs: 9_000, modeloMs: 2_000, vozMs: null, envioMs: 200 })
+  const [last] = s.activity(1)
+  assert.deepEqual([last!.msWait, last!.msModel, last!.msVoice, last!.msSend], [30_000, 9_000, null, null])
+  s.close()
+})
+
+test('tempos: banco com a tabela antiga, sem a espera, ganha a coluna sem perder linha', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-tempos-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'messages.db')
+  const old = new DatabaseSync(path)
+  old.exec(`CREATE TABLE activity(
+    id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, chat TEXT NOT NULL, agent TEXT NOT NULL,
+    outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+    ms_model INTEGER, ms_voice INTEGER, ms_send INTEGER)`)
+  old.exec("INSERT INTO activity (ts, chat, agent, outcome, reason, detail) VALUES (1, 'a', 'loja', 'respondida', '', '')")
+  old.close()
+  const s = openStore(path)
+  s.recordActivity(answeredLine(2, { msWait: 8_000, msModel: 2_000 }))
+  assert.deepEqual(s.activity().map((a) => [a.ts, a.msWait, a.msModel]), [[2, 8_000, 2_000], [1, null, null]])
+  s.close()
+  openStore(path).close() // abrir de novo não tropeça na coluna que já existe
 })

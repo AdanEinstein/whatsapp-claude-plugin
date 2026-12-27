@@ -8,6 +8,7 @@ import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
 import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseKey, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, statuses, statusShape, updateAgent } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
+import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
 import { isVoiceFile, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
@@ -96,6 +97,7 @@ export function buildServer(): McpServer {
             destinosLiberadosNoChat: approvedTargets(store),
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
+          temposDeRespostaUltimos7Dias: store.activityTimes(Date.now() / 1000 - 7 * 86_400),
           audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
           voz: {
             ligada: voiceOn(),
@@ -107,6 +109,8 @@ export function buildServer(): McpServer {
           },
           retencaoDeMensagensEmDias: config.retentionDays,
           maximoDeImagensNoCatalogo: config.maxImages,
+          // Só o endereço: nenhuma tool entrega link de entrada nem código (ver painel.ts).
+          painel: config.stdio ? null : { endereco: config.painelUrl || `http://127.0.0.1:${config.port}`, comoEntrar: COMO_ENTRAR },
           senhaHttpDefinida: !!config.httpToken,
           origemDosAjustes: Object.fromEntries(Object.entries(describeSettings(store)).map(([chave, a]) => [chave, a.origem])),
         }),
