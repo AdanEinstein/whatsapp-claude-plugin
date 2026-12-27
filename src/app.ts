@@ -1,7 +1,9 @@
 // O programa em si: conexão com o WhatsApp, agentes, chat de configuração e faxina.
 // Importar este arquivo já abre auth.db e messages.db: em HTTP, só depois de a porta ser nossa (server.ts).
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { serverInfo } from './brand.ts'
 import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
@@ -14,11 +16,68 @@ import { hideAccessCode, innerContent, messageText, timestampSeconds } from './s
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
-import { seedFromEnv } from './settings.ts'
-import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
+import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
+import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
 import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 export { buildServer } from './tools.ts'
+
+// O id que o servidor de fala deu à voz do arquivo fica no banco: ela é importada uma vez, não a cada subida.
+const voiceMemory = { get: () => store.setting('ttsVoiceImport'), set: (value: string) => store.setSetting('ttsVoiceImport', value) }
+const voiceId = makeVoiceId(voiceMemory)
+// Uma instância só: os agentes enviam por ela e o painel vê e desfaz a pausa dela.
+const sendSpoken = guardVoice(
+  async (chat: string, text: string, via: string) => {
+    await ensureSpeechServer()
+    return sendVoice(chat, await synthesize(text, await voiceId()), text, via)
+  },
+  (failure) => store.setSetting('ttsLastFailure', JSON.stringify(failure)),
+)
+
+/** O endereço do servidor de voz para mostrar, sem usuário nem senha que alguém tenha posto nele. */
+function shownTtsUrl(): string {
+  const url = URL.parse(config.ttsUrl)
+  if (!url || (!url.username && !url.password)) return config.ttsUrl
+  url.username = url.password = ''
+  return url.href
+}
+
+/** Guarda o arquivo enviado pelo painel e o importa agora. Não deu: volta o ajuste anterior e apaga o arquivo. */
+async function uploadVoice(nome: string, bytes: Buffer): Promise<string> {
+  // O VoiceStudio se fecha sozinho quando fica parado: enviar o arquivo é pedido do dono, então liga antes de importar.
+  await ensureSpeechServer()
+  // O nome no disco é gerado aqui: nada do navegador entra no caminho, e um envio não sobrescreve a voz em uso.
+  const extension = /\.(ovsvoice|omnivoice)$/i.exec(nome)![0].toLowerCase()
+  const path = await storeVoiceFile(join(config.dataDir, 'voz'), randomUUID() + extension, bytes)
+  const before = store.setting('cfg:ttsVoice')
+  writeSetting(store, 'ttsVoice', path)
+  try {
+    return await voiceId()
+  } catch (e) {
+    // Só desfaz o que este envio gravou: o dono pode ter escolhido outra voz enquanto importava.
+    if (store.setting('cfg:ttsVoice') === path) {
+      if (before === undefined) resetSetting(store, 'ttsVoice')
+      else store.setSetting('cfg:ttsVoice', before)
+    }
+    await rm(path, { force: true })
+    throw e
+  }
+}
+
+/** Caminho de arquivo de voz não vai para o navegador: do texto de uma falha sobra só o nome do arquivo. */
+function withoutPath(text: string): string {
+  const own = join(config.dataDir, 'voz', '/')
+  return (isVoiceFile() ? text.replaceAll(voiceFilePath(), basename(voiceFilePath())) : text).replaceAll(own, '')
+}
+
+function lastVoiceFailure(): VoiceFailure | null {
+  try {
+    const failure = JSON.parse(store.setting('ttsLastFailure') || 'null') as VoiceFailure | null
+    return failure && { quando: failure.quando, erro: withoutPath(String(failure.erro)) }
+  } catch {
+    return null // registro estragado à mão no banco
+  }
+}
 
 const fileServers = () => readMcpFile(config.agentMcpConfig)
 /** O portão MCP, um por processo. Só atende depois que server.ts o liga à porta. */
@@ -42,6 +101,32 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
+    voz: {
+      config: () => ({
+        ligada: voiceOn(),
+        servidor: shownTtsUrl(),
+        voz: isVoiceFile() ? savedVoiceId(voiceMemory) : config.ttsVoice,
+        arquivo: isVoiceFile() ? basename(voiceFilePath()) : null,
+        segundos: config.ttsTimeoutSeconds,
+      }),
+      up: speechServerUp,
+      ligando: speechServerStarting,
+      voices: listVoices,
+      choose: (voz) => writeSetting(store, 'ttsVoice', voz),
+      upload: uploadVoice,
+      sample: async (texto) => {
+        await ensureSpeechServer()
+        return speak(texto, await voiceId())
+      },
+      guard: sendSpoken,
+      lastFailure: lastVoiceFailure,
+      hint: (erro) =>
+        voiceHint(withoutPath(erro), {
+          url: shownTtsUrl(),
+          arquivo: isVoiceFile() ? basename(voiceFilePath()) : undefined,
+          segundos: config.ttsTimeoutSeconds,
+        }),
+    },
     bridge,
   })
 
@@ -61,8 +146,6 @@ export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'access
   if (agentBridge) void bridge.migrate() // sem esperar: a primeira execução espera por ela, a conexão não
   else if (store.agents().some((a) => a.ferramentas))
     logger.warn('há agentes com ferramentas, mas elas só funcionam no servidor único por HTTP em 127.0.0.1 (sem --stdio): por aqui eles respondem sem elas')
-  // O id que o servidor de fala deu à voz do arquivo fica no banco: ela é importada uma vez, não a cada subida.
-  const voiceId = makeVoiceId({ get: () => store.setting('ttsVoiceImport'), set: (value) => store.setSetting('ttsVoiceImport', value) })
   // Montado sempre, com o modo autônomo ligado ou não: quem decide se alguém responde é lido a cada uso.
   const runner = makeAgentRunner({
     // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
@@ -105,13 +188,7 @@ export async function start(painel?: Pick<ReturnType<typeof makePainel>, 'access
     voice: {
       on: voiceOn,
       wasAudio,
-      send: guardVoice(
-        async (chat: string, text: string, via: string) => {
-          await ensureSpeechServer()
-          return sendVoice(chat, await synthesize(text, await voiceId()), text, via)
-        },
-        (failure) => store.setSetting('ttsLastFailure', JSON.stringify(failure)),
-      ),
+      send: sendSpoken,
       maxChars: 500,
       // Falha ao ligar é engolida aqui de propósito: aparece no envio, pelo `guardVoice`.
       warm: () => void ensureSpeechServer().catch(() => undefined),
