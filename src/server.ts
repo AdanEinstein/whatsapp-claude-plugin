@@ -3,9 +3,10 @@
 // A porta é a trava de instância. Importar app.ts abre os bancos, então só com import() e depois da porta:
 // nada importado aqui no topo pode chegar a whatsapp.ts.
 import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from './config.ts'
-import { openPort, serve } from './http.ts'
+import { bearerCheck, openPort, serve } from './http.ts'
 import { logger } from './logger.ts'
 import { readOrCreateToken } from './token.ts'
 
@@ -20,8 +21,10 @@ if (config.stdio) {
   const server = await claimPort()
   // Depois da porta: quem sai sem ela não deixa nem o token na pasta.
   const token = config.httpToken || readOrCreateToken(config.dataDir)
-  const { buildServer, start } = await import('./app.ts')
-  serve(server, { token, buildServer, onShutdown: () => process.exit(0) })
+  const { buildPainel, buildServer, start } = await import('./app.ts')
+  // A porta de fato, e não a do ajuste: é ela que o navegador manda no Host.
+  const painel = buildPainel(() => (server.address() as AddressInfo).port, bearerCheck(token))
+  serve(server, { token, buildServer, onShutdown: () => process.exit(0), painel: painel.handle })
   logger.warn(`servidor no ar por HTTP na porta ${config.port}; dados em ${config.dataDir}`)
   await start()
 }

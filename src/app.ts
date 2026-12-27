@@ -1,6 +1,8 @@
 // O programa em si: conexão com o WhatsApp, agentes, chat de configuração e faxina.
 // Importar este arquivo já abre auth.db e messages.db: em HTTP, só depois de a porta ser nossa (server.ts).
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { serverInfo } from './brand.ts'
 import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
 import { claudeReply, makeAgentRunner } from './agent.ts'
@@ -9,12 +11,33 @@ import { startCleanup } from './cleanup.ts'
 import { answerTarget, autonomousOn, avisos, avisosFor, avisosText, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
 import { innerContent, messageText, timestampSeconds } from './store.ts'
 import { loadImage } from './guard.ts'
+import { makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { seedFromEnv } from './settings.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, makeVoiceId, synthesize, voiceFilePath, voiceOn } from './voice.ts'
-import { isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
+import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 export { buildServer } from './tools.ts'
+
+/** O painel web com as dependências de produção. Só existe em HTTP. */
+export const buildPainel = (port: () => number, bearerOk: (authorization: string) => boolean) =>
+  makePainel({
+    dir: join(import.meta.dirname, '..', 'painel'), // vale para src/ e para dist/
+    port,
+    publicUrl: () => config.painelUrl,
+    bearerOk,
+    sessions: {
+      add: store.addPanelSession,
+      touch: store.touchPanelSession,
+      list: store.panelSessions,
+      drop: store.dropPanelSession,
+    },
+    state: getState,
+    summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.unreadChats().length }),
+    pair: connect,
+    resume: ensureConnected,
+    version: serverInfo.version,
+  })
 
 export async function start(): Promise<void> {
   // Só o nome da variável: o valor pode ser segredo.
