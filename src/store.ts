@@ -91,6 +91,8 @@ export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'f
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
 export type ActivityEntry = { ts: number; chat: string; agent: string; outcome: Outcome; reason: string; detail: string }
 export type StoredActivity = ActivityEntry & { id: number }
+/** Um aparelho que entrou no painel. Datas em milissegundos; `label` é o User-Agent, texto de quem pediu. */
+export type PanelSession = { idHash: string; created: number; seen: number; label: string }
 const SAME_ACTIVITY_MS = 10 * 60_000
 
 export function openStore(path: string) {
@@ -184,6 +186,15 @@ export function openStore(path: string) {
      ORDER BY id DESC LIMIT ?3`,
   )
   const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
+  // Sessões do painel. Só o SHA-256 do identificador: quem lê o banco não entra no painel com o que achou aqui.
+  db.exec('CREATE TABLE IF NOT EXISTS painel_sessoes(id_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, seen INTEGER NOT NULL, label TEXT NOT NULL)')
+  const addPanel = db.prepare('INSERT INTO painel_sessoes VALUES (?,?,?,?)')
+  // ponytail: teto de 20 aparelhos; subir se alguém precisar.
+  const capPanel = db.prepare('DELETE FROM painel_sessoes WHERE rowid NOT IN (SELECT rowid FROM painel_sessoes ORDER BY seen DESC, rowid DESC LIMIT 20)')
+  const panelSeen = db.prepare('SELECT seen FROM painel_sessoes WHERE id_hash = ?')
+  const seePanel = db.prepare('UPDATE painel_sessoes SET seen = ? WHERE id_hash = ?')
+  const allPanel = db.prepare('SELECT id_hash AS idHash, created, seen, label FROM painel_sessoes ORDER BY seen DESC, rowid DESC')
+  const dropPanel = db.prepare('DELETE FROM painel_sessoes WHERE id_hash = ?')
   const latest = db.prepare(
     `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
      FROM messages WHERE chat = ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
@@ -312,6 +323,24 @@ export function openStore(path: string) {
     setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
     setSetting: (key: string, value: string): void => void putSetting.run(key, value),
     deleteSetting: (key: string): void => void dropSetting.run(key),
+    addPanelSession(idHash: string, label: string, now: number): void {
+      addPanel.run(idHash, now, now, label)
+      capPanel.run()
+    },
+    /** A sessão ainda vale? Conta o uso; a vencida (sem uso há mais de `maxAgeMs`) é apagada. */
+    touchPanelSession(idHash: string, now: number, maxAgeMs: number): boolean {
+      const row = panelSeen.get(idHash) as { seen: number } | undefined
+      if (!row) return false
+      if (now - row.seen > maxAgeMs) {
+        dropPanel.run(idHash)
+        return false
+      }
+      if (now - row.seen > 60 * 60_000) seePanel.run(now, idHash) // de hora em hora: não é uma escrita por requisição
+      return true
+    },
+    /** Da usada há menos tempo para a mais antiga. */
+    panelSessions: (): PanelSession[] => allPanel.all().map((r) => ({ ...r }) as PanelSession),
+    dropPanelSession: (idHash: string): boolean => Number(dropPanel.run(idHash).changes) > 0,
     close: (): void => db.close(),
   }
 }
