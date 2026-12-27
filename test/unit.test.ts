@@ -21,10 +21,10 @@ import { sweep, trimLog } from '../src/cleanup.ts'
 import { bindSettings, config, resolveDataDir } from '../src/config.ts'
 import { deleteCatalogImage, saveCatalogImage, type CatalogDeps } from '../src/catalog.ts'
 import { anthropic } from '../src/llm.ts'
-import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, SETTING_KEYS, SETTINGS, writeSetting } from '../src/settings.ts'
+import { describeSettings, getSecret, hasSecret, readSetting, resetSetting, seedFromEnv, setSecret, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting } from '../src/settings.ts'
 import { serverInfo } from '../src/brand.ts'
 import { bearerCheck, openPort, serve, startHttp } from '../src/http.ts'
-import { makePainel, readJson, requestAccessLink, voiceServerRefusal, type PainelDados, type PainelState } from '../src/painel.ts'
+import { makePainel, readJson, requestAccessLink, type PainelDados, type PainelState } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
 import { explainEngineError } from '../src/errors.ts'
@@ -3831,7 +3831,31 @@ test('painel dados: trocar o servidor de voz pede a chave de novo, para a guarda
   assert.deepEqual(saved(), ['http://outra.casa', 'chave-nova'])
   assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://terceira.casa', ttsApiKey: null }))[0], 200)
   assert.deepEqual(saved(), ['http://terceira.casa', undefined])
-  assert.equal(voiceServerRefusal(store, 'http://quarta.casa', undefined), undefined, 'sem chave guardada, o endereço muda livre')
+  assert.equal(voiceServerRefusal(store, { ttsUrl: 'http://quarta.casa' }), undefined, 'sem chave guardada, o endereço muda livre')
+})
+
+test('painel dados: com arquivo de voz em uso, o servidor de voz não troca, para a gravação do dono não ir a outro', async (t) => {
+  const { api, store } = await openData(t)
+  const saved = () => ['ttsUrl', 'ttsVoice', 'ttsApiKey'].map((k) => store.setting(`cfg:${k}`))
+  const refused = async (change: object) => {
+    const before = saved()
+    const [status, { erro }] = await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ...change })
+    assert.deepEqual([status, erro], [400, 'Este é outro servidor de voz, e o arquivo de voz em uso seria enviado a ele. Desligue a voz ou escolha uma voz da lista, troque o endereço e envie o arquivo de novo.'])
+    assert.deepEqual(saved(), before)
+  }
+  writeSetting(store, 'ttsUrl', 'http://voz.casa')
+  writeSetting(store, 'ttsVoice', '/dono/eu.ovsvoice')
+  await refused({})
+  writeSetting(store, 'ttsApiKey', 'chave-velha')
+  await refused({})
+  await refused({ ttsApiKey: 'chave-nova' })
+  await refused({ ttsApiKey: null })
+  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://voz.casa/v2' }))[0], 200, 'mesma origem')
+  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ttsVoice: null }))[0], 400, 'a chave guardada ainda segura')
+  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://outra.casa', ttsVoice: null, ttsApiKey: null }))[0], 200)
+  assert.deepEqual(saved(), ['http://outra.casa', undefined, undefined])
+  writeSetting(store, 'ttsVoice', '/dono/eu.ovsvoice')
+  assert.equal((await api('PATCH', '/api/ajustes', { ttsUrl: 'http://terceira.casa', ttsVoice: 'Minha Voz' }))[0], 200)
 })
 
 test('painel dados: agente é criado, mudado em parte e apagado; nome repetido é 409', async (t) => {

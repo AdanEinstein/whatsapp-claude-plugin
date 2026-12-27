@@ -199,6 +199,27 @@ export function writeSetting(store: Gravador, chave: string, raw: string): void 
   store.setSetting(`cfg:${chave}`, raw)
 }
 
+/**
+ * A chave do servidor de voz e o arquivo de voz em uso são enviados a `ttsUrl`: trocar só o endereço os entregaria a
+ * outro servidor. Devolve o motivo da recusa, ou `undefined` se pode. Em `mudancas`, o texto novo de cada ajuste do
+ * mesmo pedido: `null` = volta ao padrão; ausente = não muda. Quem muda `ttsUrl` a pedido de alguém passa por aqui.
+ */
+export function voiceServerRefusal(store: Leitor, mudancas: { ttsUrl?: string | null; ttsApiKey?: string | null; ttsVoice?: string | null }): string | undefined {
+  if (mudancas.ttsUrl === undefined) return undefined
+  const origem = (endereco: string) => {
+    const u = URL.parse(endereco)
+    return u ? `${u.protocol}//${u.host}` : undefined // `origin` seria "null" fora de http e https
+  }
+  const nova = origem(settingValue('ttsUrl', mudancas.ttsUrl ?? undefined))
+  if (nova !== undefined && nova === origem(readSetting(store, 'ttsUrl'))) return undefined
+  const voz = mudancas.ttsVoice === undefined ? readSetting(store, 'ttsVoice') : settingValue('ttsVoice', mudancas.ttsVoice ?? undefined)
+  if (ehArquivoDeVoz(voz))
+    return 'Este é outro servidor de voz, e o arquivo de voz em uso seria enviado a ele. Desligue a voz ou escolha uma voz da lista, troque o endereço e envie o arquivo de novo.'
+  if (mudancas.ttsApiKey === undefined && readSetting(store, 'ttsApiKey'))
+    return 'Este é outro servidor de voz, e a chave guardada seria enviada a ele. Informe a chave de novo, ou apague-a, junto com o endereço.'
+  return undefined
+}
+
 /** Volta um ajuste ao padrão. */
 export function resetSetting(store: Gravador, chave: string): void {
   entrada(chave)

@@ -13,7 +13,7 @@ import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, autonomousOn, avisos, avisosShape, listPauses, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
-import { describeSettings, readSetting, resetSetting, SETTING_KEYS, SETTINGS, settingValue, writeSetting, type Setting, type SettingKey } from './settings.ts'
+import { describeSettings, resetSetting, SETTING_KEYS, SETTINGS, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
 import type { Agent, openStore, PanelSession } from './store.ts'
 
 const CODE_MS = 10 * 60_000
@@ -203,22 +203,6 @@ function settingText(kind: Kind, value: unknown): string | undefined {
 }
 const KIND_HINT: Record<Kind, string> = { texto: 'precisa ser um texto', numero: 'precisa ser um número', booleano: 'precisa ser verdadeiro ou falso', lista: 'precisa ser uma lista de textos, sem vírgula dentro de um item' }
 
-/**
- * A chave do servidor de voz vai no cabeçalho para `ttsUrl`: trocar só o endereço a entregaria a outro servidor.
- * Devolve o motivo da recusa, ou `undefined` se pode. `url`: o texto novo (vazio = padrão); `key`: a chave que veio
- * no mesmo pedido, `null` para apagar, `undefined` se não veio. Toda rota que muda `ttsUrl` passa por aqui.
- */
-export function voiceServerRefusal(store: Pick<PainelDados['store'], 'setting'>, url: string, key: string | null | undefined): string | undefined {
-  if (key !== undefined || !readSetting(store, 'ttsApiKey')) return undefined
-  const place = (text: string) => {
-    const u = URL.parse(text)
-    return u ? `${u.protocol}//${u.host}` : undefined // `origin` seria "null" fora de http e https
-  }
-  const next = place(settingValue('ttsUrl', url))
-  if (next !== undefined && next === place(readSetting(store, 'ttsUrl'))) return undefined
-  return 'Este é outro servidor de voz, e a chave guardada seria enviada a ele. Informe a chave de novo, ou apague-a, junto com o endereço.'
-}
-
 /** Confere todas as mudanças e só então grava: um erro em qualquer chave não grava nenhuma. */
 function changeSettings(store: PainelDados['store'], changes: Record<string, unknown>): void {
   const texts = new Map<SettingKey, string | null>() // null = volta ao padrão
@@ -245,11 +229,10 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
     if (!empty && caminho?.(String(read))) throw new HttpError(400, `${rotulo}: isto é um caminho de arquivo: muda no ambiente ou pelo comando \`ajuste\`.`)
     texts.set(chave, empty ? null : text)
   }
-  const url = texts.get('ttsUrl')
-  const refusal = url === undefined ? undefined : voiceServerRefusal(store, url ?? '', texts.get('ttsApiKey'))
+  const refusal = voiceServerRefusal(store, { ttsUrl: texts.get('ttsUrl'), ttsApiKey: texts.get('ttsApiKey'), ttsVoice: texts.get('ttsVoice') })
   if (refusal) throw new HttpError(400, refusal)
-  // Segredos primeiro: se a gravação parar no meio, a chave antiga não fica valendo com o endereço novo.
-  for (const [chave, text] of [...texts].sort(([a], [b]) => +!!setting(b).segredo - +!!setting(a).segredo))
+  // O endereço por último: se a gravação parar no meio, a chave e a voz antigas não ficam valendo com o servidor novo.
+  for (const [chave, text] of [...texts].sort(([a], [b]) => +(a === 'ttsUrl') - +(b === 'ttsUrl')))
     if (text === null) resetSetting(store, chave)
     else writeSetting(store, chave, text)
 }
