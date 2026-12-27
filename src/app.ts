@@ -43,6 +43,8 @@ function shownTtsUrl(): string {
 
 /** Guarda o arquivo enviado pelo painel e o importa agora. Não deu: volta o ajuste anterior e apaga o arquivo. */
 async function uploadVoice(nome: string, bytes: Buffer): Promise<string> {
+  // O VoiceStudio se fecha sozinho quando fica parado: enviar o arquivo é pedido do dono, então liga antes de importar.
+  await ensureSpeechServer()
   // O nome no disco é gerado aqui: nada do navegador entra no caminho, e um envio não sobrescreve a voz em uso.
   const extension = /\.(ovsvoice|omnivoice)$/i.exec(nome)![0].toLowerCase()
   const path = await storeVoiceFile(join(config.dataDir, 'voz'), randomUUID() + extension, bytes)
@@ -61,9 +63,16 @@ async function uploadVoice(nome: string, bytes: Buffer): Promise<string> {
   }
 }
 
+/** Caminho de arquivo de voz não vai para o navegador: do texto de uma falha sobra só o nome do arquivo. */
+function withoutPath(text: string): string {
+  const own = join(config.dataDir, 'voz', '/')
+  return (isVoiceFile() ? text.replaceAll(voiceFilePath(), basename(voiceFilePath())) : text).replaceAll(own, '')
+}
+
 function lastVoiceFailure(): VoiceFailure | null {
   try {
-    return JSON.parse(store.setting('ttsLastFailure') || 'null') as VoiceFailure | null
+    const failure = JSON.parse(store.setting('ttsLastFailure') || 'null') as VoiceFailure | null
+    return failure && { quando: failure.quando, erro: withoutPath(String(failure.erro)) }
   } catch {
     return null // registro estragado à mão no banco
   }
@@ -107,7 +116,11 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
       guard: sendSpoken,
       lastFailure: lastVoiceFailure,
       hint: (erro) =>
-        voiceHint(erro, { url: shownTtsUrl(), arquivo: isVoiceFile() ? voiceFilePath() : undefined, segundos: config.ttsTimeoutSeconds }),
+        voiceHint(withoutPath(erro), {
+          url: shownTtsUrl(),
+          arquivo: isVoiceFile() ? basename(voiceFilePath()) : undefined,
+          segundos: config.ttsTimeoutSeconds,
+        }),
     },
   })
 
