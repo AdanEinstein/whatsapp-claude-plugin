@@ -286,10 +286,14 @@ export async function ensureConnected(timeoutMs = 20_000): Promise<boolean> {
   return open()
 }
 
-/** Fora do ar e sem causa guardada: o servidor subiu com outra sessão dona da conexão. Calculado na leitura. */
+/**
+ * Por que está fora do ar, calculado na leitura. Outra sessão dona da conexão vem antes da causa guardada: ela pode
+ * ter assumido depois de uma queda, ou já estar ativa quando este servidor subiu, e o que resolve é retomar.
+ */
 const currentCause = (): Causa | undefined => {
   if (status === 'conectado') return undefined
-  return cause ?? (hasSession() && otherSessionActive() ? 'tomada' : undefined)
+  if (hasSession() && otherSessionActive()) return 'tomada'
+  return cause
 }
 
 export const getState = () => ({
