@@ -11,11 +11,11 @@ import { z } from 'zod'
 import { BridgeError, type Bridge } from './bridge.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
-import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, autonomousOn, avisos, avisosShape, listPauses, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
+import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, assistantName, assistantNameShape, autonomousOn, avisos, avisosShape, listPauses, loosens, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import type { Causa } from './reconnect.ts'
-import { checkSetting, describeSettings, saveSettings, SETTING_KEYS, SETTINGS, type Setting, type SettingKey } from './settings.ts'
+import { checkSetting, describeSettings, saveSettings, SETTING_KEYS, SETTINGS, voiceServerRefusal, type Setting, type SettingKey } from './settings.ts'
 import type { Agent, openStore, PanelSession } from './store.ts'
 import { isVoiceFile, MAX_VOICE_BYTES, shownTtsUrl } from './voice.ts'
 
@@ -263,6 +263,7 @@ const targetBody = z.strictObject({ destino: z.string().min(1).max(100), agente:
 // Sem `path`: vindo do navegador, seria leitura de qualquer arquivo da máquina.
 const imageBody = z.strictObject({ nome: imageShape.nome, descricao: imageShape.descricao, base64: z.string().min(1) })
 const settingsBody = z.record(z.string(), z.unknown())
+const assistantBody = z.strictObject({ nome: z.preprocess((v) => (v === '' ? null : v), assistantNameShape.nullable()) })
 
 const setting = (chave: SettingKey): Setting<unknown> => SETTINGS[chave]
 const ORIGINS = { padrão: 'padrao', ambiente: 'ambiente', alterado: 'painel' } as const
@@ -282,8 +283,11 @@ function settingText(kind: Kind, value: unknown): string | undefined {
 }
 const KIND_HINT: Record<Kind, string> = { texto: 'precisa ser um texto', numero: 'precisa ser um número', booleano: 'precisa ser verdadeiro ou falso', lista: 'precisa ser uma lista de textos, sem vírgula dentro de um item' }
 
-/** Confere todas as mudanças e só então grava: um erro em qualquer chave não grava nenhuma. */
-function changeSettings(store: PainelDados['store'], changes: Record<string, unknown>): void {
+/**
+ * Confere todas as mudanças e só então grava: um erro em qualquer chave não grava nenhuma. Se alguma afrouxa uma trava e
+ * o dono ainda não confirmou, também não grava nada: devolve o risco para a tela mostrar.
+ */
+function changeSettings(store: PainelDados['store'], changes: Record<string, unknown>, confirmed: boolean): { erro: string; confirmar: SettingKey[] } | undefined {
   const texts = new Map<SettingKey, string | null>() // null = volta ao padrão
   for (const [name, value] of Object.entries(changes)) {
     if (!Object.hasOwn(SETTINGS, name))
@@ -302,8 +306,16 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
       throw new HttpError(400, e instanceof Error ? e.message : `${setting(chave).rotulo}: valor inválido.`) // frase do registro, sem o valor
     }
   }
-  const refusal = saveSettings(store, texts)
+  // Antes da pergunta, como no chat: o dono não confirma o que não vai valer.
+  const refusal = voiceServerRefusal(store, Object.fromEntries(texts))
   if (refusal) throw new HttpError(400, refusal)
+  const risks = confirmed ? [] : [...texts].flatMap(([chave, text]) => {
+    const risco = loosens(store, chave, text ?? '')
+    return risco ? [{ chave, risco }] : []
+  })
+  if (risks.length) return { erro: risks.map(({ chave, risco }) => `${setting(chave).rotulo}: ${risco}`).join('\n'), confirmar: risks.map((r) => r.chave) }
+  saveSettings(store, texts)
+  return undefined
 }
 
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {
@@ -311,10 +323,12 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
     const all = describeSettings(store)
     return SETTING_KEYS.map((chave) => {
       const { rotulo, valor, origem, trava, segredo } = all[chave]
+      const { padrao, env, risco } = setting(chave)
       const caminho = !segredo && !!setting(chave).caminho?.(String(valor))
       const definido = Array.isArray(valor) ? valor.length > 0 : !!valor
       // Segredo e caminho de arquivo não saem daqui: só se estão definidos. O endereço da voz sai sem usuário e senha.
-      return { chave, rotulo, tipo: kindOf(chave), valor: segredo || caminho ? null : chave === 'ttsUrl' ? shownTtsUrl(String(valor)) : valor, definido, origem: ORIGINS[origem], trava, segredo, caminho }
+      const shown = (v: unknown) => (segredo || caminho ? null : chave === 'ttsUrl' ? shownTtsUrl(String(v)) : v)
+      return { chave, rotulo, tipo: kindOf(chave), valor: shown(valor), padrao: shown(padrao), definido, origem: ORIGINS[origem], env: env ?? null, trava, risco: risco ?? null, segredo, caminho }
     })
   }
   const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)) })
@@ -335,7 +349,9 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       logger.warn(e)
       throw new HttpError(503, 'Não consegui falar com o WhatsApp agora. Confira a conexão e tente de novo.')
     })
-  const search = (req: IncomingMessage) => new URLSearchParams(req.url!.split('?')[1]).get('busca') ?? ''
+  const query = (req: IncomingMessage, name: string) => new URLSearchParams(req.url!.split('?')[1]).get(name) ?? ''
+  const search = (req: IncomingMessage) => query(req, 'busca')
+  const assistant = () => ({ nome: assistantName(store), padrao: config.agentWakeWord })
   const param = (params: string[]): string => {
     try {
       return decodeURIComponent(params[0]!)
@@ -354,8 +370,17 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       method: 'PATCH',
       path: /^\/api\/ajustes$/,
       async run({ req, res }) {
-        changeSettings(store, await body(req, settingsBody))
-        sendJson(res, 200, settings())
+        const ask = changeSettings(store, await body(req, settingsBody), query(req, 'confirma') === '1')
+        sendJson(res, ask ? 409 : 200, ask ?? settings())
+      },
+    },
+    { method: 'GET', path: /^\/api\/assistente$/, run: ({ res }) => sendJson(res, 200, assistant()) },
+    {
+      method: 'PUT',
+      path: /^\/api\/assistente$/,
+      async run({ req, res }) {
+        store.setSetting('assistantName', (await body(req, assistantBody)).nome ?? '') // vazio = a palavra padrão
+        sendJson(res, 200, assistant())
       },
     },
 
