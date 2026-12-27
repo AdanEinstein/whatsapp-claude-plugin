@@ -219,8 +219,8 @@ npm install -g ./whatsapp-claude-plugin-*.tgz
 
 Os dados ficam em `WHATSAPP_DATA_DIR`; sem ela, na pasta já pareada (a do plugin ou
 `~/.whatsapp-claude-plugin`) e, se não houver nenhuma, em `~/.whatsapp-claude-plugin`. Quem já usa
-o plugin continua com a mesma sessão, sem QR novo. Se você ainda não pareou, pareie pelo plugin
-antes de usar o comando, para os dois acharem a mesma pasta. A porta é a `8377`; para trocar,
+o plugin continua com a mesma sessão, sem QR novo. Antes de parear, vale a pasta onde um servidor
+já rodou (a que tem `mcp-token`), para o comando e o plugin usarem o mesmo token. A porta é a `8377`; para trocar,
 defina `WHATSAPP_PORT` (no comando e no Claude).
 
 O servidor subido pelo comando não recebe o que você respondeu na instalação do plugin:

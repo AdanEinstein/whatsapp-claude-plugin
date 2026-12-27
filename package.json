@@ -34,7 +34,7 @@
   "type": "module",
   "private": true,
   "bin": { "whatsapp-claude": "dist/cli.js" },
-  "files": ["dist/", "painel/", "skills/", "hooks/", ".claude-plugin/", "README.md", "LICENSE"],
+  "files": ["dist/", "painel/", "README.md", "LICENSE"],
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",
     "@modelcontextprotocol/sdk": "1.32.3",

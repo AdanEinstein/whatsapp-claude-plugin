@@ -260,6 +260,11 @@ function isMain(): boolean {
 
 if (isMain()) {
   if (!nodeSupported(process.versions.node)) {
+    // `ligar` é o que o hook chama: sai com 0 e diz o problema em uma linha no stdout.
+    if (process.argv[2] === 'ligar') {
+      console.log(`WhatsApp: o servidor não ligou (precisa do Node.js 23.6 ou mais novo; este é o ${process.versions.node}).`)
+      process.exit(0)
+    }
     console.error(`Este comando precisa do Node.js 23.6 ou mais novo (este é o ${process.versions.node}).`)
     process.exit(1)
   }

@@ -2364,6 +2364,11 @@ test('resolveDataDir: variável, pasta do plugin, checkout e pasta do dono, nest
   assert.equal(dir({}, paired), plugin)
   assert.equal(dir({}, [`${own}/auth.db`]), own)
   assert.equal(dir({}, []), own)
+  // Antes de parear: vale a pasta onde um servidor já rodou (mcp-token), para todos lerem o mesmo token.
+  assert.equal(dir({}, [`${own}/mcp-token`], plugin), own)
+  assert.equal(dir({}, [`${plugin}/mcp-token`]), plugin)
+  assert.equal(dir({ CLAUDE_PLUGIN_DATA: plugin }, [`${plugin}/mcp-token`, `${own}/auth.db`]), own)
+  assert.equal(dir({}, [`${plugin}/auth.db`, `${own}/mcp-token`]), plugin)
 })
 
 test('token do MCP: nasce na pasta de dados, só o dono lê, e não muda na segunda leitura', () => {
