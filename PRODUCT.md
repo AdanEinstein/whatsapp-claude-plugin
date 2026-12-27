@@ -8,12 +8,18 @@ web
 
 ## Stack
 
-delegated: HTML e CSS estáticos, sem build, em `site/`, publicados no GitHub Pages por GitHub Actions. O projeto não tem framework de front-end e a página é uma só.
+delegated: HTML e CSS estáticos, sem build, em `site/`, publicados no GitHub Pages por GitHub Actions. O projeto não tem framework de front-end.
+
+O produto tem duas superfícies:
+
+- **Página de divulgação** (`site/`): uma página, em português e em inglês. Brief em `.impeccable/surfaces/site-index-html.md`.
+- **Painel de operação** (`painel/`, planejado em 2026-12-27, ainda sem código): HTML, CSS e JavaScript de módulo, sem build e sem framework, servidos pelo próprio servidor do plugin na máquina do dono. Brief em `.impeccable/surfaces/painel.md`.
 
 ## Users
 
 - **Primeiro: desenvolvedor que já usa o Claude Code** (ou o Claude Desktop), no Brasil. Chega por busca ou por indicação, quer saber em segundos o que o plugin faz e instalar com um comando.
 - **Depois: dono de pequeno negócio** que quer um atendente automático no WhatsApp. Não é técnico; precisa ver os casos de uso e entender que alguém técnico instala.
+- **No painel: o dono da conta, já instalado.** Entra para cumprir uma tarefa (ver por que o agente não respondeu, pausar ou retomar, guardar um aviso, editar um agente), muitas vezes pelo celular e fora de casa, com várias sessões do Claude abertas em casa.
 
 ## Product Purpose
 
@@ -29,6 +35,7 @@ A configuração acontece dentro do próprio WhatsApp: o dono manda mensagem par
 - Login por QR code, uma vez, em WhatsApp > Dispositivos conectados.
 - Dois modos: no computador (enquanto o Claude está aberto) ou ligado 24 horas com Docker (`ghcr.io/adaneinstein/whatsapp-claude-plugin`).
 - Requisitos: Claude Code ou Claude Desktop e Node.js 23.6+; ou Docker.
+- Painel (planejado): um processo só na máquina do dono, que é dono da conexão, dos agentes e da configuração, e serve o painel em `127.0.0.1`. Exige autenticação mesmo em localhost; de fora de casa, por túnel ou VPN. Tudo o que o painel faz, o chat do dono consigo mesmo também faz.
 
 ## Capabilities and Constraints
 
@@ -72,7 +79,7 @@ Restrições que a página não pode esconder:
 ## Product Principles
 
 1. O dono manda: nada sai sem aprovação, a não ser que ele ligue o modo autônomo.
-2. Configurar conversando, sem painel.
+2. Configurar conversando, sem painel. (Em revisão, decidido pelo dono em 2026-12-27: o painel passa a existir e faz o mesmo que o chat. O plano de documentação em `plans/` reescreve este princípio.)
 3. As conversas ficam com o dono, na máquina ou no servidor dele.
 4. Dizer os riscos antes da instalação, não depois.
 
