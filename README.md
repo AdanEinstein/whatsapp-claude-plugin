@@ -606,8 +606,10 @@ Quem escreve as respostas do agente e do chat de configuração:
 > Um agente respondendo terceiros o dia todo com a sua assinatura fica fora do que ela cobre
 > explicitamente. Leia os termos do seu plano; na dúvida, use o motor `api`.
 
-No motor `claude`, cada resposta é um processo `claude -p` novo, sem tools, sem servidores MCP,
-sem settings e sem sessão gravada. Por isso ele não enxerga conectores do claude.ai.
+No motor `claude`, cada resposta é um processo `claude -p` novo, sem as tools nativas (terminal,
+arquivos), sem settings e sem sessão gravada. Servidor MCP só entra em dois casos: as `ferramentas`
+que você liberou para um agente e as ações do chat de configuração (abaixo). Por isso ele não
+enxerga conectores do claude.ai.
 
 Em nuvem, o motor `claude` precisa do Claude Code dentro da imagem e de um token:
 
@@ -676,6 +678,13 @@ Em áudio, o começo da transcrição é comparado ao nome com tolerância de um
   chat em dois casos: a mensagem de teste no destino que você confirmou, e o Status, que vai para a
   agenda inteira.
 - Cada mensagem ali é uma chamada ao motor configurado (Claude API ou `claude -p`).
+- No servidor único (HTTP), os dois motores usam as mesmas ações como tools: o assistente age, vê o
+  resultado e só então responde. Com o `claude -p`, o servidor as oferece num endereço local
+  (`/mcp-assistente`) que só aceita conexão da própria máquina, com um token criado para aquela
+  mensagem e invalidado no fim dela. Ali só há as ações deste chat, nunca as de ler ou enviar
+  mensagens.
+- No modo `--stdio` não há esse endereço: com o `claude -p`, o assistente devolve uma resposta
+  estruturada e o servidor aplica as ações depois, juntando à resposta o que deu errado.
 
 ### Áudios
 
