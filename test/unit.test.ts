@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { getAudioDuration, prepareWAMessageMedia, type WAMessage } from 'baileys'
+import { getAudioDuration, prepareWAMessageMedia, type AnyMediaMessageContent, type WAMessage } from 'baileys'
 import { z } from 'zod'
 import { extraSends, fitParts, inHours, makeAgentRunner, OWNER_ORDER, pickAgent, splitImage, splitParts, splitReaction, splitSilence, splitVoice, stripAttachmentLabels, stripReactionLabels, systemPrompt, unseenLast, whyNoAgent, type AgentReply, type Attachment, type Deps } from '../src/agent.ts'
 import { agentInput, agentShape, assistantRun, claudeConfig, systemPrompt as chatPrompt, agentTools, agentWarnings, answerTarget, approvedTargets, approveTarget, findRecipient, findTarget, sendViaAgent, withShown, type SendWire, matchGroups, revokeTarget, revokeTargetByName, saveAgent, serverTargets, targetQuestion, withTargetQuestion, assistantName, avisos, avisosFor, avisosText, saveAvisos, type Aviso, addAviso, agentPatchShape, removeAviso, updateAgent, BOT_PREFIX, fixSpokenWake, makeConfigChat, MAX_STATUS_PER_DAY, publishStatus, removeStatus, setAgentActive, statuses, wakeWords, type ConfigDeps, type Turn } from '../src/config-chat.ts'
@@ -4853,7 +4853,7 @@ test('envio de anexo: nada do arquivo toca o disco aberto; o que o WhatsApp grav
     [{ como: 'audio', mime: 'audio/ogg', nome: 'som.ogg', bytes: ogg }, 'audioMessage'],
   ] as const) {
     let visto: string[] = []
-    const m = await prepareWAMessageMedia(attachmentContent(a, 7), {
+    const m = await prepareWAMessageMedia(attachmentContent(a, 7) as AnyMediaMessageContent, {
       upload: async (path) => {
         visto = tmp.list()
         assert.ok(!readFileSync(path).includes(a.bytes.subarray(0, 16)), 'o arquivo para subir está cifrado')
