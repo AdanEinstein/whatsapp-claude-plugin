@@ -1,8 +1,9 @@
-// Transporte HTTP: MCP stateless em POST /mcp com token Bearer; GET /health aberto.
+// Transporte HTTP: MCP stateless em POST /mcp e desligamento em POST /desligar, com token Bearer; GET /health aberto.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { serverInfo } from './brand.ts'
 import { logger } from './logger.ts'
 
 const MIN_TOKEN_LENGTH = 32
@@ -44,10 +45,11 @@ export function serve(server: Server, { token, buildServer, onShutdown }: ServeO
 
   // Toda requisição passa por aqui: rota nova entra neste tratador.
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (req.url === '/health') return void res.writeHead(200).end('ok')
-    if (req.url !== '/mcp') return void res.writeHead(404).end()
+    if (req.url === '/health') return void res.writeHead(200, { 'x-whatsapp-versao': serverInfo.version }).end('ok')
+    if (req.url !== '/mcp' && req.url !== '/desligar') return void res.writeHead(404).end()
     if (!authorized(req.headers.authorization)) return void res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end()
     if (req.method !== 'POST') return void res.writeHead(405, { Allow: 'POST' }).end()
+    if (req.url === '/desligar') return void res.writeHead(200).end('ok', onShutdown)
 
     const mcp = buildServer()
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
