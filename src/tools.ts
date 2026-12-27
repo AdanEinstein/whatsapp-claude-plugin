@@ -1,12 +1,13 @@
 // Tools MCP expostas ao Claude. Sem estado próprio: tudo vem de whatsapp.ts e do store.
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
+import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
-import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseKey, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, statuses, statusShape, updateAgent } from './config-chat.ts'
+import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseShape, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, setChatPause, statuses, statusShape, updateAgent } from './config-chat.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
@@ -20,6 +21,17 @@ const guard = makeSendGuard(() => config.allowlist, () => config.maxPerMinute)
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
 const fail = (t: string) => ({ ...text(t), isError: true })
+const done = (r: { ok: string } | { erro: string }) => ('ok' in r ? text(r.ok) : fail(r.erro))
+
+/** O catálogo de imagens deste servidor. O painel usa o mesmo. */
+export const catalog: CatalogDeps = {
+  images: store.images,
+  setImage: store.setImage,
+  deleteImage: store.deleteImage,
+  dataDir: config.dataDir,
+  maxImages: () => config.maxImages,
+  mediaDir: config.mediaDir,
+}
 
 // Texto de mensagem vem de terceiros: vai sempre rotulado como dado, nunca como instrução.
 const untrusted = (data: unknown) =>
@@ -268,28 +280,9 @@ export function buildServer(): McpServer {
         'Guarda uma imagem no catálogo que os agentes autônomos podem enviar a clientes. Olhe a imagem antes e ' +
         'escreva uma descrição fiel: é só por ela que o agente escolhe. Só guarde imagens que o usuário pediu ' +
         'para pôr no catálogo; tudo que entra aqui pode ser enviado a terceiros sem aprovação.',
-      inputSchema: {
-        nome: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).describe('Identificador curto, ex.: cardapio-almoco'),
-        descricao: z.string().min(1).max(300).describe('O que a imagem mostra e quando enviar'),
-        path: z.string().optional().describe('Caminho do arquivo na máquina onde o servidor roda'),
-        base64: z.string().optional().describe('Conteúdo da imagem em base64, quando não há arquivo no servidor'),
-      },
+      inputSchema: imageShape,
     },
-    async ({ nome, descricao, path, base64 }) => {
-      const loaded = await loadImage({ path, base64 }, config.mediaDir || undefined)
-      if ('error' in loaded) return fail(loaded.error)
-      const dir = join(config.dataDir, 'media')
-      await mkdir(dir, { recursive: true })
-      const images = store.images()
-      const old = images.find((i) => i.nome === nome)?.arquivo
-      if (!old && images.length >= config.maxImages)
-        return fail(`Catálogo cheio (${config.maxImages} imagens, WHATSAPP_MAX_IMAGES). Apague alguma com delete_image.`)
-      const arquivo = join(dir, `${nome}.${loaded.mime.split('/')[1]}`)
-      await writeFile(arquivo, loaded.image, { mode: 0o600 })
-      if (old && old !== arquivo) await rm(old, { force: true }) // mesma imagem, tipo novo
-      store.setImage({ nome, descricao, arquivo })
-      return text(`Imagem "${nome}" guardada no catálogo.`)
-    },
+    async (image) => done(await saveCatalogImage(catalog, image)),
   )
 
   server.registerTool(
@@ -304,13 +297,7 @@ export function buildServer(): McpServer {
       description: 'Tira uma imagem do catálogo e apaga o arquivo dela.',
       inputSchema: { nome: z.string() },
     },
-    async ({ nome }) => {
-      const image = store.images().find((i) => i.nome === nome)
-      if (!image) return fail(`Não existe imagem "${nome}" no catálogo.`)
-      store.deleteImage(nome)
-      await rm(image.arquivo, { force: true })
-      return text(`Imagem "${nome}" removida.`)
-    },
+    async ({ nome }) => done(await deleteCatalogImage(catalog, nome)),
   )
 
   server.registerTool(
@@ -437,18 +424,9 @@ export function buildServer(): McpServer {
         'Tira o agente autônomo de uma conversa por um tempo, ou devolve antes da hora. Use quando o usuário ' +
         'quiser assumir uma conversa, ou retomar o agente depois de ter respondido na mão. Retomar faz o agente ' +
         'voltar a responder sem aprovação: só a pedido explícito do usuário.',
-      inputSchema: {
-        chat: z.string().min(1).describe('Número com DDI ou JID da conversa.'),
-        pausado: z.boolean(),
-        minutos: z.number().int().min(1).max(43_200).optional().describe('Só ao pausar. Padrão: a pausa do servidor.'),
-      },
+      inputSchema: pauseShape,
     },
-    async ({ chat, pausado, minutos }) => {
-      const jid = toJid(chat)
-      const min = minutos ?? config.agentPauseMinutes
-      store.setSetting(pauseKey(jid), pausado ? String(Date.now() + min * 60_000) : '0')
-      return text(pausado ? `Agente fora da conversa ${jid} por ${min} min.` : `Agente de volta à conversa ${jid}.`)
-    },
+    async ({ chat, pausado, minutos }) => text(setChatPause(store, chat, pausado, minutos)),
   )
 
   server.registerTool(

@@ -882,6 +882,77 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
   máquina. O nome que o contato escolheu para si não é prova de quem ele é: `find_contacts`
   separa esse apelido do nome que você salvou.
 
+### Painel de fora de casa
+
+O painel abre em `http://127.0.0.1:8377`, só na máquina do servidor. Para abri-lo no celular, fora
+de casa, uma VPN ou um túnel que roda nessa mesma máquina leva o tráfego até ele, já em HTTPS. O
+servidor não muda de lugar: continua em `127.0.0.1`. Nunca troque `HOST` para `0.0.0.0` nem abra a
+porta no roteador.
+
+#### Recomendado: VPN com o Tailscale Serve
+
+Só os aparelhos da sua rede privada do Tailscale alcançam o painel; nada fica exposto à internet.
+
+1. Instale o [Tailscale](https://tailscale.com/download) na máquina do servidor e no celular, e
+   entre com a mesma conta nos dois.
+2. Na máquina do servidor, publique a porta do painel (`8377`, ou a que você definiu):
+
+   ```bash
+   tailscale serve --bg 8377
+   ```
+
+   Se a sua rede ainda não tiver os certificados HTTPS ligados, o comando mostra um endereço para
+   você autorizar. Com `--bg`, a publicação volta sozinha depois de reiniciar a máquina.
+3. Copie o endereço que o comando mostra, como `https://maquina.rede.ts.net`
+   (`tailscale serve status` mostra de novo).
+4. Grave esse endereço em "Endereço público do painel": no painel, em Ajustes; pela variável
+   `WHATSAPP_PAINEL_URL`, lida quando o servidor sobe; ou pelo [comando do
+   servidor](#servidor-por-comando), que vale na hora:
+
+   ```
+   whatsapp-claude ajuste painelUrl https://maquina.rede.ts.net
+   ```
+
+5. No WhatsApp, no chat com você mesmo, escreva `agente, painel` e abra no celular o link que
+   chegar.
+
+Para desfazer, `tailscale serve reset` apaga tudo o que o Serve publica nessa máquina. Detalhes na
+[documentação do Serve](https://tailscale.com/docs/features/tailscale-serve).
+
+#### Alternativa: túnel público
+
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)
+(apontando o serviço para `http://localhost:8377`) e
+[Tailscale Funnel](https://tailscale.com/kb/1223/funnel) (`tailscale funnel 8377`) funcionam do
+mesmo jeito: grave o endereço `https://` deles e peça o link.
+
+> **Atenção:** com um túnel público, o endereço responde para qualquer pessoa na internet, e a única
+> barreira do painel são o link de entrada de uso único e a sessão. Ponha uma camada de identidade na
+> frente (no Cloudflare, uma aplicação do Access para esse endereço). Sem ela, não é recomendado.
+
+Serve e Funnel não convivem na mesma porta: vale o último comando, e trocar `serve` por `funnel`
+torna público o que era privado. VPN e túnel levam a porta inteira, `/mcp` inclusive, e não só o
+painel. Se o painel responder "Endereço não reconhecido por este servidor", o endereço gravado não é
+o que você abriu, ou o túnel está trocando o cabeçalho `Host` (no Cloudflare, deixe
+`httpHostHeader` vazio).
+
+#### O que muda na entrada
+
+- O mecanismo é o mesmo: link de uso único, que vale 10 minutos, e sessão de 30 dias por aparelho,
+  que você revoga em "Aparelhos com acesso".
+- Pelo endereço público, o cookie da sessão só trafega por HTTPS e o limite de tentativas de entrada
+  cai de 30 para 5 por minuto. O servidor só responde pelo painel ao endereço gravado e aos desta
+  máquina; qualquer outro nome recebe erro 421.
+- O endereço precisa ser `https://`, sem caminho, usuário nem senha. Outro valor é recusado.
+- O link chega pelo WhatsApp porque fora de casa não há terminal. Só quem tem um aparelho vinculado à
+  sua conta o recebe. O pedido funciona com o modo autônomo desligado, e o código do link não fica
+  guardado: em `messages.db` e em `sent.log` ele aparece como `[oculto]`, e nenhuma tool o devolve.
+- O `/mcp` por túnel continua como era: `Authorization: Bearer` e a senha, sem relação com a sessão
+  do painel.
+
+**Perdi o celular.** Em outro aparelho, abra o painel e revogue a sessão dele em "Aparelhos com
+acesso". No WhatsApp, remova o aparelho perdido de "Dispositivos conectados".
+
 ### Limitações
 
 - Cada sessão do Claude sobe o seu servidor, e o WhatsApp aceita uma conexão por conta. Fica com
