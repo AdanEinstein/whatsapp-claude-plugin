@@ -57,6 +57,9 @@ if (config.agentEnabled) {
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
     },
     notes: () => avisosText(avisos(store)),
+    // O motivo de cada decisão fica no banco: é o que o painel e list_activity mostram.
+    journal: (e) => store.recordActivity(e),
+    enabled: () => autonomousOn(store),
     images: {
       list: store.images,
       send: async (chat, nome, caption, via) => {
