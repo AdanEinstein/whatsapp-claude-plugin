@@ -87,6 +87,25 @@ const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 export type CatalogImage = { nome: string; descricao: string; arquivo: string }
 
+/** Um servidor MCP do dono. `arquivo`: vem do arquivo de MCPs, e nada do que ele roda fica no banco; `http`: cadastrado pelo painel. */
+export type McpServerRow = { nome: string; tipo: 'arquivo' | 'http'; url: string; ligado: number }
+/** `impressao`: hash da descrição e do esquema na hora da liberação. `descricao` e `esquema`: os últimos vistos (texto de terceiro). */
+export type McpToolRow = {
+  servidor: string
+  ferramenta: string
+  liberada: number
+  impressao: string
+  descricao: string
+  esquema: string
+  /** JSON dos argumentos que o portão impõe. */
+  fixos: string
+  /** 1 = estava liberada, mudou no servidor de origem e voltou para não liberada. */
+  mudou: number
+}
+/** O nome que o Claude Code dá a uma tool MCP, com a mesma troca de caracteres que ele faz. */
+export const mcpToolName = (servidor: string, ferramenta: string): string =>
+  `mcp__${servidor.replace(/[^\w-]/g, '_')}__${ferramenta.replace(/[^\w-]/g, '_')}`
+
 export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
 /** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
@@ -199,6 +218,35 @@ export function openStore(path: string) {
      ORDER BY id DESC LIMIT ?3`,
   )
   const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
+  // Ponte MCP: os dois níveis do lado do servidor (servidor ligado, ferramenta liberada). O terceiro é a lista do agente.
+  db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(
+    name TEXT PRIMARY KEY, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS mcp_tools(
+    server TEXT NOT NULL, tool TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', schema TEXT NOT NULL DEFAULT '{}',
+    fixed TEXT NOT NULL DEFAULT '{}', changed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server, tool))`)
+  const allMcpServers = db.prepare('SELECT name AS nome, kind AS tipo, url, enabled AS ligado FROM mcp_servers ORDER BY name')
+  const putMcpServer = db.prepare(
+    `INSERT INTO mcp_servers VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET
+     kind = excluded.kind, url = excluded.url, enabled = excluded.enabled`,
+  )
+  const dropMcpServer = db.prepare('DELETE FROM mcp_servers WHERE name = ?')
+  const dropMcpToolsOf = db.prepare('DELETE FROM mcp_tools WHERE server = ?')
+  const dropMcpTool = db.prepare('DELETE FROM mcp_tools WHERE server = ? AND tool = ?')
+  const allMcpTools = db.prepare(
+    `SELECT server AS servidor, tool AS ferramenta, enabled AS liberada, fingerprint AS impressao,
+     description AS descricao, schema AS esquema, fixed AS fixos, changed AS mudou
+     FROM mcp_tools WHERE ?1 IS NULL OR server = ?1 ORDER BY server, tool`,
+  )
+  const putMcpTool = db.prepare(
+    `INSERT INTO mcp_tools VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(server, tool) DO UPDATE SET
+     enabled = excluded.enabled, fingerprint = excluded.fingerprint, description = excluded.description,
+     schema = excluded.schema, fixed = excluded.fixed, changed = excluded.changed`,
+  )
+  const allowedMcp = db.prepare(
+    `SELECT t.server AS servidor, t.tool AS ferramenta FROM mcp_tools t JOIN mcp_servers s ON s.name = t.server
+     WHERE t.enabled = 1 AND s.enabled = 1 ORDER BY t.server, t.tool`,
+  )
   // Sessões do painel. Só o SHA-256 do identificador: quem lê o banco não entra no painel com o que achou aqui.
   db.exec('CREATE TABLE IF NOT EXISTS painel_sessoes(id_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, seen INTEGER NOT NULL, label TEXT NOT NULL)')
   const addPanel = db.prepare('INSERT INTO painel_sessoes VALUES (?,?,?,?)')
@@ -349,6 +397,20 @@ export function openStore(path: string) {
     images: (): CatalogImage[] => allImages.all().map((r) => ({ ...r }) as CatalogImage),
     setImage: (i: CatalogImage): void => void putImage.run(i.nome, i.descricao, i.arquivo),
     deleteImage: (nome: string): boolean => Number(dropImage.run(nome).changes) > 0,
+    mcpServers: (): McpServerRow[] => allMcpServers.all().map((r) => ({ ...r }) as McpServerRow),
+    setMcpServer: (s: McpServerRow): void => void putMcpServer.run(s.nome, s.tipo, s.url, +!!s.ligado),
+    /** Apaga também as ferramentas dele: outro servidor com o mesmo nome não herda liberação. */
+    deleteMcpServer(nome: string): boolean {
+      dropMcpToolsOf.run(nome)
+      return Number(dropMcpServer.run(nome).changes) > 0
+    },
+    mcpTools: (servidor?: string): McpToolRow[] => allMcpTools.all(servidor ?? null).map((r) => ({ ...r }) as McpToolRow),
+    setMcpTool: (t: McpToolRow): void =>
+      void putMcpTool.run(t.servidor, t.ferramenta, +!!t.liberada, t.impressao, t.descricao, t.esquema, t.fixos, +!!t.mudou),
+    deleteMcpTool: (servidor: string, ferramenta: string): void => void dropMcpTool.run(servidor, ferramenta),
+    /** O que o dono liberou no servidor: servidor ligado e ferramenta liberada. É só metade da trava; a outra é a lista do agente. */
+    allowedMcpTools: (): { servidor: string; ferramenta: string }[] =>
+      allowedMcp.all().map((r) => ({ ...r }) as { servidor: string; ferramenta: string }),
     /** Preferências que sobrevivem a reinício (ex.: nome do assistente). */
     setting: (key: string): string | undefined => (getSetting.get(key) as { value: string } | undefined)?.value,
     setSetting: (key: string, value: string): void => void putSetting.run(key, value),

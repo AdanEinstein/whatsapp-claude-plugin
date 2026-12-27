@@ -6,6 +6,8 @@ import { readFile, realpath } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, sep } from 'node:path'
 import QRCode from 'qrcode'
+import { z } from 'zod'
+import { BridgeError, type Bridge } from './bridge.ts'
 import { makeRateLimit } from './guard.ts'
 import { logger } from './logger.ts'
 import type { PanelSession } from './store.ts'
@@ -69,6 +71,8 @@ export type PainelDeps = {
   pair: () => Promise<void>
   resume: () => Promise<boolean>
   version: string
+  /** O portão MCP (bridge.ts). Ausente, as rotas de ferramentas respondem 404. */
+  bridge?: Pick<Bridge, 'view' | 'setServerOn' | 'allow' | 'setFixed' | 'addHttpServer' | 'removeHttpServer'>
   now?: () => number
   /** Sem ele, as rotas de voz não existem. */
   voz?: PainelVoz
@@ -143,6 +147,20 @@ export async function requestAccessLink(baseUrl: string, token: string): Promise
   if (!response.ok) throw new Error(`O servidor não entregou o link (HTTP ${response.status}).`)
   return ((await response.json()) as { link: string }).link
 }
+
+// Corpos de /api/ferramentas. Estritos: campo a mais (um comando, um caminho de arquivo) é recusado, não ignorado.
+const toolPatch = z.union([
+  z.strictObject({ servidor: z.string(), ligado: z.boolean() }),
+  z.strictObject({
+    servidor: z.string(),
+    ferramenta: z.string(),
+    liberada: z.boolean().optional(),
+    /** A `impressao` que a tela mostrou: com ela, liberar o que mudou nesse meio-tempo é recusado. */
+    impressao: z.string().optional(),
+    fixos: z.record(z.string(), z.unknown()).optional(),
+  }),
+])
+const newServer = z.strictObject({ nome: z.string(), url: z.string(), cabecalho: z.string().optional() })
 
 type Context = { req: IncomingMessage; res: ServerResponse; idHash: string; params: string[] }
 type Route = { method: string; path: RegExp; run: (c: Context) => void | Promise<void> }
@@ -425,8 +443,61 @@ export function makePainel(d: PainelDeps) {
         sendJson(res, 200, { ok: true })
       },
     },
+    // ---- Ferramentas dos agentes (ponte MCP) ----
+    // Nenhuma aceita comando nem caminho: servidor por comando só pelo arquivo do dono. O cabeçalho entra e nunca volta.
+    // O GET pergunta aos servidores já ligados o que eles oferecem: não liga nem libera nada; o que mudou na origem fica bloqueado.
+    { method: 'GET', path: /^\/api\/ferramentas$/, run: async ({ res }) => sendJson(res, 200, await withBridge((b) => b.view())) },
+    {
+      method: 'PATCH',
+      path: /^\/api\/ferramentas$/,
+      async run({ req, res }) {
+        const p = await body(req, toolPatch)
+        await withBridge((b) => {
+          if ('ligado' in p) return b.setServerOn(p.servidor, p.ligado)
+          if (p.liberada === undefined && !p.fixos) throw new HttpError(400, 'Nada para mudar: mande "liberada" ou "fixos".')
+          // Bloquear vem antes dos argumentos fixos e liberar vem depois: a ferramenta nunca fica aberta sem o limite pedido.
+          if (p.liberada === false) b.allow(p.servidor, p.ferramenta, false)
+          if (p.fixos) b.setFixed(p.servidor, p.ferramenta, p.fixos)
+          if (p.liberada) b.allow(p.servidor, p.ferramenta, true, p.impressao)
+        })
+        sendJson(res, 200, { ok: true })
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/ferramentas\/servidores$/,
+      async run({ req, res }) {
+        const s = await body(req, newServer)
+        await withBridge((b) => b.addHttpServer(s))
+        sendJson(res, 201, { ok: true })
+      },
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/ferramentas\/servidores\/([\w-]{1,60})$/,
+      async run({ res, params }) {
+        await withBridge((b) => b.removeHttpServer(params[0]!))
+        sendJson(res, 200, { ok: true })
+      },
+    },
     ...(d.voz ? voiceRoutes(d.voz, now) : []),
   ]
+
+  /** Usa a ponte; o erro escrito para o dono vira resposta, qualquer outro segue para o 500 genérico. */
+  async function withBridge<T>(use: (b: NonNullable<PainelDeps['bridge']>) => T | Promise<T>): Promise<T> {
+    if (!d.bridge) throw new HttpError(404, 'Este servidor não tem a ponte de ferramentas.')
+    try {
+      return await use(d.bridge)
+    } catch (e) {
+      throw e instanceof BridgeError ? new HttpError(400, e.message) : e
+    }
+  }
+  /** O corpo conferido. A recusa não diz o que veio: pode haver segredo nele. */
+  async function body<T>(req: IncomingMessage, shape: z.ZodType<T>): Promise<T> {
+    const parsed = shape.safeParse(await readJson(req))
+    if (!parsed.success) throw new HttpError(400, 'Pedido com campo faltando, sobrando ou de tipo errado.')
+    return parsed.data
+  }
 
   const wrongMethod = (res: ServerResponse, allow: string) => {
     res.setHeader('Allow', allow)
