@@ -67,7 +67,7 @@
 .ferramentas-painel h4 { margin: 0; font: 700 var(--t-texto)/1.2 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
 .ferramentas-citado { padding: var(--e2) var(--e3); border-radius: 3px; background: var(--rail); overflow-wrap: anywhere; } /* quem escreveu foi o servidor */
 .ferramentas-parametro .ferramentas-citado { padding: var(--e1) var(--e2); }
-.ferramentas-descricao { white-space: pre-line; }
+.ferramentas-descricao { white-space: pre-line; text-wrap: wrap; }
 .ferramentas-corte { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 8; }
 .ferramentas-descricao:focus { outline: none; }
 .ferramentas-pergunta { display: grid; gap: var(--e3); }
