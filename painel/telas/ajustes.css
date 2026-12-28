@@ -1,5 +1,6 @@
 .ajustes section + section { margin-block-start: var(--e6); }
 .ajustes section .lista { margin-block-start: var(--e3); }
+.ajustes > div:empty + section { margin-block-start: var(--e2); }
 .ajustes > div:not(:empty) + section { margin-block-start: var(--e6); }
 .ajustes code { font: 400 0.875rem/1.4 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
 .ajustes .risco { white-space: pre-line; } /* mais de uma trava: uma por linha */
@@ -19,6 +20,7 @@
 .ajustes .de-numero .ajuste-linha input { flex: 0 1 7rem; font-variant-numeric: tabular-nums; }
 .ajustes .campo input:read-only { border-color: var(--rule); color: var(--ink-2); }
 .ajustes .ajuste .recado { margin: 0; align-items: center; }
+.ajustes .ajuste-linha > .recado:empty { margin-inline-start: calc(-1 * var(--e3)); } /* vazio, não come a margem do campo */
 .ajustes .ajuste .salvar:not([aria-disabled]):is(:hover, .ajuste:focus-within *) { border-color: transparent; background: var(--amber); color: var(--flap); }
 .ajustes .ajuste .recado[data-tom="certo"] .icone { animation: ajustes-riscar 0.28s var(--ease); }
 @keyframes ajustes-riscar { from { clip-path: inset(0 100% 0 0); } }

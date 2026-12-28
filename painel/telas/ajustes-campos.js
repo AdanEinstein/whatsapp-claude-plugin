@@ -113,6 +113,9 @@ export async function gravarLista(nome, faz, lugar, dizer = () => ({})) {
   }
 }
 
+/** O que foi digitado e não salvo, para quem sai do grupo e volta. Segredo nunca entra aqui. */
+const rascunhos = new Map()
+
 /** De onde veio o valor, e a volta ao padrão, com o valor dele dito antes. */
 function origem(voltar) {
   const no = el('div', { className: 'ajuste-origem' })
@@ -123,7 +126,7 @@ function origem(voltar) {
       if (ajuste.segredo || ajuste.caminho) return no.replaceChildren(`${mostrarValor(ajuste)}${ajuste.definido && ajuste.origem === 'ambiente' ? ', pelo ambiente' : ''}`)
       const padrao = mostrarValor(ajuste, ajuste.padrao)
       const dito = mudado ? `${textoDaOrigem(ajuste)}. Padrão: ${padrao}.` : `${textoDaOrigem(ajuste)}${ajuste.valor === '' && !OPCOES[ajuste.chave] ? `: ${padrao}` : ''}.`
-      no.replaceChildren(el('span', {}, dito), ...(mudado ? [voltar] : []))
+      no.replaceChildren(el('span', {}, ajuste.detalhe ? `${dito} ${ajuste.detalhe}` : dito), ...(mudado ? [voltar] : []))
     },
   }
 }
@@ -187,14 +190,19 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
     dona.mostrar(novo)
     if (!lugar.aberta() || forcar) peca.mostrar(forcar)
   }
+  const rascunho = rascunhos.get(ajuste.chave)
   receber(ajuste, true)
+  if (rascunho !== undefined) {
+    rascunhos.set(ajuste.chave, rascunho)
+    peca.retomar?.()
+  }
   return { no, receber }
 
   // ---- Um por tipo ----
 
   function soLeitura() {
     const efeito = EFEITO[ajuste.chave]
-    const texto = el('div', { className: 'ajuste-texto' }, el('h2', { className: 'ajuste-nome' }, ajuste.rotulo), el('span', { className: 'campo-ajuda' }, `${efeito ? `${efeito} ` : ''}É um caminho de arquivo, então só muda no ambiente ou pelo comando “ajuste”.`))
+    const texto = el('div', { className: 'ajuste-texto' }, el('h2', { className: 'ajuste-nome' }, ajuste.rotulo), el('span', { className: 'campo-ajuda' }, `${efeito ? `${efeito} ` : ''}É um caminho de arquivo, e não muda por aqui: use ${ajuste.env ? `a variável ${ajuste.env}` : 'o ambiente'} ou, no terminal do servidor, o comando “ajuste ${ajuste.chave}” com o caminho.`))
     const lado = el('div')
     return { no: el('div', { className: 'campo' }, texto, lado), lado, mostrar() {} }
   }
@@ -296,9 +304,14 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
       else controle.readOnly = parado
       enviar.hidden = lugar.aberta() || controle.value.trim() === escrito()
     }
+    const guardar = () => {
+      if (controle.value.trim() === escrito()) rascunhos.delete(ajuste.chave)
+      else rascunhos.set(ajuste.chave, controle.value)
+    }
     controle.addEventListener('input', () => {
       eu.limpar()
       conferirMudou()
+      guardar()
     })
     if (!opcoes) controle.addEventListener('keydown', (e) => e.key === 'Enter' && enviar.click())
     return Object.assign(eu, {
@@ -310,7 +323,16 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
         // Valor novo de fora não apaga o que o dono está escrevendo.
         if (forcar || controle.value === mostrado) controle.value = escrito()
         mostrado = escrito()
+        if (forcar) rascunhos.delete(ajuste.chave)
         conferirMudou()
+      },
+      retomar() {
+        if (!rascunhos.has(ajuste.chave)) return
+        controle.value = rascunhos.get(ajuste.chave)
+        eu.erro('Você mudou isto e não salvou.')
+        controle.removeAttribute('aria-invalid')
+        conferirMudou()
+        guardar()
       },
       pergunta: conferirMudou,
     })

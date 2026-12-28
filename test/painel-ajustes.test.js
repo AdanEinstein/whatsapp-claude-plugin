@@ -1,7 +1,7 @@
 // A lógica pura da tela de Ajustes e o contrato dela com o servidor. O que é desenho se confere olhando.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ajustesDe, descreverGrupo, EFEITO, fazerFila, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, mudarAjustes, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
+import { ajustesDe, descreverGrupo, EFEITO, fazerFila, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, mudarAjustes, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, resumoDoAssistente, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
 import { describeSettings, SETTING_KEYS } from '../src/settings.ts'
 
 const dia = { chave: 'agentPerDay', rotulo: 'Respostas por dia', tipo: 'numero', valor: 60, padrao: 200, definido: true, origem: 'painel', trava: true }
@@ -71,6 +71,15 @@ test('ajustes: o resumo do início sai dos valores do servidor; sem eles, fica a
     assert.ok(resumoDe(id, lista))
     assert.equal(resumoDe(id, []), GRUPOS[id].texto)
   }
+})
+
+test('motor: no automático, a tela diz qual vale, conforme haja chave', () => {
+  const lista = (motor, definido) => [{ chave: 'agentEngine', valor: motor }, { chave: 'agentModel', valor: 'm' }, { chave: 'anthropicApiKey', segredo: true, definido }]
+  assert.equal(resumoDe('motor', lista('', false)), 'Claude Code, com m.')
+  assert.equal(resumoDe('motor', lista('', true)), 'Claude API, com m.')
+  assert.equal(ajustesDe('motor', lista('', true))[0].detalhe, 'Agora é Claude API, porque há chave.')
+  assert.equal(ajustesDe('motor', lista('claude', true))[0].detalhe, undefined)
+  assert.equal(resumoDoAssistente('Bia', [{ chave: 'assistantEffort', valor: 'high' }]), 'Atende por “Bia”, com esforço alto.')
 })
 
 test('ajustes: origem dita em palavras', () => {

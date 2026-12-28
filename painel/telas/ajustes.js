@@ -3,7 +3,7 @@
 import { api } from '../api.js'
 import { el, esqueleto, falha, icone, linha, lista, trocar } from '../componentes.js'
 import { desenharAjuste, fila, lerAjustes } from './ajustes-campos.js'
-import { ajustesDe, GRUPOS, NA_SUBIDA, resumoDe, SECOES } from './ajustes-lib.js'
+import { ajustesDe, GRUPOS, NA_SUBIDA, resumoDe, resumoDoAssistente, SECOES } from './ajustes-lib.js'
 import { aparelhos, destinatarios, destinos } from './ajustes-listas.js'
 
 const OUTRAS = {
@@ -75,6 +75,7 @@ function inicio(corpo, { estado, tarefas }) {
   const existem = new Set(tarefas(estado).map((t) => t.href?.slice(2).split('?')[0]))
   const textos = new Map()
   let outros
+  let assistente
   const primeiro = el('div')
   const linhaDo = (id) => {
     const no = linha({ titulo: GRUPOS[id].titulo, texto: GRUPOS[id].texto, href: `#/ajustes?grupo=${id}` })
@@ -94,9 +95,14 @@ function inicio(corpo, { estado, tarefas }) {
   })
   corpo.append(primeiro, ...secoes)
   return {
+    async carregar() {
+      assistente = await api('/api/assistente').catch(() => undefined)
+    },
     desenhado: () => true, // sem a resposta do servidor, a lista continua servindo
     receber(ajustes) {
-      for (const [id, no] of textos) no.textContent = resumoDe(id, ajustes)
+      for (const [id, no] of textos) if (id !== 'assistente') no.textContent = resumoDe(id, ajustes)
+      const nome = assistente?.nome && resumoDoAssistente(assistente.nome, ajustes)
+      if (nome) textos.get('assistente').textContent = nome
       outros.hidden = !ajustesDe('outros', ajustes).length
       const intocado = ajustes.every((a) => a.origem === 'padrao')
       if (intocado !== !!primeiro.firstChild) trocar(primeiro, intocado && el('div', { className: 'quadro' }, el('p', {}, 'Tudo está no padrão, e o servidor já funciona assim. Se for mudar uma coisa só, comece por ', el('a', { href: '#/ajustes?grupo=destinatarios' }, 'quem pode receber'), ': sem ninguém na lista, o Claude não envia mensagens.')))

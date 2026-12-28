@@ -30,7 +30,7 @@ export const GRUPOS = {
     titulo: 'Motor e modelo',
     texto: 'Quem escreve as respostas dos agentes.',
     chaves: ['agentEngine', 'agentModel', 'anthropicApiKey'],
-    resumo: ({ agentEngine, agentModel }) => `${mostrarValor(agentEngine)}, com ${agentModel.valor}.`,
+    resumo: ({ agentEngine, agentModel, anthropicApiKey }) => `${motorEmUso(agentEngine, anthropicApiKey)}, com ${agentModel.valor}.`,
   },
   assistente: { titulo: 'Assistente de configuração', texto: 'O nome dele e o modelo que ele usa no seu chat com você mesmo.', chaves: ['agentWakeWord', 'assistantModel', 'assistantEffort'] },
   audio: {
@@ -61,10 +61,15 @@ const DA_VOZ = ['ttsUrl', 'ttsVoice', 'ttsApiKey', 'ttsModel', 'ttsLang', 'ttsTi
 /** Em qual grupo aparece um ajuste. Desconhecido vai para "outros"; `undefined`: é de outra tela. */
 export const grupoDe = (chave) => (DA_VOZ.includes(chave) ? undefined : (Object.keys(GRUPOS).find((id) => GRUPOS[id].chaves.includes(chave)) ?? 'outros'))
 
-/** Os ajustes de um grupo, na ordem desenhada; em "outros", na do servidor. */
+/** O motor que vale de verdade: no automático, quem decide é haver chave ou não. */
+const motorEmUso = (motor, chave) => (motor.valor ? mostrarValor(motor) : chave.definido ? 'Claude API' : 'Claude Code')
+
+/** Os ajustes de um grupo, na ordem desenhada; em "outros", na do servidor. `detalhe`: o que o valor sozinho não diz. */
 export function ajustesDe(id, ajustes) {
   if (id === 'outros') return ajustes.filter((a) => grupoDe(a.chave) === 'outros')
-  return GRUPOS[id].chaves.flatMap((chave) => ajustes.find((a) => a.chave === chave) ?? [])
+  const meus = GRUPOS[id].chaves.flatMap((chave) => ajustes.find((a) => a.chave === chave) ?? [])
+  const chave = meus.find((a) => a.chave === 'anthropicApiKey')
+  return meus.map((a) => (a.chave === 'agentEngine' && !a.valor && chave ? { ...a, detalhe: `Agora é ${motorEmUso(a, chave)}, porque ${chave.definido ? 'há' : 'não há'} chave.` } : a))
 }
 
 /** O que está valendo no grupo, em uma linha. Servidor que não mandou o que ela usa: fica a descrição do grupo. */
@@ -75,6 +80,11 @@ export function resumoDe(id, ajustes) {
   } catch {
     return texto
   }
+}
+
+export function resumoDoAssistente(nome, ajustes) {
+  const esforco = ajustes.find((a) => a.chave === 'assistantEffort')
+  return `Atende por “${nome}”${esforco ? `, com esforço ${mostrarValor(esforco).toLowerCase()}` : ''}.`
 }
 
 /** O efeito de cada ajuste, na língua do dono. */
