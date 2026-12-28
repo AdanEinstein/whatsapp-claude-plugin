@@ -61,7 +61,7 @@ body { margin: 0; background: var(--teal); color: var(--ink); font: 400 var(--t-
 a { color: inherit; text-underline-offset: 0.2em; }
 p, h1, h2, dl, dd, ol, ul { margin: 0; }
 p { max-width: 62ch; text-wrap: pretty; overflow-wrap: anywhere; }
-h1, h2 { font-family: var(--display); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.1; text-wrap: balance; }
+h1, h2 { font-family: var(--display); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.1; text-wrap: balance; overflow-wrap: anywhere; }
 h1 { font-size: var(--t-titulo); }
 h2 { font-size: var(--t-secao); }
 [hidden] { display: none !important; }

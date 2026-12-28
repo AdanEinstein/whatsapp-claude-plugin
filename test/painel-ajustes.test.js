@@ -1,7 +1,7 @@
 // A lógica pura da tela de Ajustes e o contrato dela com o servidor. O que é desenho se confere olhando.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ajustesDe, descreverGrupo, EFEITO, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, mudarAjustes, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
+import { ajustesDe, descreverGrupo, EFEITO, fazerFila, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, mudarAjustes, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
 import { describeSettings, SETTING_KEYS } from '../src/settings.ts'
 
 const dia = { chave: 'agentPerDay', rotulo: 'Respostas por dia', tipo: 'numero', valor: 60, padrao: 200, definido: true, origem: 'painel', trava: true }
@@ -136,4 +136,40 @@ test('aparelho: o nome sai do que o navegador disse, mesmo cortado', () => {
   assert.equal(nomeDoAparelho('Mozilla/5.0 (Linux; Android 10; K)'), 'Celular ou tablet Android')
   assert.equal(nomeDoAparelho('Mozilla/5.0 (X11; Linux x86_64)'), 'Computador com Linux')
   assert.deepEqual([nomeDoAparelho('curl/8'), nomeDoAparelho('')], ['curl/8', 'Aparelho sem nome'])
+})
+
+test('fila: gravações saem na ordem dos cliques, uma de cada vez, e uma que falha não trava as outras', async () => {
+  const fila = fazerFila()
+  const passos = []
+  const demora = (nome, ms) => async () => {
+    passos.push(`${nome} começa`)
+    await new Promise((r) => setTimeout(r, ms))
+    passos.push(`${nome} acaba`)
+    if (nome === 'a') throw new Error('falhou')
+    return nome
+  }
+  const [a, b] = await Promise.allSettled([fila.gravar(demora('a', 20)), fila.gravar(demora('b', 1))])
+  assert.deepEqual([a.status, b.value], ['rejected', 'b'])
+  assert.deepEqual(passos, ['a começa', 'a acaba', 'b começa', 'b acaba'])
+})
+
+test('fila: leitura que cruzou com uma gravação é pedida de novo', async () => {
+  const fila = fazerFila()
+  let valor = 80
+  let leituras = 0
+  const lida = fila.ler(async () => {
+    const visto = valor
+    if (++leituras === 1) await new Promise((r) => setTimeout(r, 30)) // a resposta velha demora no caminho
+    return visto
+  })
+  await new Promise((r) => setTimeout(r, 5))
+  await fila.gravar(async () => (valor = 60))
+  assert.deepEqual([await lida, leituras], [60, 2])
+})
+
+test('endereço do painel: só o nome ganha o começo; escrito inteiro, vai como está', () => {
+  const url = { tipo: 'texto', chave: 'painelUrl' }
+  assert.equal(lerCampo(url, 'maquina.exemplo.ts.net').valor, 'https://maquina.exemplo.ts.net')
+  assert.equal(lerCampo(url, 'http://x.y').valor, 'http://x.y', 'quem recusa é o servidor')
+  assert.equal(lerCampo(url, ' ').valor, '')
 })

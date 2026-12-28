@@ -1,8 +1,8 @@
 // As listas da tela de Ajustes: destinatários permitidos, destinos de aviso e aparelhos com acesso.
-import { api } from '../api.js'
-import { botao, campo, el, esqueleto, falha, focar, fraseDoErro, lista, recado, trocar, vazio } from '../componentes.js'
+import { api, ErroDaApi } from '../api.js'
+import { botao, campo, el, esqueleto, falha, fraseDoErro, lista, recado, trocar, vazio } from '../componentes.js'
 import { plural, quando } from '../lib.js'
-import { gravar, lugarDaPergunta } from './ajustes-campos.js'
+import { fila, gravarLista, lugarDaPergunta } from './ajustes-campos.js'
 import { descreverGrupo, lerNumero, mesmoNumero, nomeDoAparelho, nomeDoNumero, numeroDoContato } from './ajustes-lib.js'
 
 /** Linha com um botão no fim. O botão diz a mesma palavra em todas: `sobre` completa para o leitor de tela. */
@@ -25,7 +25,7 @@ function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
   } }, c.no, resultado)
   async function ir() {
     c.erro('')
-    aoComecar()
+    await aoComecar()
     resultado.replaceChildren()
     try {
       const achado = await buscar(c.controle.value.trim())
@@ -47,35 +47,11 @@ function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
   }
 }
 
-/**
- * Uma lista de números em /api/ajustes (`allowlist`, `agentTargets`). A mudança parte sempre da lista que o servidor
- * tem agora: a da tela pode estar velha, e mandá-la inteira desfaria o que mudou pelo chat.
- * `depois(lista)` recebe os ajustes novos.
- */
-function mudancaDeNumeros(chave, lugar, resposta, depois) {
-  return async function mudar(faz, { certo, ...dizer }) {
-    lugar.cancelar()
-    resposta.limpar()
-    try {
-      const ajuste = (await api('/api/ajustes')).find((a) => a.chave === chave)
-      const novo = faz(ajuste.valor)
-      const ajustes = await gravar(ajuste, novo, lugar, dizer)
-      if (!ajustes) return false
-      await depois(ajustes)
-      resposta.certo(certo)
-      return true
-    } catch (e) {
-      resposta.erro(e)
-      return false
-    }
-  }
-}
-
 /** Procura na agenda ou recebe um número digitado. `aoEscolher(numero, nome)`. */
 const procuraDeNumero = ({ rotulo, tem, aoEscolher, aoComecar }) =>
   procura({
-    aoComecar,
     rotulo,
+    aoComecar,
     ajuda: 'O nome, como está na agenda, ou o número com o código do país.',
     acao: 'Procurar',
     async buscar(texto) {
@@ -99,66 +75,132 @@ const procuraDeNumero = ({ rotulo, tem, aoEscolher, aoComecar }) =>
 
 /** Número → nome na agenda, ou '' para quem não está nela. Vale enquanto a página está aberta. */
 const nomes = new Map()
-
-/** Linha de um número da lista. O nome da agenda entra quando chega: sem ele, a lista já serve. */
-function comNome(n, acao) {
-  const numero = nomeDoNumero(n)
-  const no = item(numero, undefined, acao)
-  const mostrar = (nome) => {
-    if (!nome) return
-    no.querySelector('.linha-titulo').textContent = nome
-    acao.before(el('span', { className: 'linha-texto' }, numero))
-    acao.setAttribute('aria-label', `${acao.textContent}: ${nome}`)
+/** Pede o nome só da linha que aparece na tela: uma lista de 30 não vira 30 pedidos de uma vez. */
+const vigia = new IntersectionObserver((vistos) => {
+  for (const { target, isIntersecting } of vistos) {
+    if (!isIntersecting) continue
+    vigia.unobserve(target)
+    void target.buscarNome()
   }
-  if (nomes.has(n)) mostrar(nomes.get(n))
-  else
-    api(`/api/contatos?busca=${encodeURIComponent(n.split('@')[0].replace(/\D/g, ''))}`).then(
-      (contatos) => {
-        const c = contatos.find(({ jids }) => jids.some((j) => mesmoNumero(j, n)))
-        nomes.set(n, c?.nome ?? c?.apelido ?? '')
-        mostrar(nomes.get(n))
-      },
-      () => {},
-    )
-  return no
+})
+
+/**
+ * Um destinatário. Tirado, ele continua no lugar, com "Desfazer" no mesmo botão: nada pula e o engano tem volta.
+ * `mudar(dentro, li)` grava e devolve se valeu. Devolve `{ li, nome(), marcar(dentro) }`.
+ */
+function destinatario(n, mudar) {
+  const numero = nomeDoNumero(n)
+  let dentro = true
+  const titulo = el('span', { className: 'linha-titulo' })
+  const texto = el('span', { className: 'linha-texto' })
+  const nome = () => nomes.get(n) || numero
+  const ir = async (paraDentro) => {
+    if (await mudar(paraDentro, li)) (paraDentro ? tirar : desfazer).focus()
+  }
+  const tirar = botao('Tirar', () => ir(false), { discreto: true })
+  const desfazer = botao('Desfazer', () => ir(true))
+  const li = el('li', {}, el('div', { className: 'item' }, titulo, texto, tirar, desfazer))
+  function mostrar() {
+    titulo.textContent = nome()
+    texto.textContent = dentro ? (nome() === numero ? '' : numero) : 'Saiu da lista.'
+    texto.hidden = !texto.textContent
+    tirar.hidden = !dentro
+    desfazer.hidden = dentro
+    tirar.setAttribute('aria-label', `Tirar: ${nome()}`)
+    desfazer.setAttribute('aria-label', `${nome()} saiu da lista. Desfazer`)
+  }
+  mostrar()
+  if (!nomes.has(n)) {
+    li.buscarNome = async () => {
+      const contatos = await api(`/api/contatos?busca=${encodeURIComponent(n.split('@')[0].replace(/\D/g, ''))}`).catch(() => undefined)
+      if (!contatos) return
+      const c = contatos.find(({ jids }) => jids.some((j) => mesmoNumero(j, n)))
+      nomes.set(n, c?.nome ?? c?.apelido ?? '')
+      mostrar()
+    }
+    vigia.observe(li)
+  }
+  return {
+    li,
+    nome,
+    dentro: () => dentro,
+    marcar(sim) {
+      dentro = sim
+      mostrar()
+    },
+  }
 }
 
 /** Destinatários permitidos. Devolve `{ no, receber(ajuste) }`. */
 export function destinatarios(ajuste, { aoSalvar }) {
   let atual = ajuste
-  const corpo = el('div')
   const lugar = lugarDaPergunta()
   const resposta = recado()
-  const mudar = mudancaDeNumeros('allowlist', lugar, resposta, (ajustes) => {
-    receber(ajustes.find((a) => a.chave === 'allowlist'))
-    aoSalvar(ajustes)
-  })
-  const aoComecar = () => (lugar.cancelar(), resposta.limpar())
+  const daBusca = el('div', {}, lugar.no, resposta.no)
+  const cabeca = el('div')
+  const linhas = new Map() // número → linha, inclusive a de quem saiu nesta visita
+  const ul = el('ul', { className: 'lista' })
+  const aoComecar = async () => {
+    await lugar.cancelar()
+    resposta.limpar()
+  }
+
+  /** `onde`: a pergunta e a resposta aparecem ali, junto do que o dono tocou. */
+  async function mudar(faz, onde, dizer) {
+    await aoComecar()
+    onde.append(lugar.no, resposta.no)
+    try {
+      const ajustes = await gravarLista('allowlist', faz, lugar, dizer)
+      if (!ajustes) return false
+      receber(ajustes.find((a) => a.chave === 'allowlist'))
+      aoSalvar(ajustes)
+      return true
+    } catch (e) {
+      resposta.erro(e)
+      return false
+    }
+  }
+  const por = (numero, nome, onde) =>
+    mudar((tinha) => [...tinha.filter((v) => !mesmoNumero(v, numero)), numero], onde, (tinha) => ({
+      titulo: `Adicionar ${nome}?`,
+      confirmar: 'Adicionar',
+      texto: tinha.length ? undefined : 'A lista está vazia agora. Com alguém nela, os agentes param de responder a quem não está na lista.',
+    }))
   const busca = procuraDeNumero({
     rotulo: 'Adicionar destinatário',
     aoComecar,
     tem: (n) => atual.valor.some((v) => mesmoNumero(v, n)),
     async aoEscolher(numero, nome) {
-      const valeu = await mudar((tinha) => [...tinha.filter((v) => !mesmoNumero(v, numero)), numero], { titulo: `Adicionar ${nome}?`, confirmar: 'Adicionar', certo: `Salvo. O Claude já pode enviar a ${nome}, com a sua aprovação.` })
-      if (valeu) busca.limpar()
+      const primeiro = !atual.valor.length
+      if (!(await por(numero, nome, daBusca))) return
+      busca.limpar()
       busca.focar()
+      resposta.certo(`Salvo. O Claude já pode enviar a ${nome}, com a sua aprovação.${primeiro ? ' Os agentes agora só respondem a quem está na lista.' : ''}`)
     },
   })
+
   function receber(novo) {
     atual = novo
     const { valor } = novo
-    trocar(
-      corpo,
+    for (const n of valor) {
+      const linha = [...linhas].find(([v]) => mesmoNumero(v, n))?.[1]
+      if (linha) linha.marcar(true)
+      else {
+        const nova = destinatario(n, (dentro, li) => (dentro ? por(n, nova.nome(), li) : mudar((tinha) => tinha.filter((v) => !mesmoNumero(v, n)), li)))
+        linhas.set(n, nova)
+        ul.append(nova.li)
+      }
+    }
+    for (const [n, linha] of linhas) if (!valor.some((v) => mesmoNumero(v, n))) linha.marcar(false)
+    ul.hidden = !linhas.size
+    cabeca.replaceChildren(
       valor.length
-        ? [
-            el('h2', {}, plural(valor.length, 'permitido', 'permitidos')),
-            lista(...valor.map((n) => comNome(n, botao('Tirar', () => mudar((tinha) => tinha.filter((v) => !mesmoNumero(v, n)), { certo: `Salvo. ${nomeDoNumero(n)} saiu da lista.` }), { discreto: true })))),
-          ]
-        : vazio({ titulo: 'Ninguém na lista', texto: 'O Claude não envia mensagens a ninguém. Os agentes não são limitados por ela: respondem a qualquer contato que o próprio agente atende.' }),
+        ? el('h2', {}, plural(valor.length, 'permitido', 'permitidos'))
+        : vazio({ titulo: 'Ninguém na lista', texto: 'O Claude não envia mensagens a ninguém. Os agentes não têm este limite: respondem a qualquer contato que cada um atende.' }),
     )
   }
   receber(ajuste)
-  return { no: el('div', { className: 'grupo' }, el('p', {}, 'O Claude só envia a quem está aqui, e sempre com a sua aprovação. Com alguém na lista, os agentes também só respondem a ela.'), busca.no, lugar.no, resposta.no, corpo), receber }
+  return { no: el('div', { className: 'grupo' }, el('p', {}, 'O Claude só envia a quem está aqui, e sempre com a sua aprovação. Se houver alguém na lista, os agentes também só respondem a quem está nela.'), busca.no, daBusca, el('div', {}, cabeca, ul)), receber }
 }
 
 /** Destinos de aviso: os liberados com mensagem de teste e os da lista de ajustes, numa lista só. */
@@ -166,46 +208,80 @@ export function destinos(ajuste, { conta, aoSalvar }) {
   let atual = ajuste
   let liberados = []
   let fechada = false
+  let carregando
+  let mostrados // o que está na tela, para não redesenhar o igual
   const corpo = el('div', {}, esqueleto(2))
   const lugar = lugarDaPergunta()
   const resposta = recado()
   const meuNumero = el('div')
   const tem = (n) => liberados.some((d) => mesmoNumero(d.jid, n))
-  const mudarLista = mudancaDeNumeros('agentTargets', lugar, resposta, async (ajustes) => {
+  const aoComecar = async () => {
+    await lugar.cancelar()
+    resposta.limpar()
+  }
+
+  async function mudarLista(faz, dizer) {
+    await aoComecar()
+    const ajustes = await gravarLista('agentTargets', faz, lugar, () => dizer)
+    if (!ajustes) return false
     atual = ajustes.find((a) => a.chave === 'agentTargets')
     aoSalvar(ajustes)
     await carregar()
-  })
+    return true
+  }
 
-  async function liberar(destino, nome, onde) {
-    lugar.cancelar()
-    resposta.limpar()
+  /** A ação inteira de um botão: o erro vai para a resposta, e a frase de sucesso também. */
+  const agir = async (faz) => {
     try {
-      const feito = await lugar.perguntar(`Liberar ${nome}?`, atual.risco ?? undefined, () => api('/api/destinos', { corpo: { destino }, prazoMs: 60_000 }), 'Mandar teste e liberar', `O servidor manda agora uma mensagem de teste ${onde}. Se ela não sair, nada é liberado.`)
-      if (!feito) return false
-      if (!feito.liberado) return resposta.erro(feito.mensagem), false
-      await carregar()
-      resposta.certo(`A mensagem de teste saiu, e ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`)
-      return true
+      const frase = await faz()
+      if (frase) resposta.certo(frase)
+      return !!frase
     } catch (e) {
       resposta.erro(e)
       return false
     }
   }
 
-  async function revogar({ jid, nome }) {
-    resposta.limpar()
-    try {
-      const feito = await lugar.perguntar(`Revogar ${nome}?`, undefined, () => api(`/api/destinos/${encodeURIComponent(jid)}`, { metodo: 'DELETE' }), 'Revogar', 'Os agentes que avisam aqui param de avisar. Para voltar, você libera de novo.')
+  const liberar = (destino, nome, onde) =>
+    agir(async () => {
+      await aoComecar()
+      const dizer = { titulo: `Liberar ${nome}?`, confirmar: 'Mandar teste e liberar', texto: `O servidor manda agora uma mensagem de teste ${onde}. Se ela não sair, nada é liberado.` }
+      const feito = await lugar.perguntar(dizer, atual.risco ?? undefined, () =>
+        // Pedir de novo mandaria outro teste: se só a resposta se perdeu, a lista diz se valeu.
+        semResposta(() => fila.gravar(() => api('/api/destinos', { corpo: { destino }, prazoMs: 60_000 })), () => tem(destino === 'eu' ? conta : destino) && { liberado: true }))
+      if (!feito) return
+      if (!feito.liberado) throw new ErroDaApi(200, feito.mensagem)
+      await carregar()
+      return `A mensagem de teste saiu, e ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`
+    })
+
+  const revogar = ({ jid, nome, daLista }) =>
+    agir(async () => {
+      await aoComecar()
+      const dizer = { titulo: `Revogar ${nome}?`, confirmar: 'Revogar', texto: 'Os agentes que avisam aqui param de avisar. Para voltar, você libera de novo.' }
+      if (daLista) {
+        if (!(await lugar.perguntar(dizer, undefined, async () => true))) return
+        return (await mudarLista((tinha) => tinha.filter((v) => !mesmoNumero(v, jid)))) && `Salvo. ${nome} saiu dos destinos.`
+      }
+      const feito = await lugar.perguntar(dizer, undefined, () => semResposta(() => fila.gravar(() => api(`/api/destinos/${encodeURIComponent(jid)}`, { metodo: 'DELETE' })), () => !tem(jid) && { mensagem: `${nome} revogado.` }))
       if (!feito) return
       await carregar()
-      resposta.certo(feito.mensagem.replace(`Destino ${jid}`, nome))
+      return feito.mensagem.replace(`Destino ${jid}`, nome)
+    })
+
+  /** Faz o pedido; se só a resposta se perdeu, recarrega e pergunta a `valeu()`. */
+  async function semResposta(pedir, valeu) {
+    try {
+      return await pedir()
     } catch (e) {
-      resposta.erro(e)
+      if (e.status !== 0) throw e
+      await carregar()
+      const feito = valeu()
+      if (!feito) throw e
+      return feito
     }
   }
 
-  const aoComecar = () => (lugar.cancelar(), resposta.limpar())
   const grupo = procura({
     rotulo: 'Liberar um grupo',
     aoComecar,
@@ -218,8 +294,8 @@ export function destinos(ajuste, { conta, aoSalvar }) {
       return [
         el('p', { className: 'nota' }, 'Qualquer pessoa pode criar um grupo com o mesmo nome e pôr você nele. Confira os detalhes.'),
         lista(...grupos.map((g) => item(g.nome, `${descreverGrupo(g)}${tem(g.jid) ? '. Já está liberado' : ''}.`, tem(g.jid) ? undefined : botao('Liberar', async () => {
-          const valeu = await liberar(g.jid, `“${g.nome}”`, 'nesse grupo')
-          if (valeu) grupo.limpar()
+          if (!(await liberar(g.jid, `“${g.nome}”`, 'nesse grupo'))) return
+          grupo.limpar()
           grupo.focar()
         }), `${g.nome}, ${descreverGrupo(g)}`))),
         grupos.length >= 8 && el('p', { className: 'nota' }, 'Só os 8 primeiros aparecem. Se o seu não está aqui, escreva o nome completo.'),
@@ -231,45 +307,44 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     aoComecar,
     tem,
     async aoEscolher(n, nome) {
-      const valeu = await mudarLista((tinha) => [...tinha.filter((v) => !mesmoNumero(v, n)), n], { titulo: `Liberar ${nome}?`, confirmar: 'Liberar', texto: 'Aqui não há mensagem de teste. Confira o número.', certo: `Salvo. ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.` })
-      if (valeu) numero.limpar()
+      const valeu = await agir(async () => (await mudarLista((tinha) => [...tinha.filter((v) => !mesmoNumero(v, n)), n], { titulo: `Liberar ${nome}?`, confirmar: 'Liberar', texto: 'Aqui não há mensagem de teste. Confira o número.' })) && `Salvo. ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`)
+      if (!valeu) return
+      numero.limpar()
       numero.focar()
     },
   })
 
-  function desenhar({ liberadosNoChat, daConfiguracao }) {
-    const eu = (jid) => conta && formatada(jid) === formatada(conta)
-    const nomear = (d) => ({ ...d, nome: eu(d.jid) ? 'Meu número' : (d.nome ?? nomeDoNumero(d.jid)) })
-    const comTeste = liberadosNoChat.map(nomear)
-    const daLista = daConfiguracao.filter((d) => !comTeste.some((l) => mesmoNumero(l.jid, d.jid))).map(nomear)
-    liberados = [...comTeste, ...daLista]
+  function desenhar(novos) {
+    const agora = JSON.stringify(novos)
+    if (agora === mostrados) return
+    mostrados = agora
+    const nomear = (daLista) => (d) => ({ ...d, daLista, nome: conta && mesmoNumero(d.jid, conta) ? 'Meu número' : (d.nome ?? nomeDoNumero(d.jid)) })
+    const comTeste = novos.liberadosNoChat.map(nomear(false))
+    liberados = [...comTeste, ...novos.daConfiguracao.filter((d) => !comTeste.some((l) => mesmoNumero(l.jid, d.jid))).map(nomear(true))]
     // Dois grupos de mesmo nome só se distinguem pelo fim do identificador.
     const repetido = (d) => liberados.filter((o) => o.nome === d.nome).length > 1
-    const detalhe = (d) => (d.jid.endsWith('@g.us') ? `Grupo${repetido(d) ? `, final ${d.jid.split('@')[0].slice(-4)}` : ''}` : d.nome === nomeDoNumero(d.jid) ? 'Número' : nomeDoNumero(d.jid))
+    const oQueE = (d) => (d.jid.endsWith('@g.us') ? `Grupo${repetido(d) ? `, final ${d.jid.split('@')[0].slice(-4)}` : ''}` : d.nome === nomeDoNumero(d.jid) ? 'Número' : nomeDoNumero(d.jid))
     trocar(
       corpo,
       liberados.length
-        ? [
-            el('h2', {}, plural(liberados.length, 'liberado', 'liberados')),
-            lista(
-              ...comTeste.map((d) => item(d.nome, detalhe(d), botao('Revogar', () => revogar(d), { discreto: true }))),
-              ...daLista.map((d) => item(d.nome, `${detalhe(d)}, liberado sem mensagem de teste`, botao('Revogar', () => mudarLista((tinha) => tinha.filter((v) => !mesmoNumero(v, d.jid)), { certo: `Salvo. ${d.nome} saiu dos destinos.` }), { discreto: true }))),
-            ),
-          ]
+        ? [el('h2', {}, plural(liberados.length, 'liberado', 'liberados')), lista(...liberados.map((d) => item(d.nome, `${oQueE(d)}${d.daLista ? ', liberado sem mensagem de teste' : ''}`, botao('Revogar', () => revogar(d), { discreto: true }), `${d.nome}, ${oQueE(d)}`)))]
         : vazio({ titulo: 'Nenhum destino liberado', texto: 'Os agentes respondem aos contatos, mas ainda não têm onde avisar você. Comece pelo seu próprio número ou por um grupo seu.' }),
     )
-    const falta = conta && !tem(conta)
-    if (falta === !!meuNumero.firstChild) return
-    trocar(meuNumero, falta && botao('Liberar o meu próprio número', () => liberar('eu', 'o seu número', 'no seu chat com você mesmo')))
+    const falta = !!conta && !tem(conta)
+    if (falta !== !!meuNumero.firstChild) trocar(meuNumero, falta && botao('Liberar o meu próprio número', () => liberar('eu', 'o seu número', 'no seu chat com você mesmo')))
   }
-  async function carregar() {
+  async function pedir() {
     try {
-      const novos = await api('/api/destinos')
+      const novos = await fila.ler(() => api('/api/destinos'))
       if (!fechada) desenhar(novos)
     } catch (e) {
-      if (!fechada) trocar(corpo, falha(e, carregar))
+      // Com a lista na tela, uma recarga que falha não a apaga.
+      if (!fechada && !mostrados) trocar(corpo, falha(e, carregar))
+    } finally {
+      carregando = undefined
     }
   }
+  const carregar = () => (carregando ??= pedir())
   void carregar()
   return {
     no: el('div', { className: 'grupo' }, el('p', {}, 'Além de responder ao contato, um agente pode escrever para estes destinos sem pedir a sua aprovação. Quem usa cada um você escolhe no agente.'), corpo, lugar.no, resposta.no, meuNumero, grupo.no, el('details', { className: 'mais' }, el('summary', {}, 'Liberar o número de outra pessoa'), numero.no)),
@@ -281,7 +356,6 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     fechar: () => (fechada = true),
   }
 }
-const formatada = (jid) => String(jid).split('@')[0].split(':')[0]
 
 /** Os aparelhos que entraram no painel. */
 export function aparelhos({ fuso, sair }) {
@@ -289,37 +363,46 @@ export function aparelhos({ fuso, sair }) {
   const lugar = lugarDaPergunta()
   const resposta = recado()
   let fechada = false
+  let mostrados
+  let acessos = []
 
   async function tirar({ id, nome, atual }) {
-    lugar.cancelar()
+    await lugar.cancelar()
     resposta.limpar()
     try {
       const feito = atual
-        ? await lugar.perguntar('Sair do painel neste aparelho?', undefined, sair, 'Sair', 'O WhatsApp e os agentes continuam como estão. Para voltar, você vai precisar de um link novo.')
-        : await lugar.perguntar(`Tirar o acesso de ${nome}?`, undefined, () => api(`/api/acessos/${id}`, { metodo: 'DELETE' }), 'Tirar o acesso', 'O painel fecha nesse aparelho em instantes. Para voltar, ele vai precisar de um link novo.')
+        ? await lugar.perguntar({ titulo: 'Sair do painel neste aparelho?', confirmar: 'Sair', texto: 'O WhatsApp e os agentes continuam como estão. Para voltar, você vai precisar de um link novo.' }, undefined, sair)
+        : await lugar.perguntar({ titulo: `Tirar o acesso de ${nome}?`, confirmar: 'Tirar o acesso', texto: 'O painel fecha nesse aparelho em instantes. Para voltar, ele vai precisar de um link novo.' }, undefined, () => api(`/api/acessos/${id}`, { metodo: 'DELETE' }))
       if (!feito) return
-      await carregar()
-      resposta.certo(`${nome} não entra mais no painel.`)
     } catch (e) {
-      if (e.status === 404) await carregar()
-      resposta.erro(e)
+      // Já não existia, ou só a resposta se perdeu: vale o que a lista diz agora.
+      await carregar()
+      if (atual || acessos.some((a) => a.id === id)) return resposta.erro(e)
     }
+    await carregar()
+    resposta.certo(`${nome} não entra mais no painel.`)
   }
 
   async function carregar() {
-    let acessos
+    let novos
     try {
-      acessos = await api('/api/acessos')
+      novos = await api('/api/acessos')
     } catch (e) {
-      return fechada || trocar(corpo, falha(e, carregar))
+      return void (fechada || mostrados || trocar(corpo, falha(e, carregar)))
     }
-    if (fechada) return
-    const linhas = acessos
+    acessos = novos
+    const agora = JSON.stringify(novos.map(({ visto, ...a }) => a))
+    if (fechada || agora === mostrados) return
+    mostrados = agora
+    const linhas = novos
       .map((a) => ({ ...a, nome: nomeDoAparelho(a.rotulo) }))
       .sort((a, b) => b.atual - a.atual || b.visto - a.visto)
-      .map((a) => item(a.atual ? `${a.nome} (este aparelho)` : a.nome, `Entrou ${quando(a.criado, fuso)}${a.atual ? '' : `, usado por último ${quando(a.visto, fuso)}`}`, botao(a.atual ? 'Sair' : 'Tirar acesso', () => tirar(a), { discreto: true })))
+      .map((a) => {
+        const entrou = `Entrou ${quando(a.criado, fuso)}`
+        return item(a.atual ? `${a.nome} (este aparelho)` : a.nome, a.atual ? entrou : `${entrou}, usado por último ${quando(a.visto, fuso)}`, botao(a.atual ? 'Sair' : 'Tirar acesso', () => tirar(a), { discreto: true }), `${a.nome}. ${entrou}`)
+      })
     trocar(corpo, el('h2', {}, 'Aparelhos com acesso'), el('p', { className: 'nota' }, 'Não reconhece um deles? Tire o acesso.'), lista(...linhas))
   }
   void carregar()
-  return { no: el('div', { className: 'grupo' }, corpo, lugar.no, resposta.no), receber() {}, fechar: () => (fechada = true) }
+  return { no: el('div', { className: 'grupo' }, corpo, lugar.no, resposta.no), receber: () => mostrados && void carregar(), fechar: () => (fechada = true) }
 }

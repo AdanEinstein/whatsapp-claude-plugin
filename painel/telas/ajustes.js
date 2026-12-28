@@ -2,7 +2,7 @@
 // Os controles saem do tipo que o servidor informa (ajustes-campos.js); os grupos e os textos, de ajustes-lib.js.
 import { api } from '../api.js'
 import { el, esqueleto, falha, icone, linha, lista, trocar } from '../componentes.js'
-import { desenharAjuste } from './ajustes-campos.js'
+import { desenharAjuste, fila, lerAjustes } from './ajustes-campos.js'
 import { ajustesDe, GRUPOS, NA_SUBIDA, resumoDe, SECOES } from './ajustes-lib.js'
 import { aparelhos, destinatarios, destinos } from './ajustes-listas.js'
 
@@ -45,7 +45,7 @@ export const tela = {
     if (guardados) partes.receber(guardados)
     async function carregar() {
       try {
-        const [ajustes] = await Promise.all([api('/api/ajustes'), partes.carregar?.()])
+        const [ajustes] = await Promise.all([lerAjustes(), partes.carregar?.()])
         espalhar(ajustes)
       } catch (e) {
         if (!fechada && !partes.desenhado()) trocar(corpo, falha(e, carregar))
@@ -55,7 +55,11 @@ export const tela = {
     // O chat do dono e outra aba mudam os mesmos ajustes: na volta, a tela mostra o que vale agora.
     const voltou = () => document.hidden || id === 'subida' || void carregar()
     document.addEventListener('visibilitychange', voltou)
-    contexto.ouvir('contato', (tem) => tem && voltou())
+    let caiu = !contexto.contato
+    contexto.ouvir('contato', (tem) => {
+      if (tem && caiu) voltou()
+      caiu = !tem
+    })
     return {
       fechar() {
         fechada = true
@@ -150,7 +154,15 @@ function grupo(id, corpo, { estado, sair }) {
     api('/api/assistente').then((a) => pecas.get('assistente').receber((assistente = comoAjuste(a))), () => {})
   }
   async function gravarNome(nome) {
-    assistente = comoAjuste(await api('/api/assistente', { metodo: 'PUT', corpo: { nome: nome ?? '' } }))
+    const pedido = nome ?? ''
+    try {
+      assistente = comoAjuste(await fila.gravar(() => api('/api/assistente', { metodo: 'PUT', corpo: { nome: pedido } })))
+    } catch (e) {
+      // Só a resposta se perdeu? Então o nome já é o novo.
+      const agora = e.status === 0 && (await api('/api/assistente', { prazoMs: 5_000 }).catch(() => undefined))
+      if (!agora || agora.nome !== (pedido || agora.padrao)) throw e
+      assistente = comoAjuste(agora)
+    }
     return { novo: assistente }
   }
   return eu

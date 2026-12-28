@@ -17,7 +17,7 @@ export const GRUPOS = {
     titulo: 'Quem pode receber',
     texto: 'Os números para quem o Claude pode enviar.',
     chaves: ['allowlist'],
-    resumo: ({ allowlist }) => (allowlist.valor.length ? plural(allowlist.valor.length, 'destinatário permitido', 'destinatários permitidos') : 'Lista vazia: o Claude não envia a ninguém.'),
+    resumo: ({ allowlist }) => (allowlist.valor.length ? plural(allowlist.valor.length, 'destinatário permitido', 'destinatários permitidos') : 'Lista vazia: o Claude não envia a ninguém, e os agentes não têm este limite.'),
   },
   destinos: { titulo: 'Destinos de aviso', texto: 'Grupos e números onde um agente pode avisar você.', chaves: ['agentTargets'] },
   limites: {
@@ -79,18 +79,18 @@ export function resumoDe(id, ajustes) {
 
 /** O efeito de cada ajuste, na língua do dono. */
 export const EFEITO = {
-  maxPerMinute: 'Vale para tudo o que sai daqui, do Claude e dos agentes. Passou disso, a mensagem espera.',
-  agentPerChatHour: 'Depois disso, o agente se cala naquela conversa até a hora virar.',
+  maxPerMinute: 'Vale para tudo o que sai daqui, do Claude e dos agentes. Passou disso, o agente espera a vez, e o envio do Claude é recusado.',
+  agentPerChatHour: 'Conta os últimos 60 minutos. Passou disso, o agente se cala naquela conversa por um tempo.',
   agentPerDay: 'Somando todas as conversas de todos os agentes.',
   agentPauseMinutes: 'Você respondeu pelo celular: os agentes ficam em silêncio naquela conversa por esse tempo.',
   agentDebounceSeconds: 'Quanto o agente espera o cliente parar de escrever, para responder uma vez só.',
   agentEnabled: 'Desligado, nenhum agente responde e o Claude não consegue ligar o modo autônomo. Para pausar no dia a dia, use a tela Modo autônomo.',
   agentEngine: 'Automático usa a Claude API quando há chave e, sem ela, o Claude Code desta máquina. A Claude API cobra por uso e não usa os destinos nem as ferramentas dos agentes.',
-  agentModel: 'Vale para o agente que não tem modelo próprio.',
+  agentModel: 'Vale para o agente que não tem modelo próprio. Com um nome errado, ele fica sem responder.',
   anthropicApiKey: 'Só é usada com a Claude API. Você cria uma no console da Anthropic. O painel nunca mostra a chave guardada.',
   assistente: 'Comece a mensagem por ele, no seu chat com você mesmo, para falar com o assistente.',
   agentWakeWord: 'Continua chamando o assistente mesmo quando ele tem outro nome.',
-  assistantModel: 'Vazio, usa o mesmo modelo dos agentes.',
+  assistantModel: 'Vazio, usa o mesmo modelo dos agentes. Com um nome errado, o assistente não responde.',
   assistantEffort: 'Quanto ele pensa antes de responder. Mais esforço demora mais e gasta mais.',
   whisperModel: 'Sem ele, os áudios que chegam não viram texto.',
   whisperLang: 'O código do idioma falado nos áudios, como pt, en ou es.',
@@ -105,6 +105,9 @@ export const OPCOES = {
   agentEngine: [['', 'Automático'], ['api', 'Claude API'], ['claude', 'Claude Code']],
   assistantEffort: [['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']],
 }
+/** Nomes que o campo oferece; outros também valem. */
+const MODELOS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']
+export const SUGESTOES = { agentModel: MODELOS, assistantModel: MODELOS }
 const VAZIO = { assistantModel: 'o dos agentes', painelUrl: 'nenhum' }
 
 /** Um valor como o dono o lê. `valor` ausente: o que está em uso. De segredo e caminho, só se está definido. */
@@ -123,8 +126,10 @@ export function mostrarValor(ajuste, valor = ajuste.valor) {
 export const textoDaOrigem = ({ origem }) => ({ padrao: 'No padrão', ambiente: 'Veio do ambiente', painel: 'Alterado por você' })[origem] ?? 'Origem desconhecida'
 
 /** O texto digitado vira o valor do pedido: `{ valor }` ou `{ erro }`. Sem isto, um número estragado viraria `null`, que é "volte ao padrão". */
-export function lerCampo({ tipo }, digitado) {
+export function lerCampo({ tipo, chave }, digitado) {
   const texto = digitado.trim()
+  // Só o nome da máquina, sem o começo do endereço: o começo é sempre o mesmo.
+  if (chave === 'painelUrl' && texto && !texto.includes(':')) return { valor: `https:${'//'}${texto}` }
   if (tipo !== 'numero') return { valor: texto }
   const valor = Number(texto.replace(/\.(?=\d{3}(\D|$))/g, ''))
   if (!texto || !Number.isSafeInteger(valor) || valor < 1) return { erro: 'Escreva um número inteiro maior que zero.' }
@@ -140,6 +145,37 @@ export function pergunta(ajuste, valor) {
   if (typeof novo === 'number') return { titulo: `Mudar de ${mostrarValor(ajuste)} para ${mostrarValor(ajuste, novo)}?`, confirmar: 'Mudar' }
   // Texto livre (um endereço) vai no corpo: o título é em caixa alta, e nele as letras mudariam.
   return { titulo: `Mudar ${nome}?`, confirmar: 'Mudar', texto: `De ${mostrarValor(ajuste)} para ${mostrarValor(ajuste, novo)}.` }
+}
+
+/**
+ * Gravações uma de cada vez, na ordem dos cliques. `ler(pedir)`: resposta que cruzou com uma gravação pode ser a de
+ * antes dela, então pede de novo.
+ */
+export function fazerFila() {
+  let cauda = Promise.resolve()
+  let marcas = 0 // muda quando uma gravação começa e quando acaba
+  return {
+    gravar(pedir) {
+      const vez = cauda.then(async () => {
+        marcas++
+        try {
+          return await pedir()
+        } finally {
+          marcas++
+        }
+      })
+      cauda = vez.catch(() => {})
+      return vez
+    },
+    async ler(pedir) {
+      for (;;) {
+        await cauda
+        const antes = marcas
+        const lido = await pedir()
+        if (antes === marcas) return lido
+      }
+    },
+  }
 }
 
 /**

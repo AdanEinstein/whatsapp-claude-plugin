@@ -1,30 +1,45 @@
 // Um desenhador por tipo de ajuste: texto, número, escolha, liga e desliga, segredo e só leitura.
 // Cada um salva sozinho. `desenharAjuste` devolve `{ no, receber(ajuste) }`; `receber` traz o valor que mudou por
 // outro lugar, sem passar por cima do que o dono está escrevendo.
-import { api } from '../api.js'
+import { api, ErroDaApi } from '../api.js'
 import { botao, campo, chave, confirmacao, el, focar, fraseDoErro, recado } from '../componentes.js'
-import { EFEITO, lerCampo, mostrarValor, mudarAjustes, OPCOES, pergunta, textoDaOrigem } from './ajustes-lib.js'
+import { EFEITO, fazerFila, lerCampo, mostrarValor, mudarAjustes, OPCOES, pergunta, SUGESTOES, textoDaOrigem } from './ajustes-lib.js'
+
+// Toda gravação da tela passa por aqui, uma de cada vez: duas ao mesmo tempo chegariam trocadas ou uma desfaria a outra.
+export const fila = fazerFila()
+const gravarAjustes = (caminho, opcoes) => fila.gravar(() => api(caminho, opcoes))
+/** A lista de ajustes. Lida junto com uma gravação, pode ser a de antes dela: `fila.ler` pede de novo. */
+export const lerAjustes = () => fila.ler(() => api('/api/ajustes'))
 
 /**
- * Lugar da pergunta de uma trava. `perguntar(titulo, frase, repetir, confirmar)` devolve o que `repetir()` devolver, ou
- * `undefined` se o dono cancelar. Uma pergunta nova, ou `cancelar()`, desiste da que estava aberta.
- * `aoMudar(aberta)`: a pergunta abriu ou fechou.
+ * Lugar da pergunta de uma trava. `perguntar({ titulo, confirmar, texto }, frase, repetir)` devolve o que `repetir()`
+ * devolver, ou `undefined` se o dono cancelar. Uma pergunta nova desiste da que estava aberta; se ela já foi
+ * confirmada, espera o servidor. Ao fechar, o foco volta a quem perguntou. `aoMudar(aberta)`: abriu ou fechou.
  */
 export function lugarDaPergunta(aoMudar = () => {}) {
   const no = el('div')
   let desistir
-  const fechar = () => {
-    no.replaceChildren()
-    desistir = undefined
-    aoMudar(false)
+  let enviando // a confirmação que já saiu
+  const cancelar = async () => {
+    await enviando
+    desistir?.()
   }
   return {
     no,
     aberta: () => !!desistir,
-    cancelar: () => desistir?.(),
-    perguntar(titulo, frase, repetir, confirmar = 'Confirmar', texto) {
-      desistir?.()
+    cancelar,
+    async perguntar({ titulo, confirmar = 'Confirmar', texto }, frase, repetir) {
+      await cancelar()
+      const quem = document.activeElement
       return new Promise((pronto, falhou) => {
+        const fechar = () => {
+          const tinhaFoco = no.contains(document.activeElement)
+          no.replaceChildren()
+          desistir = undefined
+          aoMudar(false)
+          if (tinhaFoco && quem.isConnected) quem.focus()
+          if (tinhaFoco && document.activeElement === document.body) focar(no)
+        }
         const quadro = confirmacao({
           titulo,
           risco: frase,
@@ -32,11 +47,10 @@ export function lugarDaPergunta(aoMudar = () => {}) {
           confirmar,
           ocupado: 'Salvando…',
           async aoConfirmar() {
-            try {
-              pronto(await repetir())
-            } catch (e) {
-              falhou(e)
-            }
+            const pedido = repetir()
+            enviando = pedido.catch(() => {})
+            await pedido.then(pronto, falhou)
+            enviando = undefined
             fechar()
           },
           aoCancelar: () => desistir?.(),
@@ -55,23 +69,47 @@ export function lugarDaPergunta(aoMudar = () => {}) {
 }
 
 /** Se só a resposta se perdeu, a mudança pode ter valido: pergunta ao servidor antes de dizer que falhou. */
-async function conferir(erro, nome, valor) {
+async function conferir(erro, antes, valor) {
   if (erro.status !== 0) throw erro
   const ajustes = await api('/api/ajustes', { prazoMs: 5_000 }).catch(() => undefined)
-  const agora = ajustes?.find((a) => a.chave === nome)
-  if (!agora || agora.segredo) throw erro
-  const valeu = valor === null || valor === '' ? agora.origem === 'padrao' : JSON.stringify(agora.valor) === JSON.stringify(valor)
+  const agora = ajustes?.find((a) => a.chave === antes.chave)
+  if (!agora) throw erro
+  const vazio = valor === null || valor === ''
+  if (agora.segredo && !vazio && antes.definido) throw new ErroDaApi(0, 'A resposta se perdeu, e não dá para saber se a chave trocou. Salve de novo.')
+  const valeu = agora.segredo ? agora.definido === !vazio : vazio ? agora.origem === 'padrao' : JSON.stringify(agora.valor) === JSON.stringify(valor)
   if (!valeu) throw erro
   return ajustes
 }
 
 /** Grava um ajuste, com a pergunta no `lugar` se o servidor a pedir. Devolve a lista nova, ou `undefined` se cancelado. */
-export async function gravar(ajuste, valor, lugar, dizer = {}) {
-  const { titulo, confirmar, texto } = { ...pergunta(ajuste, valor), ...dizer }
+async function gravar(ajuste, valor, lugar) {
   try {
-    return await mudarAjustes(api, { [ajuste.chave]: valor }, (frase, repetir) => lugar.perguntar(titulo, frase, repetir, confirmar, texto))
+    return await mudarAjustes(gravarAjustes, { [ajuste.chave]: valor }, (frase, repetir) => lugar.perguntar(pergunta(ajuste, valor), frase, repetir))
   } catch (e) {
-    return conferir(e, ajuste.chave, valor)
+    return conferir(e, ajuste, valor)
+  }
+}
+
+/**
+ * Muda uma lista de números partindo da que o servidor tem agora: a da tela pode estar velha, e mandá-la inteira
+ * desfaria o que mudou pelo chat. `faz(valor)` devolve a lista nova; `dizer(valor)`, o que a pergunta diz.
+ */
+export async function gravarLista(nome, faz, lugar, dizer = () => ({})) {
+  let ajuste
+  let corpo
+  const chamar = (caminho, { metodo }) =>
+    fila.gravar(async () => {
+      if (!corpo) {
+        ajuste = (await api('/api/ajustes')).find((a) => a.chave === nome)
+        corpo = { [nome]: faz(ajuste.valor) }
+      }
+      return api(caminho, { metodo, corpo })
+    })
+  try {
+    return await mudarAjustes(chamar, undefined, (frase, repetir) => lugar.perguntar({ ...pergunta(ajuste, corpo[nome]), ...dizer(ajuste.valor) }, frase, repetir))
+  } catch (e) {
+    if (!corpo) throw e
+    return conferir(e, ajuste, corpo[nome])
   }
 }
 
@@ -83,20 +121,23 @@ function origem(voltar) {
     mostrar(ajuste) {
       const mudado = ajuste.origem !== 'padrao'
       if (ajuste.segredo || ajuste.caminho) return no.replaceChildren(`${mostrarValor(ajuste)}${ajuste.definido && ajuste.origem === 'ambiente' ? ', pelo ambiente' : ''}`)
-      no.replaceChildren(el('span', {}, `${textoDaOrigem(ajuste)}.${mudado ? ` Padrão: ${mostrarValor(ajuste, ajuste.padrao)}.` : ''}`), ...(mudado ? [voltar] : []))
+      const padrao = mostrarValor(ajuste, ajuste.padrao)
+      const dito = mudado ? `${textoDaOrigem(ajuste)}. Padrão: ${padrao}.` : `${textoDaOrigem(ajuste)}${ajuste.valor === '' ? `: ${padrao}` : ''}.`
+      no.replaceChildren(el('span', {}, dito), ...(mudado ? [voltar] : []))
     },
   }
 }
 
-/** O nome e o efeito de um lado, o controle do outro (um embaixo do outro no celular). */
-function aoLado(no, quantos) {
-  no.prepend(el('div', { className: 'ajuste-texto' }, [...no.children].slice(0, quantos)))
+/** Botão cuja palavra se repete na tela: o leitor de tela ouve também de qual ajuste ele é. */
+function botaoDe(ajuste, rotulo, aoClicar, opcoes) {
+  const no = botao(rotulo, aoClicar, opcoes)
+  no.setAttribute('aria-label', `${rotulo}: ${ajuste.rotulo}`)
   return no
 }
 
 /**
- * `aoSalvar(lista)`: a tela espalha os valores novos. `salvar(valor, lugar)`: para o que não está em /api/ajustes
- * (o nome do assistente); devolve o ajuste novo.
+ * `aoSalvar(lista)`: a tela espalha os valores novos. `salvar(valor)`: para o que não está em /api/ajustes
+ * (o nome do assistente); devolve `{ novo }`.
  */
 export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
   let atual = ajuste
@@ -106,35 +147,36 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
     return lista && { lista, novo: lista.find((a) => a.chave === atual.chave) }
   }
 
-  /** Salva e devolve se valeu. `peca`: { ocupar(sim), certo(), erro(texto), limpar(), mostrar(), controle }. */
-  async function mudar(valor, peca) {
-    lugar.cancelar()
+  /** Salva e devolve se valeu. */
+  async function mudar(valor) {
+    await lugar.cancelar()
     peca.limpar()
     peca.ocupar(true)
     try {
       const feito = await (salvar ?? gravarNoRegistro)(valor)
       if (feito) {
         receber(feito.novo, true)
-        aoSalvar?.(feito.lista)
+        if (feito.lista) aoSalvar?.(feito.lista)
         peca.certo()
       } else peca.mostrar(true)
       return !!feito
     } catch (e) {
-      peca.erro(fraseDoErro(e).replace(`${atual.rotulo}: `, ''))
+      const frase = fraseDoErro(e).replace(`${atual.rotulo}: `, '')
+      peca.erro(frase[0].toLocaleUpperCase('pt-BR') + frase.slice(1))
       return false
     } finally {
       peca.ocupar(false)
     }
   }
 
-  const voltar = botao('Voltar ao padrão', async () => {
+  const voltar = botaoDe(ajuste, 'Voltar ao padrão', async () => {
     peca.mostrar(true) // o que estava sendo escrito não é o que a pergunta vai citar
-    await mudar(null, peca)
+    await mudar(null)
     peca.controle.focus()
   }, { discreto: true })
   const dona = origem(voltar)
 
-  const fazer = ajuste.caminho ? soLeitura : ajuste.segredo ? segredo : ajuste.tipo === 'booleano' ? ligaDesliga : OPCOES[ajuste.chave] ? escolha : texto
+  const fazer = ajuste.caminho ? soLeitura : ajuste.segredo ? segredo : ajuste.tipo === 'booleano' ? ligaDesliga : texto
   const peca = fazer()
   const no = el('div', { className: 'ajuste' }, peca.no, dona.no, lugar.no)
 
@@ -151,7 +193,8 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
 
   function soLeitura() {
     const efeito = EFEITO[ajuste.chave]
-    return { no: el('div', { className: 'campo' }, el('div', { className: 'ajuste-texto' }, el('h2', { className: 'ajuste-nome' }, ajuste.rotulo), el('span', { className: 'campo-ajuda' }, `${efeito ? `${efeito} ` : ''}É um caminho de arquivo, então só muda no ambiente ou pelo comando “ajuste”.`))), mostrar() {} }
+    const texto = el('div', { className: 'ajuste-texto' }, el('h2', { className: 'ajuste-nome' }, ajuste.rotulo), el('span', { className: 'campo-ajuda' }, `${efeito ? `${efeito} ` : ''}É um caminho de arquivo, então só muda no ambiente ou pelo comando “ajuste”.`))
+    return { no: el('div', { className: 'campo' }, texto), mostrar() {} }
   }
 
   function ligaDesliga() {
@@ -167,15 +210,14 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
         new Promise((pronto) => {
           soltar = () => pronto(!!atual.valor)
           perguntou = false
-          void mudar(ligar, eu).then(() => {
+          void mudar(ligar).then(() => {
             soltar()
             c.marcar(!!atual.valor)
             if (perguntou) c.controle.focus()
           })
         }),
     })
-    c.no.classList.add('ajuste-chave')
-    const eu = {
+    return {
       no: el('div', { className: 'ajuste-de-chave' }, c.no, resposta.no),
       controle: c.controle,
       ocupar() {},
@@ -189,34 +231,23 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
         soltar?.()
       },
     }
-    return eu
   }
 
-  function escolha() {
-    const conhecidas = OPCOES[ajuste.chave]
-    const lista = conhecidas.some(([v]) => v === ajuste.valor) ? conhecidas : [...conhecidas, [ajuste.valor, String(ajuste.valor)]]
-    const c = campo({ rotulo: ajuste.rotulo, ajuda: EFEITO[ajuste.chave], controle: el('select', {}, lista.map(([value, nome]) => el('option', { value }, nome))) })
-    const { eu } = emLinha(c)
-    c.controle.addEventListener('change', async () => {
-      if (!(await mudar(c.controle.value, eu))) c.controle.value = atual.valor
-    })
-    return Object.assign(eu, { mostrar: () => (c.controle.value = atual.valor) })
-  }
-
-  /** O campo com o botão e o "Salvo" ao lado dele, para nada pular de lugar. */
-  function emLinha(c, ...ao_lado) {
+  /**
+   * O controle com os botões e o "Salvo" ao lado dele, para nada pular de lugar. O nome e o efeito ficam num bloco à
+   * parte: de um lado no computador, em cima no celular.
+   */
+  function emLinha(controle, ajuda, ...ao_lado) {
+    const c = campo({ rotulo: ajuste.rotulo, ajuda, controle })
     const resposta = recado()
     const linha = el('div', { className: 'ajuste-linha' })
-    c.controle.replaceWith(linha)
-    linha.append(c.controle, ...ao_lado, resposta.no)
-    aoLado(c.no, [...c.no.children].indexOf(linha))
-    const eu = {
+    controle.replaceWith(linha)
+    linha.append(controle, ...ao_lado.filter(Boolean), resposta.no)
+    c.no.prepend(el('div', { className: 'ajuste-texto' }, [...c.no.children].slice(0, ajuda ? 2 : 1)))
+    return {
       no: c.no,
-      controle: c.controle,
-      ocupar(sim) {
-        if (sim) c.controle.setAttribute('aria-busy', 'true')
-        else c.controle.removeAttribute('aria-busy')
-      },
+      linha,
+      controle,
       certo: () => resposta.certo(),
       erro: c.erro,
       limpar() {
@@ -224,113 +255,106 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
         c.erro('')
       },
     }
-    return { eu, linha }
   }
 
+  /** Texto, número, lista desconhecida ou escolha. Só grava no botão (ou no Enter), nunca a cada tecla. */
   function texto() {
     const numero = ajuste.tipo === 'numero'
     const lista = ajuste.tipo === 'lista'
+    const opcoes = OPCOES[ajuste.chave]
     const escrito = () => (lista ? atual.valor.join(', ') : String(atual.valor ?? ''))
-    const c = campo({
-      rotulo: ajuste.rotulo,
-      ajuda: EFEITO[ajuste.chave] ?? (lista ? 'Separe os itens por vírgula.' : undefined),
-      controle: el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, inputMode: numero ? 'numeric' : ajuste.chave === 'painelUrl' ? 'url' : 'text', placeholder: ajuste.chave === 'assistantModel' ? 'O dos agentes' : '', onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), void enviar()) }),
-    })
-    if (numero) c.no.classList.add('de-numero')
-    const enviar = async () => {
-      if (c.controle.value.trim() === escrito()) return
-      const { valor, erro } = lerCampo(ajuste, c.controle.value)
+    const sugestoes = SUGESTOES[ajuste.chave]
+    const deSugestoes = sugestoes && el('datalist', { id: `sugestoes-${ajuste.chave}` }, sugestoes.map((value) => el('option', { value })))
+    const controle = opcoes
+      ? el('select', {}, (opcoes.some(([v]) => v === ajuste.valor) ? opcoes : [...opcoes, [ajuste.valor, String(ajuste.valor)]]).map(([value, nome]) => el('option', { value }, nome)))
+      : el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, inputMode: numero ? 'numeric' : ajuste.chave === 'painelUrl' ? 'url' : 'text' })
+    if (sugestoes) controle.setAttribute('list', deSugestoes.id)
+    const enviar = botaoDe(ajuste, 'Salvar', async () => {
+      if (controle.value.trim() === escrito()) return
+      const { valor, erro } = lerCampo(ajuste, controle.value)
       if (erro) {
         eu.limpar()
-        c.erro(erro)
-        return c.controle.focus()
-      }
-      await mudar(lista ? valor.split(',').map((v) => v.trim()).filter(Boolean) : valor, eu)
-      c.controle.focus()
+        eu.erro(erro)
+      } else await mudar(lista ? valor.split(',').map((v) => v.trim()).filter(Boolean) : valor)
+      controle.focus()
+    }, { ocupado: 'Salvando…' })
+    enviar.classList.add('salvar')
+    const eu = emLinha(controle, EFEITO[ajuste.chave] ?? (lista ? 'Separe os itens por vírgula.' : undefined), enviar, deSugestoes)
+    if (numero) eu.no.classList.add('de-numero')
+
+    let salvando = false
+    let mostrado = escrito()
+    const conferirMudou = () => {
+      // Enquanto o servidor não responde, ou com a pergunta aberta, o valor em jogo é o que já saiu: o campo espera.
+      const parado = salvando || lugar.aberta()
+      if (opcoes) controle.inert = parado
+      else controle.readOnly = parado
+      enviar.hidden = lugar.aberta() || controle.value.trim() === escrito()
     }
-    const salvar = botao('Salvar', enviar, { ocupado: 'Salvando…' })
-    salvar.classList.add('salvar')
-    const { eu } = emLinha(c, salvar)
-    const conferirMudou = () => (salvar.hidden = c.controle.readOnly || c.controle.value.trim() === escrito())
-    c.controle.addEventListener('input', () => {
+    controle.addEventListener('input', () => {
       eu.limpar()
       conferirMudou()
     })
-    let mostrado = escrito()
+    if (!opcoes) controle.addEventListener('keydown', (e) => e.key === 'Enter' && enviar.click())
     return Object.assign(eu, {
+      ocupar(sim) {
+        salvando = sim
+        conferirMudou()
+      },
       mostrar(forcar) {
         // Valor novo de fora não apaga o que o dono está escrevendo.
-        if (forcar || c.controle.value === mostrado) c.controle.value = escrito()
+        if (forcar || controle.value === mostrado) controle.value = escrito()
         mostrado = escrito()
         conferirMudou()
       },
-      // Com a pergunta aberta o valor em jogo é o que ela mostra: o campo espera.
-      pergunta(aberta) {
-        c.controle.readOnly = aberta
-        conferirMudou()
-      },
+      pergunta: conferirMudou,
     })
   }
 
   /** Nunca mostra nem pede o valor ao servidor: só se existe. O que foi digitado sai da tela ao salvar ou desistir. */
   function segredo() {
-    const c = campo({ rotulo: ajuste.rotulo, ajuda: EFEITO[ajuste.chave], controle: el('input', { type: 'password', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'Cole a chave aqui', onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), void enviar()) }) })
-    const { eu, linha } = emLinha(c)
-    const resposta = linha.lastChild
-    const abrir = (sim) => {
-      c.controle.value = ''
-      c.controle.hidden = salvar.hidden = desistir.hidden = !sim
-      trocar.hidden = sim
-      apagar.hidden = sim || !atual.definido
-    }
-    const enviar = async () => {
-      const valor = c.controle.value.trim()
+    const controle = el('input', { type: 'password', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'Cole a chave aqui' })
+    const enviar = botaoDe(ajuste, 'Salvar', async () => {
+      const valor = controle.value.trim()
       eu.limpar()
       if (!valor) {
-        c.erro('Cole a chave antes de salvar.')
-        return c.controle.focus()
+        eu.erro('Cole a chave antes de salvar.')
+        return controle.focus()
       }
-      if (await mudar(valor, eu)) trocar.focus()
-      else c.controle.focus()
-    }
-    const salvar = botao('Salvar', enviar, { principal: true, ocupado: 'Salvando…' })
-    const desistir = botao('Cancelar', () => {
+      ;(await mudar(valor)) ? trocar.focus() : controle.focus()
+    }, { principal: true, ocupado: 'Salvando…' })
+    const desistir = botaoDe(ajuste, 'Cancelar', () => {
       eu.limpar()
       abrir(false)
       trocar.focus()
     })
-    const trocar = el('button', { type: 'button', className: 'botao', onclick() {
+    const trocar = el('button', { type: 'button', className: 'botao', async onclick() {
+      await lugar.cancelar()
       eu.limpar()
-      lugar.cancelar()
       abrir(true)
-      c.controle.focus()
+      controle.focus()
     } })
-    const apagar = botao('Apagar', async () => {
+    const apagar = botaoDe(ajuste, 'Apagar', async () => {
       eu.limpar()
-      let valeu
-      try {
-        valeu = await lugar.perguntar(`Apagar “${ajuste.rotulo}”?`, undefined, () => mudarApagado(), 'Apagar', 'O valor não volta: para usar de novo, você cola a chave outra vez.')
-      } catch (e) {
-        eu.erro(fraseDoErro(e))
-      }
-      ;(valeu ? trocar : apagar).focus()
+      const sim = await lugar.perguntar({ titulo: `Apagar “${ajuste.rotulo}”?`, confirmar: 'Apagar', texto: 'O valor não volta: para usar de novo, você cola a chave outra vez.' }, undefined, async () => true)
+      if (sim && (await mudar(null))) trocar.focus()
     })
-    async function mudarApagado() {
-      const feito = await gravarNoRegistro(null)
-      if (!feito) return false
-      atual = feito.novo
-      dona.mostrar(atual)
-      abrir(false)
-      aoSalvar?.(feito.lista)
-      eu.certo()
-      return true
+    const eu = emLinha(controle, EFEITO[ajuste.chave], enviar, desistir, trocar, apagar)
+    const abrir = (sim) => {
+      controle.value = ''
+      controle.hidden = enviar.hidden = desistir.hidden = !sim
+      trocar.hidden = sim
+      apagar.hidden = sim || !atual.definido
     }
-    linha.replaceChildren(c.controle, salvar, desistir, trocar, apagar, resposta)
-    linha.classList.add('de-segredo')
+    controle.addEventListener('keydown', (e) => e.key === 'Enter' && enviar.click())
+    eu.linha.classList.add('de-segredo')
     return Object.assign(eu, {
+      ocupar: (sim) => (controle.readOnly = sim),
       mostrar(forcar) {
-        trocar.replaceChildren(atual.definido ? 'Trocar' : 'Definir')
-        if (forcar || c.controle.hidden) abrir(false)
+        const rotulo = atual.definido ? 'Trocar' : 'Definir'
+        trocar.textContent = rotulo
+        trocar.setAttribute('aria-label', `${rotulo}: ${ajuste.rotulo}`)
+        if (forcar || controle.hidden) abrir(false)
       },
     })
   }

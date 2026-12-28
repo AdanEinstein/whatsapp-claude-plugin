@@ -8,7 +8,7 @@
 
 .ajuste { display: grid; padding-block: var(--e5); border-block-start: 1px solid var(--rule); }
 .ajuste:first-child { padding-block-start: 0; border-block-start: 0; }
-.ajuste > *, .ajuste .campo > * { min-inline-size: 0; }
+:is(.ajuste, .grupo) > *, .ajustes .campo > * { min-inline-size: 0; }
 .ajuste-texto { display: grid; gap: var(--e1); }
 .ajuste-texto label, .ajuste-nome { font: 400 var(--t-linha)/1.3 var(--text); letter-spacing: 0; text-transform: none; }
 .ajuste .campo-ajuda { max-inline-size: 62ch; line-height: 1.4; }
@@ -18,7 +18,7 @@
 .de-numero .ajuste-linha input { flex: 0 1 7rem; font-variant-numeric: tabular-nums; }
 .campo input:read-only { border-color: var(--rule); color: var(--ink-2); }
 .ajuste .recado { margin: 0; align-items: center; }
-.ajuste .salvar:hover, .ajuste:focus-within .salvar { border-color: transparent; background: var(--amber); color: var(--flap); }
+.ajuste .salvar:not([aria-disabled]):is(:hover, .ajuste:focus-within *) { border-color: transparent; background: var(--amber); color: var(--flap); }
 .ajuste .recado[data-tom="certo"] .icone { animation: riscar 0.28s var(--ease); }
 @keyframes riscar { from { clip-path: inset(0 100% 0 0); } }
 @media (prefers-reduced-motion: reduce) { .ajuste .recado[data-tom="certo"] .icone { animation: none; } }
@@ -46,7 +46,7 @@
 .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-height: 4rem; padding-block: var(--e2); }
 .item .botao { grid-column: 2; grid-row: 1 / span 2; }
 .item .botao.discreto { justify-content: end; min-inline-size: var(--toque); }
-.item:not(:has(.linha-texto)) .botao { grid-row: 1; }
+.item:not(:has(.linha-texto:not([hidden]))) .botao { grid-row: 1; }
 .item .linha-texto { grid-row: 2; }
 .item .linha-titulo { font-variant-numeric: tabular-nums; }
 @media (min-width: 56rem) {
@@ -66,3 +66,7 @@
 .mais summary:hover { color: var(--ink); }
 .mais > :last-child { margin-block-end: var(--e4); }
 .mais .dados { margin-block-start: var(--e3); border-block-end: 0; }
+/* A pergunta e a resposta de uma linha da lista ficam dentro dela. */
+.lista li > .recado { margin-block: 0 var(--e3); }
+.lista li > .recado:empty { margin: 0; }
+.lista li .confirmacao { margin-block: 0 var(--e4); }
