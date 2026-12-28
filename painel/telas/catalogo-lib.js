@@ -30,7 +30,7 @@ export function erroDoNome(nome, usados = []) {
   if (!nome) return 'Dê um nome à imagem.'
   if (nome.length > MAX_NOME) return `O nome passa de ${MAX_NOME} caracteres. Encurte.`
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(nome)) return 'Use só letras minúsculas sem acento, números e hífen, começando por letra ou número.'
-  if (usados.includes(nome)) return `Já existe uma imagem chamada ${nome}. Escolha outro nome ou use Editar na que existe.`
+  if (usados.includes(nome)) return `Já existe uma imagem chamada ${nome}. Use outro nome, ou troque a imagem que já está lá.`
   return ''
 }
 
@@ -65,12 +65,23 @@ export function erroDoArquivo(bytes, inicio) {
 
 const juntar = new Intl.ListFormat('pt-BR', { type: 'conjunction' })
 
-/** Quem manda imagem: agente silencioso nunca manda, mesmo com imagens ligadas. */
+/** Quem manda imagem: agente silencioso nunca manda, mesmo com imagens ligadas, e o desligado não manda agora. */
 export function quemUsa(agentes) {
-  const nomes = agentes.filter((a) => a.imagens && !a.silencioso).map((a) => (a.ativo ? a.nome : `${a.nome} (desligado)`))
-  if (!nomes.length) return { alguem: false, texto: 'Nenhum agente está com o envio de imagens ligado: por enquanto, nada daqui é enviado.' }
-  return { alguem: true, texto: `${nomes.length === 1 ? 'Pode enviar' : 'Podem enviar'}: ${juntar.format(nomes)}.` }
+  const podem = agentes.filter((a) => a.imagens && !a.silencioso)
+  const nomes = (lista) => juntar.format(lista.map((a) => a.nome))
+  const ligados = podem.filter((a) => a.ativo)
+  const desligados = podem.filter((a) => !a.ativo)
+  const texto = ligados.length ? `${ligados.length === 1 ? 'Pode enviar' : 'Podem enviar'}: ${nomes(ligados)}.` : 'Nenhum agente está enviando imagens.'
+  const espera = desligados.length ? ` ${desligados.length === 1 ? 'Desligado' : 'Desligados'} por enquanto: ${nomes(desligados)}.` : ''
+  return { alguem: ligados.length > 0, falta: ligados.length ? '' : desligados.length ? 'ligar o agente' : 'ligar as imagens no agente', texto: texto + espera }
 }
+
+/** A imagem tem a ver com o que foi digitado na busca? Sem diferença de acento nem de maiúscula. */
+export const combina = ({ nome, descricao }, busca) => {
+  const alvo = `${ajustar(nome)} ${ajustar(descricao)}`
+  return ajustar(busca).split(' ').every((palavra) => alvo.includes(palavra))
+}
+const ajustar = (texto) => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 /** "12 de 50 imagens". Sem saber o teto, só a conta. */
 export function contagem(quantas, teto) {

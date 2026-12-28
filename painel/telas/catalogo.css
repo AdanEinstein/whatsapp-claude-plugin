@@ -1,12 +1,13 @@
 .catalogo-topo { display: grid; justify-items: start; gap: var(--e2); margin-block-start: var(--e5); }
 .catalogo-topo .botao { margin-block-start: var(--e2); }
-.catalogo-cheio, .catalogo-aviso { display: flex; gap: var(--e2); }
+.catalogo-aviso { display: flex; gap: var(--e2); }
 .catalogo-aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; }
 
 /* ---- Uma linha por imagem ---- */
 
 .catalogo-imagem { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 0 var(--e4); padding-block: var(--e4) var(--e2); }
 .catalogo-miniatura { inline-size: 5rem; block-size: 5rem; padding: 0; overflow: hidden; border: 1px solid var(--rule); border-radius: 3px; background: var(--rail); }
+.catalogo-miniatura:is(span) { display: grid; place-items: center; color: var(--ink-2); }
 .catalogo-miniatura:is(button) { cursor: zoom-in; }
 .catalogo-miniatura img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; color: transparent; }
 .catalogo-miniatura img:not([src]) { visibility: hidden; } /* ainda na fila */
@@ -19,6 +20,8 @@
 .catalogo-acoes .botao { min-inline-size: var(--toque); }
 .catalogo .recado:not(:empty) { margin-block: 0 var(--e4); }
 .catalogo .quadro { margin-block: var(--e3) var(--e4); }
+.catalogo-nome { text-transform: none; letter-spacing: 0; }
+.catalogo-busca { display: grid; gap: var(--e3); max-inline-size: 26rem; margin-block-start: var(--e5); }
 .catalogo-saindo { overflow: hidden; }
 
 /* ---- Imagem inteira ---- */
@@ -32,29 +35,28 @@
 
 /* ---- Formulário ---- */
 
-.catalogo-form { gap: var(--e4); margin-block-start: var(--e5); }
+.catalogo-form { hyphens: manual; gap: var(--e4); margin-block-start: var(--e5); }
 .catalogo-form h2 { overflow-wrap: anywhere; }
 .catalogo-form-imagem { display: grid; justify-items: start; align-content: start; gap: var(--e1); }
 .catalogo-previa { display: block; max-inline-size: 100%; max-block-size: 14rem; border-radius: 3px; background: var(--teal-deep); }
 .catalogo-form-troca { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); }
 .catalogo-form-campos { display: grid; gap: var(--e5); align-content: start; }
 .catalogo-form textarea { resize: vertical; }
-.catalogo-form ::placeholder { color: var(--label); opacity: 1; }
 .catalogo-form .catalogo-conta { font-variant-numeric: tabular-nums; }
 .catalogo-form .acoes { margin: 0; }
-.catalogo-form .recado { margin: 0; }
+.catalogo-form-fim > :is(.recado, .catalogo-andamento):not(:empty) { margin-block: 0 var(--e4); }
+.catalogo-outra:not(:empty) { margin-block-start: var(--e1); }
 .catalogo-form .recado[data-tom="erro"] { background: var(--teal-deep); }
 .catalogo-andamento { display: grid; gap: var(--e2); }
-.catalogo-andamento:empty, .catalogo-form .recado:empty { display: none; }
 .catalogo-barra { position: relative; overflow: hidden; block-size: 4px; border-radius: 2px; background: var(--teal-deep); }
 .catalogo-barra::before { content: ""; position: absolute; inset-block: 0; inline-size: 30%; border-radius: inherit; background: var(--ink); animation: catalogo-enviar 1.4s ease-in-out infinite; }
 @keyframes catalogo-enviar { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 
 @media (min-width: 40rem) {
-  .catalogo-form { grid-template-columns: 16rem minmax(0, 1fr); column-gap: var(--e5); }
+  .catalogo-form { grid-template: auto auto 1fr / 16rem minmax(0, 1fr); column-gap: var(--e5); }
   .catalogo-form > * { grid-column: 2; }
   .catalogo-form > h2 { grid-column: 1 / -1; }
-  .catalogo-form > .catalogo-form-imagem { grid-column: 1; grid-row: 2 / span 4; }
+  .catalogo-form > .catalogo-form-imagem { grid-column: 1; grid-row: 2 / span 2; }
 }
 @media (min-width: 56rem) {
   .catalogo-topo:has(.botao) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e5); }
@@ -62,7 +64,7 @@
   .catalogo-topo > .botao { grid-area: 1 / 2 / span 2; margin: 0; }
   .catalogo-imagem { grid-template-columns: 6rem minmax(0, 1fr) auto; column-gap: var(--e5); padding-block: var(--e4); }
   .catalogo-miniatura { inline-size: 6rem; block-size: 6rem; }
-  .catalogo-acoes { grid-column: 3; }
+  .catalogo-acoes { grid-column: 3; align-self: start; margin-block-start: calc((1.3 * var(--t-linha) - 3rem) / 2); } /* na altura do nome */
 }
 
 @media (prefers-reduced-motion: reduce) {

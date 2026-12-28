@@ -1,7 +1,7 @@
 // A lógica pura do catálogo de imagens, conferida também contra as regras do servidor.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ajustarNome, contagem, erroDaDescricao, erroDoArquivo, erroDoNome, limparDescricao, MAX_BYTES, MAX_DESCRICAO, quemUsa, sugerirNome, tamanho, tipoDaImagem } from '../painel/telas/catalogo-lib.js'
+import { ajustarNome, combina, contagem, erroDaDescricao, erroDoArquivo, erroDoNome, limparDescricao, MAX_BYTES, MAX_DESCRICAO, quemUsa, sugerirNome, tamanho, tipoDaImagem } from '../painel/telas/catalogo-lib.js'
 import { imageShape } from '../src/catalog.ts'
 import { imageMime, MAX_IMAGE_BYTES } from '../src/guard.ts'
 import { imagemDeExemplo } from './painel-cenarios/catalogo.ts'
@@ -55,7 +55,16 @@ test('quem usa: nenhum, um e vários agentes; o silencioso não envia nada', () 
   const agente = (nome, resto) => ({ nome, ativo: true, imagens: true, silencioso: false, ...resto })
   for (const nenhum of [[], [agente('a', { imagens: false })], [agente('a', { silencioso: true })]]) assert.equal(quemUsa(nenhum).alguem, false)
   assert.equal(quemUsa([agente('padaria'), agente('b', { imagens: false })]).texto, 'Pode enviar: padaria.')
-  assert.equal(quemUsa([agente('padaria'), agente('festas'), agente('noite', { ativo: false })]).texto, 'Podem enviar: padaria, festas e noite (desligado).')
+  assert.equal(quemUsa([agente('padaria'), agente('festas'), agente('noite', { ativo: false })]).texto, 'Podem enviar: padaria e festas. Desligado por enquanto: noite.')
+  const soDesligado = quemUsa([agente('noite', { ativo: false })])
+  assert.deepEqual([soDesligado.alguem, soDesligado.falta], [false, 'ligar o agente'], 'desligado não envia')
+  assert.match(quemUsa([]).falta, /imagens/)
+})
+
+test('busca: no nome e na descrição, sem acento, palavras em qualquer ordem', () => {
+  const imagem = { nome: 'cardapio-almoco', descricao: 'Pratos do dia com preço.' }
+  for (const serve of ['', '  ', 'cardápio', 'ALMOÇO', 'preço pratos', 'cardapio-al']) assert.ok(combina(imagem, serve), serve)
+  for (const nao of ['bolo', 'cardápio bolo']) assert.ok(!combina(imagem, nao), nao)
 })
 
 test('contagem: diz o teto, e cheio quando chega ou passa dele', () => {
