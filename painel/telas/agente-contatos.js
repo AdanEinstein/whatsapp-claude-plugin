@@ -40,7 +40,7 @@ export function agendaDaTela() {
   }
 }
 
-/** `contatos()`: os escolhidos, como estão no agente. `aoMudar(lista)`: a lista nova. Devolve `{ no, desenhar(), focar(), procurando() }`. */
+/** `contatos()`: os escolhidos, como estão no agente. `aoMudar(lista)`: a lista nova. Devolve `{ no, desenhar(), focar(), procurando(), pendente() }`. */
 export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
   const escolhidos = el('div')
   const achados = el('ul', { className: 'lista achados', hidden: true })
@@ -51,6 +51,11 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
   let abertos = false // a lista recolhida foi aberta
   let pedido = 0
 
+  /** O número escrito na busca que ainda não entrou na lista; vazio se não há. */
+  const pendente = () => {
+    const lidos = numerosDigitados(entrada.value.trim())
+    return lidos.length && !temAlgum(lidos.map(paraJid)) ? entrada.value.trim() : ''
+  }
   const temAlgum = (jids) => contatos().some((c) => jids.includes(paraJid(c)) || agenda.gemeos(paraJid(c)).some((j) => jids.includes(j)))
 
   function limpar() {
@@ -144,5 +149,5 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     if (noTitulo) escolhidos.querySelector('.recolhe')?.focus()
   }
   desenhar()
-  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => entrada.value.trim() }
+  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => entrada.value.trim(), pendente }
 }

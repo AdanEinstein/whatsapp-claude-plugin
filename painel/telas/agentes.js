@@ -21,6 +21,7 @@ export const tela = {
     const agenda = agendaDaTela()
     let linhas = [] // as chaves na tela
     let pedido = 0
+    let sumiuUm = false // um agente da lista não existe mais: a linha dele tem de sair
     let descartado = false // uma leitura chegou velha, por causa de uma gravação: falta reler
     let fechada = false
     const topo = el('div')
@@ -74,7 +75,9 @@ export const tela = {
         },
         aoTerminar() {
           pedido++
-          if (descartado) void carregar(true)
+          // Sem `sempre`, não fecha a pergunta que a chave acabou de abrir.
+          if (descartado || sumiuUm) void carregar(sumiuUm)
+          sumiuUm = false
         },
         aoSalvar(novo) {
           agentes = agentes.map((x) => (x.nome === nome ? novo : x))
@@ -84,7 +87,7 @@ export const tela = {
         aoSumir() {
           resposta.erro(`O agente "${nome}" não existe mais: foi apagado por outro lugar.`)
           agentes = agentes.filter((a) => a.nome !== nome)
-          descartado = true // `aoTerminar` relê
+          sumiuUm = true // `aoTerminar` relê
         },
       })
       linhas.push(controle)

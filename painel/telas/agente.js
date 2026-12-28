@@ -4,11 +4,11 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
-import { calados, campoDoAviso, conflitos, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
 import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
-const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço' }
+const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens' }
 const RASCUNHO = 'rascunho-do-agente'
 const ENTREGAS = { texto: 'texto', documento: 'documento', imagem: 'imagem', audio: 'áudio' }
 
@@ -60,6 +60,7 @@ export const tela = {
     let resumir = [] // a linha de cada bloco fechado
     const abertos = new Map() // blocos que o dono abriu ou fechou nesta visita
     const larga = matchMedia('(min-width: 72rem)').matches // com largura cabe tudo aberto
+    let disputados = new Set() // campos mexidos aqui que também mudaram no servidor: salvar por cima pede confirmação
     let ligador
     let seletor
     const agenda = agendaDaTela()
@@ -432,6 +433,7 @@ export const tela = {
     function receberComMudancas(novo) {
       const campos = (a) => JSON.stringify({ ...a, ativo: null, avisos: null })
       const mudou = campos(agente) !== campos(novo)
+      for (const c of conflitos(agente, f, novo)) disputados.add(c)
       if (mudou) f = juntar(agente, f, novo)
       receber(novo)
       if (mudou) desenhar()
@@ -452,11 +454,12 @@ export const tela = {
       const primeiro = Object.keys(blocos).find((c) => erros[c])
       for (const [c, texto] of Object.entries(erros)) blocos[c]?.erro(texto)
       if (primeiro) blocos[primeiro].focar?.()
-      resposta.erro(primeiro ? `Não salvei. Confira: ${new Intl.ListFormat('pt-BR').format(Object.keys(erros).map((c) => CHAMAR[c] ?? c))}.` : Object.values(erros)[0])
+      const frases = Object.values(erros)
+      resposta.erro(frases.length === 1 ? `Não salvei. ${frases[0]}` : primeiro ? `Não salvei. Confira: ${new Intl.ListFormat('pt-BR').format(Object.keys(erros).map((c) => CHAMAR[c] ?? c))}.` : frases[0])
     }
 
     /** Número escrito na busca e não acrescentado: o dono acha que pôs. */
-    const pendente = () => (pronto && !f.todos && numerosDigitados(seletor.procurando()).length ? seletor.procurando() : '')
+    const pendente = () => (pronto && !f.todos ? seletor.pendente() : '')
 
     /** `gravacao`: a que está correndo, para quem quer sair esperar o fim dela. */
     let gravacao
@@ -472,7 +475,6 @@ export const tela = {
       if (Object.keys(erros).length) return mostrarErros(erros)
       if (!agente) return enviar('/api/agentes', 'POST', { nome: f.nome.trim(), ...paraEnvio(f) })
       if (!Object.keys(mudancas(agente, f)).length) return resposta.certo('Já está tudo salvo.')
-      let conflito = []
       salvando = true
       parar(true)
       try {
@@ -483,7 +485,6 @@ export const tela = {
         const novo = await lerAgente(agente.nome)
         if (fechada) return
         if (!novo) return sumiu()
-        conflito = conflitos(agente, f, novo).map((c) => CHAMAR[c] ?? 'o que ele faz com cada conversa')
         receberComMudancas(novo)
       } catch (e) {
         return resposta.erro(e)
@@ -495,6 +496,7 @@ export const tela = {
       if (!Object.keys(mudou).length) return resposta.certo('Já está tudo salvo.')
       const gravar = () => (gravacao = enviar(rotaDoAgente(agente.nome), 'PATCH', mudou))
       const tipo = pedeConfirmacao(agente, { ...agente, ...mudou })
+      const conflito = [...disputados].filter((c) => c in mudou).map((c) => CHAMAR[c])
       const mudouLa = conflito.length ? `Enquanto você editava, isto mudou por outro lugar: ${new Intl.ListFormat('pt-BR').format(conflito)}. Salvar troca pelo que está nesta tela.` : ''
       if (!tipo && !mudouLa) return gravar()
       if (!tipo) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
@@ -509,6 +511,7 @@ export const tela = {
         receber(await api(caminho, { metodo, corpo: dados }))
         if (fechada) return
         calar()
+        disputados = new Set()
         f = paraFormulario(agente)
         if (!era) {
           history.replaceState(null, '', enderecoDoAgente(agente.nome))
@@ -634,6 +637,7 @@ export const tela = {
       modeloPadrao = ajustes.value?.find((a) => a.chave === 'agentModel')?.valor ?? ''
       f = paraFormulario(agente)
       const guardado = pegarRascunho()
+      if (guardado && agente) disputados = new Set(conflitos(guardado.base, guardado.f, agente))
       if (guardado) f = agente ? juntar(guardado.base, guardado.f, agente) : guardado.f
       pronto = true
       desenharTopo()
