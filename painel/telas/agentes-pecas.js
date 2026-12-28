@@ -91,7 +91,7 @@ export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, 
  * `aoReler(agente)`: antes de ligar, a tela relê o agente, porque o chat pode ter mudado quem ele atende; o padrão é
  * `aoSalvar`. `outraLuz()`: já há um botão ou linha âmbar na tela. `ressalva()`: frase a mais na pergunta.
  * `disputado()`: há agente mais antigo com os mesmos contatos. `leituras(agente)`: as ferramentas dele que leem dados do
- * dono; sem o catálogo, contam todas.
+ * dono (ou a promessa delas); sem o catálogo, contam todas.
  * Devolve `{ no, lugar, ocupado(), terminar(), limpar() }`; `terminar` espera a gravação que estiver correndo.
  */
 export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '', disputado = () => false, leituras = (a) => itens(a.ferramentas) }) {
@@ -144,17 +144,17 @@ export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () =>
         if (!novo) return aoSumir()
         aoReler(novo)
         const tipo = pedeConfirmacao(novo, { ...novo, ativo: true })
-        if (tipo) return perguntar(tipo)
+        if (tipo) return perguntar(tipo, await leituras(novo))
         await enviar(true)
       })
     },
   })
 
-  function perguntar(tipo) {
+  function perguntar(tipo, leem) {
     const no = confirmarExposicao({
       tipo,
       nome: agente().nome,
-      leitura: leituras(agente()).length ? fraseDoRiscoNoAgente(agente(), leituras(agente())) : '',
+      leitura: leem.length ? fraseDoRiscoNoAgente(agente(), leem) : '',
       texto: [estado().modoAutonomo ? '' : 'Ele começa quando você ligar o modo autônomo.', ressalva()].filter(Boolean).join(' '),
       confirmar: 'Ligar assim mesmo',
       ocupado: 'Ligando…',

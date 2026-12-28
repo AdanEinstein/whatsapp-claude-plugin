@@ -477,7 +477,7 @@ export const tela = {
         aoTerminar: () => (corpo.inert = salvando || !!pergunta.firstChild),
         aoSalvar: receberComMudancas,
         aoSumir: sumiu,
-        leituras: (a) => emRisco(a, catalogo),
+        leituras: async (a) => (a.contatos || !a.ferramentas ? [] : emRisco(a, await catalogoDeAgora())),
       })
       trocar(topo, ligador.no, notaAutonomo, ligador.lugar)
       rotular()
@@ -567,9 +567,7 @@ export const tela = {
         if (fechada) return
         if (!novo) return sumiu()
         receberComMudancas(novo)
-        // Uma ferramenta pode ter sido liberada em outra aba: a pergunta sobre o risco é com o que vale agora.
-        // Sem conseguir ler, conta como se todas lessem dados.
-        if (f.todos && f.ferramentas.length) conferido = (await lerCatalogo(8_000)) ? catalogo : undefined
+        if (f.todos && f.ferramentas.length) conferido = await catalogoDeAgora()
         if (fechada) return
       } catch (e) {
         return resposta.erro(e)
@@ -729,6 +727,12 @@ export const tela = {
       return !faltaCatalogo
     }
 
+    /**
+     * Antes de perguntar sobre o risco: uma ferramenta pode ter sido liberada em outra aba. `undefined` = não deu para
+     * ler, e conta como se todas lessem dados.
+     */
+    const catalogoDeAgora = async () => ((await lerCatalogo(8_000)) ? catalogo : undefined)
+
     async function carregar() {
       const [lista, ajustes] = await Promise.allSettled([api('/api/agentes'), api('/api/ajustes'), lerDestinos()])
       if (fechada) return
@@ -782,7 +786,7 @@ export const tela = {
     const voltou = () => {
       if (document.hidden || !pronto) return
       void conferir()
-      if (Date.now() - lidoEm > 30_000) void lerCatalogo()
+      if (Date.now() - lidoEm > 5_000) void lerCatalogo()
     }
     document.addEventListener('visibilitychange', voltou)
     ouvir('contato', (tem) => tem && void conferir())

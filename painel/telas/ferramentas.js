@@ -43,7 +43,7 @@ export const tela = {
     const espera = el('p', { className: 'nota', role: 'status' }, 'Perguntando aos servidores o que eles oferecem…')
     const demora = setTimeout(() => (espera.textContent = 'Um dos servidores está demorando. Pode levar até um minuto e meio.'), 5_000)
     const corpo = el('div', { className: 'ferramentas-corpo' }, espera, esqueleto(4))
-    raiz.append(el('p', { className: 'ferramentas-intro' }, 'Um agente só usa uma ferramenta liberada aqui e escolhida nele. Nada vem liberado.'), corpo)
+    raiz.append(el('p', { className: 'ferramentas-intro' }, 'Um agente só usa uma ferramenta liberada aqui e escolhida nele. Nada vem liberado. Ele só recebe texto: não vê imagem nem arquivo que a ferramenta devolver.'), corpo)
 
     // ---- O que vale para a tela inteira ----
 
