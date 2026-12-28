@@ -134,26 +134,6 @@ export const igual = (a, b) => {
   return essencia(a) === essencia(b)
 }
 
-/**
- * O que gravar quando o servidor tem uma versão diferente da que está na tela, campo por campo. Um aviso não pode valer para
- * mais gente do que o dono viu, então o que veio de fora só perde para o que ele mudou de propósito.
- * `versoes`: as que saíram desta tela, a aberta e as enviadas. Um pedido sem resposta pode ter valido ou não, e por isso
- * todas contam: o servidor estar numa delas não é mudança de fora.
- * `conflito`: os dois mexeram no mesmo campo, de jeitos diferentes; o item leva o do dono, e quem chama pergunta antes.
- */
-export function mesclar(versoes, meu, atual) {
-  let conflito = false
-  const escolher = (ler) => {
-    const [m, a, ...bases] = [meu, atual, ...versoes].map((v) => JSON.stringify(ler(v)))
-    if (m === a || bases.includes(a)) return ler(meu)
-    if (bases.length && bases.every((b) => b === m)) return ler(atual)
-    conflito = true
-    return ler(meu)
-  }
-  const item = { ...meu, texto: escolher((v) => v.texto), expira: escolher((v) => v.expira), para: { agentes: escolher((v) => v.para.agentes), contatos: escolher((v) => v.para.contatos) } }
-  return { item, conflito }
-}
-
 /** Quando os agentes passam a usar o que foi guardado, e até quando. `validade`: já por extenso; vazia = sem prazo. */
 export function recadoDeGuardado(feito, validade, { modoAutonomo, agentes }) {
   const ate = validade || 'até você tirar'

@@ -78,6 +78,8 @@
 .aviso > .recado { margin-block: 0 var(--e3); }
 .aviso > div > .aviso-formulario { margin-block-end: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--teal-deep); }
 .aviso-tirado { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding-block: var(--e2); }
+.aviso-tirado > p { flex: 1 1 0; min-inline-size: 0; }
+.aviso-tirado > p:focus { outline: none; }
 .aviso-tirado > .botao { margin-inline-start: auto; }
 .aviso-tirado > .recado { flex: 1 1 100%; margin: 0; }
 .aviso-tirado > .recado:empty { display: none; }

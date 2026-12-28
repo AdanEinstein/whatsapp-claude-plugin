@@ -4,7 +4,7 @@ process.env.TZ = 'Pacific/Kiritimati' // UTC+14
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { avisosShape, saveAvisos, avisos as lerAvisos } from '../src/config-chat.ts'
-import { aindaVale, ATALHOS, emOrdem, endereco, enumerar, escopoPorExtenso, igual, mesclar, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, validadePorExtenso, validar } from '../painel/telas/avisos-lib.js'
+import { aindaVale, ATALHOS, emOrdem, endereco, enumerar, escopoPorExtenso, igual, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, validadePorExtenso, validar } from '../painel/telas/avisos-lib.js'
 
 const AGORA = '2026-12-18T14:20' // sexta
 const rascunho = (r = {}) => ({ texto: 'Em reunião.', expira: '', incompleta: false, soAgentes: false, agentes: [], soContatos: false, contatos: [], ...r })
@@ -92,29 +92,6 @@ test('pessoas do aviso: os dois endereços do mesmo contato são uma pessoa, e o
   assert.equal(endereco('+55 11 90000-0002'), '5511900000002@s.whatsapp.net')
 })
 
-test('edição com mudança por fora: o campo que o dono não tocou fica como está no servidor, e o escopo nunca se alarga calado', () => {
-  const todos = montar(rascunho(), 'a')
-  const com = (r, base = todos) => ({ ...base, ...r })
-  const para = (agentes, contatos = []) => ({ para: { agentes, contatos } })
-  const restrito = com(para(['padaria']))
-  assert.deepEqual(mesclar([todos], com({ texto: 'Outro.' }), restrito), { item: com({ texto: 'Outro.' }, restrito), conflito: false })
-  assert.deepEqual(mesclar([todos], com({ texto: 'Meu.' }), com({ texto: 'De lá.' })), { item: com({ texto: 'Meu.' }), conflito: true })
-  assert.equal(mesclar([todos], com({ texto: 'Igual.' }), com({ texto: 'Igual.' })).conflito, false)
-  assert.equal(mesclar([todos], com(para(['suporte'])), restrito).conflito, true)
-  // Agentes e contatos são dois filtros: um mexido aqui e o outro lá valem juntos.
-  assert.deepEqual(mesclar([todos], restrito, com(para([], ['1@lid']))), { item: com(para(['padaria'], ['1@lid'])), conflito: false })
-})
-
-test('pedido sem resposta: voltar atrás grava o que está na tela, tenha o pedido valido ou não', () => {
-  const restrito = montar(rascunho({ soAgentes: true, agentes: ['padaria'] }), 'a')
-  const todos = montar(rascunho(), 'a')
-  for (const noServidor of [todos, restrito]) assert.deepEqual(mesclar([restrito, todos], restrito, noServidor), { item: restrito, conflito: false })
-  // Aviso novo enviado sem resposta, restringido por fora e depois emendado aqui.
-  assert.deepEqual(mesclar([todos], { ...todos, texto: 'Emenda.' }, restrito), { item: { ...restrito, texto: 'Emenda.' }, conflito: false })
-  // Sem nenhuma versão conhecida, pergunta: nunca decide sozinho.
-  assert.equal(mesclar([], todos, restrito).conflito, true)
-})
-
 test('recado de guardado: só diz "desde já" quando há agente para usar', () => {
   const agentes = [{ nome: 'padaria', ativo: true }]
   assert.equal(recadoDeGuardado('Guardado', '', { modoAutonomo: true, agentes }), 'Guardado. Vale desde já, até você tirar.')
@@ -141,5 +118,6 @@ test('o que a tela monta é o que o servidor aceita, com os mesmos tetos', () =>
   assert.equal(lido.id, 'abcd1234', 'o servidor guarda o id que a tela deu')
   assert.ok(igual(lido, montar(rascunho(), 'outro')))
   assert.equal(igual(lido, montar(rascunho({ expira: '2099-12-18T18:00' }), 'abcd1234')), false)
+  assert.equal(igual(lido, montar(rascunho({ soAgentes: true, agentes: ['padaria'] }), 'abcd1234')), false, 'escopo diferente é aviso diferente')
   assert.match(novoId(), /^[0-9a-f]{8}$/)
 })

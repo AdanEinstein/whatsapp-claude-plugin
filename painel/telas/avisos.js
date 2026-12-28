@@ -2,7 +2,7 @@
 // O servidor grava a lista inteira de uma vez, e o chat de configuração mexe na mesma lista: toda gravação relê antes.
 import { api, ErroDaApi } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
-import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, mesclar, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, somarMinutos, validadePorExtenso, validar } from './avisos-lib.js'
+import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, somarMinutos, validadePorExtenso, validar } from './avisos-lib.js'
 
 const CONFERIR_MS = 15_000 // aviso que vence com a tela aberta sai dela
 const ESPERA_NOMES_MS = 1_000 // a lista não espera a agenda mais do que isto
@@ -120,7 +120,14 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     e.preventDefault()
     proxima.focus()
   })
-  return { no, entrada }
+  return {
+    no,
+    entrada,
+    limpar() {
+      entrada.value = ''
+      limpar()
+    },
+  }
 }
 
 export const tela = {
@@ -199,12 +206,15 @@ export const tela = {
     /** `aviso`: o que está sendo editado; sem ele, o formulário guarda um novo. `antes`: o rascunho de uma visita anterior. */
     function formulario({ aviso, antes, aoSalvar, aoCancelar }) {
       const comeco = antes ?? (aviso ? { ...aviso, agentes: aviso.para.agentes, contatos: aviso.para.contatos, soAgentes: aviso.para.agentes.length > 0, soContatos: aviso.para.contatos.length > 0 } : { texto: '', expira: '', agentes: [], contatos: [], id: novoId() })
-      // As versões que saíram desta tela: a aberta e as enviadas. A lista vai junto com o rascunho para a próxima visita.
+      // As versões que o dono conhece: a que ele abriu, as que enviou e as de fora que a tela mostrou. O servidor estar noutra
+      // é mudança de fora, e a tela pergunta antes de gravar. Vai sempre o que está no formulário, inteiro: juntar partes das duas
+      // versões poderia fazer um aviso valer para mais gente do que o dono viu. A lista acompanha o rascunho até a próxima visita.
       const versoes = antes?.versoes ?? (aviso ? [aviso] : [])
       let saiu = false // o dono já soube que o aviso em edição foi tirado por fora
-      let visto // a versão de fora que o dono já soube que vai substituir
+      let avisado = false // o dono já soube que o aviso novo que ele emendou estava guardado
+      let faltaData = !!antes?.incompleta // a data ficou pela metade na visita anterior, e o campo não a guarda
       let { id, contatos, agentes: marcados } = comeco
-      let atalho = comeco.expira ? undefined : 'nunca'
+      let atalho = comeco.expira || faltaData ? undefined : 'nunca'
       const grupo = `escopo-${++formularios}`
 
       // Texto
@@ -237,7 +247,8 @@ export const tela = {
       expira.controle.after(eco, horaDeLa)
       function dizerValidade() {
         const { value, validity } = expira.controle
-        const base = validity.badInput
+        const metade = validity.badInput || faltaData
+        const base = metade
           ? 'Falta completar o dia ou a hora.'
           : !value
             ? 'Sem prazo: fica guardado até você tirar.'
@@ -246,13 +257,14 @@ export const tela = {
               : 'Esse horário já passou.'
         eco.hidden = expira.controle.hasAttribute('aria-invalid')
         trocarTexto(eco, base)
-        horaDeLa.hidden = !outroFuso || (!value && !validity.badInput)
+        horaDeLa.hidden = !outroFuso || (!value && !metade)
         trocarTexto(horaDeLa, `A hora é a do servidor, onde agora são ${agora().slice(11)}.`)
-        const ativo = validity.badInput ? undefined : value ? atalho : 'nunca'
+        const ativo = metade ? undefined : value ? atalho : 'nunca'
         for (const no of botoes) no.setAttribute('aria-pressed', String(no.dataset.atalho === ativo))
       }
       function usarAtalho(nome) {
         atalho = nome
+        faltaData = false
         expira.erro('')
         expira.controle.value = '' // apaga também o que ficou pela metade
         expira.controle.value = ATALHOS[nome](agora())
@@ -303,15 +315,21 @@ export const tela = {
         // Sem nenhum agente não há o que marcar: guardar para todos vale para os que forem criados.
         algunsAgentes.controle.disabled = agentes?.length === 0 && !sumidos.length
         semAgentes.hidden = !algunsAgentes.controle.disabled
-        trocar(caixas, [
+        const emUso = caixas.contains(document.activeElement) ? (document.activeElement.closest('.aviso-opcao')?.textContent ?? '') : undefined
+        caixas.replaceChildren(...[
           !agentes && el('p', { className: 'nota' }, 'A lista de agentes não carregou.'),
           !agentes && botao('Carregar os agentes', async () => {
             await lerAgentes()
             desenharAgentes()
+            mostrarErro(erroAgentes, agentes ? '' : 'Ainda não deu para carregar. Tente de novo em instantes.')
           }, { ocupado: 'Carregando…' }),
           ...(agentes ?? []).map((a) => caixa(a.nome, !a.ativo && 'desligado')),
           ...sumidos.map((nome) => caixa(nome, agentes && 'não existe mais')),
-        ])
+        ].filter(Boolean))
+        // Redesenhar tira o foco de quem estava aqui: volta para a mesma caixa, ou para a primeira parada.
+        if (emUso === undefined) return
+        const paradas = [...caixas.querySelectorAll('input, button')]
+        ;(paradas.find((p) => p.closest('.aviso-opcao')?.textContent === emUso) ?? paradas[0] ?? todosAgentes.controle).focus()
       }
 
       const busca = buscaDeContato({
@@ -372,7 +390,7 @@ export const tela = {
       const rascunho = () => ({
         texto: texto.controle.value.trim(),
         expira: expira.controle.value.slice(0, 16),
-        incompleta: expira.controle.validity.badInput,
+        incompleta: expira.controle.validity.badInput || faltaData,
         soAgentes: algunsAgentes.controle.checked,
         agentes: marcados,
         soContatos: algumasConversas.controle.checked,
@@ -409,18 +427,16 @@ export const tela = {
           versoes.length = 0
           throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardar como novo, toque em Salvar outra vez.')
         }
-        if (atual) {
-          const { item: juntos, conflito } = mesclar(versoes, item, atual)
-          if (conflito && !(visto && igual(visto, atual))) {
-            visto = atual
-            throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você escrevia. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar pelo que você mudou aqui, toque em ${aviso ? 'Salvar' : 'Guardar'} outra vez.`)
-          }
-          // O que veio de fora passa a aparecer aqui: se este pedido ficar sem resposta, repetir não pode desfazê-lo.
-          if (!igual(juntos, item)) preencher({ ...juntos, agentes: juntos.para.agentes, contatos: juntos.para.contatos, soAgentes: juntos.para.agentes.length > 0, soContatos: juntos.para.contatos.length > 0 })
-          item = juntos
+        if (atual && !versoes.some((v) => igual(v, atual))) {
+          if (!fechada) versoes.push(atual) // só conta como vista se a tela ainda está aberta para mostrar
+          throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você escrevia. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar por tudo o que está neste formulário, toque em ${aviso ? 'Salvar' : 'Guardar'} outra vez.`)
+        }
+        if (atual && !aviso && !avisado) {
+          avisado = true
+          throw new ErroDaApi(409, `O que você escreveu antes já estava guardado: “${atual.texto}” Para trocar pelo que está aqui agora, toque em Guardar outra vez.`)
         }
         if (!atual && lista.length >= MAX_AVISOS) throw new ErroDaApi(409, `Já há ${MAX_AVISOS} avisos guardados. Tire um da lista e tente de novo: o que você escreveu continua aqui.`)
-        versoes.push(item)
+        versoes.push(item) // sem resposta, este pedido pode ter valido ou não
         return atual ? lista.map((a) => (a === atual ? item : a)) : [...lista, item]
       }
       async function guardar() {
@@ -459,6 +475,8 @@ export const tela = {
       function limpar() {
         id = novoId()
         versoes.length = 0
+        avisado = false
+        busca.limpar()
         preencher({ texto: '', expira: '', agentes: [], contatos: [] })
         paraQuem.open = false
       }
@@ -487,6 +505,7 @@ export const tela = {
       })
       expira.controle.addEventListener('input', () => {
         atalho = undefined
+        faltaData = false
         expira.erro('')
         dizerValidade()
       })
@@ -533,12 +552,14 @@ export const tela = {
         },
         agentesChegaram: desenharAgentes,
         /** O atalho foi tocado antes de o relógio do servidor chegar. */
-        acertarAtalho: () => atalho && usarAtalho(atalho),
+        acertarAtalho: () => (atalho === 'hora' || atalho === 'dia') && !expira.controle.validity.badInput && usarAtalho(atalho),
         /** Um pedido sem resposta pode ter valido: se o aviso apareceu na lista, está guardado. */
         chegou(lista) {
           const salvo = !aviso && !campos.inert && lista.find((a) => a.id === id)
           if (!salvo) return
           if (igual(salvo, montar(rascunho(), id))) return concluir(salvo)
+          if (avisado) return
+          avisado = true
           resposta.erro('O que você escreveu antes foi guardado. Para trocar pelo que está aqui agora, toque em Guardar.')
         },
       }
@@ -559,6 +580,7 @@ export const tela = {
       const acoes = el('div', { className: 'aviso-acoes' }, editar, tirar)
       const miolo = el('div', { className: 'aviso-miolo' }, texto, el('p', { className: 'nota aviso-dados' }, ate, quem), acoes)
       const no = el('li', { className: 'aviso' }, miolo, lugar, resposta.no)
+      let tentouTirar = false // um pedido de tirar ficou sem resposta
       const esta = { no, resposta, editar, pintar: pintarLinha, fechar, abrirEdicao, aberto: () => emEdicao }
       let emEdicao // o aviso como estava quando a edição abriu
       let atual = aviso
@@ -594,6 +616,7 @@ export const tela = {
           aoCancelar: () => {
             fechar()
             pintar()
+            reler() // um pedido sem resposta pode ter mudado o aviso
           },
           aoSalvar: (salvo) => {
             const aqui = estaEm(no)
@@ -623,7 +646,11 @@ export const tela = {
             try {
               await gravar((lista) => {
                 const daqui = lista.find((a) => a.id === atual.id)
-                if (!daqui) return
+                if (!daqui) {
+                  // Já não estava lá: ou o pedido anterior valeu, ou alguém o tirou ou trocou por outro. Só no primeiro caso cabe desfazer.
+                  if (!tentouTirar) tirada = undefined
+                  return
+                }
                 tirada = daqui // o que saiu de verdade: a linha pode estar velha, e o "Desfazer" traria um escopo antigo
                 return lista.filter((a) => a !== daqui)
               })
@@ -632,6 +659,7 @@ export const tela = {
             } catch (e) {
               if (fechada) return
               const aqui = estaEm(no)
+              tentouTirar = true
               fecharPergunta(aqui)
               pintar()
               dizer(resposta, 'erro', e)
@@ -652,11 +680,12 @@ export const tela = {
       return esta
     }
 
-    /** No lugar do aviso tirado fica o "Desfazer", até a próxima ação: a resposta aparece onde o dono está olhando. */
+    /** `aviso`: o que saiu; sem ele, não há o que desfazer. No lugar dele fica o "Desfazer", até a próxima ação: a resposta aparece onde o dono está olhando. */
     function mostrarTirado(linha, aviso) {
       const aqui = estaEm(linha.no)
       const resposta = recado()
-      const dito = el('p', { id: `tirado-${aviso.id}` }, 'Aviso tirado.')
+      const frase = aviso ? 'Aviso tirado.' : 'Este aviso já tinha saído da lista, ou mudado em outro lugar.'
+      const dito = el('p', { id: `tirado-${++formularios}`, tabIndex: -1 }, frase)
       const desfazer = botao('Desfazer', async () => {
         try {
           await gravar((lista) => {
@@ -680,12 +709,12 @@ export const tela = {
       }, { ocupado: 'Desfazendo…' })
       tirado?.remove()
       desfazer.setAttribute('aria-describedby', dito.id)
-      const este = (tirado = el('li', { className: 'aviso-tirado' }, icone('certo'), dito, desfazer, resposta.no))
+      const este = (tirado = el('li', { className: 'aviso-tirado' }, icone('certo'), dito, aviso && desfazer, resposta.no))
       linha.no.before(este)
       pintar()
-      anunciar('Aviso tirado.')
+      anunciar(frase)
       if (!aqui) return
-      desfazer.focus({ preventScroll: true })
+      ;(aviso ? desfazer : dito).focus({ preventScroll: true })
       este.scrollIntoView({ block: 'nearest' })
     }
 
@@ -782,6 +811,7 @@ export const tela = {
       if (perdeFoco) cheio.focus({ preventScroll: true })
       novo.conferir()
       if (primeira) retomarEdicao()
+      novo.chegou(avisos)
     }
 
     // ---- Leitura ----
@@ -797,15 +827,14 @@ export const tela = {
         avisos = lida.avisos
         lidaEm = Date.now()
         if (primeira) novo.acertarAtalho()
-        if (JSON.stringify(agentes) !== antes) novo.agentesChegaram()
+        if (JSON.stringify(agentes) !== antes) for (const f of [novo, editando?.formulario]) f?.agentesChegaram()
         pintar()
-        novo.chegou(avisos)
         void nomes.then(() => fechada || pintar())
       } catch (e) {
         if (fechada || !primeira) return // com a lista na tela, a casca já avisa que não há contato
         naoCarregou = true
         umAmbar()
-        trocar(quadroDaLista, falha(e, carregar))
+        trocar(quadroDaLista, falha(e, () => (fila = fila.then(carregar))))
       }
     }
     /** A edição que ficou aberta na visita anterior volta aberta, mesmo que o aviso já tenha saído: aí Salvar explica. */
