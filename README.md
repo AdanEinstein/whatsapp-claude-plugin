@@ -127,7 +127,8 @@ Há dois jeitos de usar. Dá para começar pelo primeiro e passar para o segundo
 
 2. Na instalação o Claude pergunta o que vem abaixo. Tudo pode ficar vazio e mudar depois:
    - **Destinatários permitidos**: os números para os quais ele pode enviar, com DDI
-     (`5511999998888`). Vazio, ele só lê.
+     (`5511999998888`). Vazio, o Claude só lê; um atendente ligado responde a qualquer contato que ele
+     atenda.
    - **Modo autônomo**: escreva `on` para ligar o atendente automático.
    - **Pausa quando você responde**: opcional, em minutos.
    - **Chave da Claude API**: opcional.
@@ -276,14 +277,16 @@ ambiente (veja [configuração geral](#configuração-geral)) ou com `whatsapp-c
 o plugin juntos: com versões diferentes, o plugin desliga o servidor que está no ar e sobe o dele.
 
 **Sem o plugin, com o MCP registrado à mão.** Com o servidor no ar, aponte o Claude para ele. A senha
-foi criada na primeira subida, no arquivo `mcp-token` da pasta de dados:
+foi criada na primeira subida, no arquivo `mcp-token` da pasta de dados. `whatsapp-claude estado` mostra
+qual é a pasta; troque `PASTA_DE_DADOS` por ela:
 
 ```bash
-claude mcp add --transport http --scope user whatsapp http://127.0.0.1:8377/mcp --header "Authorization: Bearer $(cat ~/.whatsapp-claude-plugin/mcp-token)"
+claude mcp add --transport http --scope user whatsapp http://127.0.0.1:8377/mcp --header "Authorization: Bearer $(cat PASTA_DE_DADOS/mcp-token)"
 ```
 
 Se você já tinha registrado o servidor como comando (`node .../src/server.ts`), ele não funciona mais
-assim: troque pelo registro acima ou acrescente `--stdio`, que sobe o modo antigo, um servidor por
+assim. Suba o servidor pelo clone (`node src/cli.ts ligar`), que continua usando a sessão pareada em
+`data/`, e troque pelo registro acima; ou acrescente `--stdio`, que sobe o modo antigo, um servidor por
 sessão do Claude. Esse modo não tem painel nem ferramentas MCP nos agentes, e só vive enquanto a
 sessão está aberta.
 
