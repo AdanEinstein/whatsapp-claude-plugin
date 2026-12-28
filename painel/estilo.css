@@ -161,13 +161,13 @@ div.linha.pede { background: none; color: var(--ink); }
 
 /* ---- Botões ---- */
 
-.botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) min(var(--e5), 7vw); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }
+.botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) min(var(--e5), 7vw); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); text-decoration: none; hyphens: auto; cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }
 @media (hover: hover) { .botao:hover { background: var(--botao-hover); } }
 .botao:active { transform: translateY(1px); }
 .botao.principal { border-color: transparent; background: var(--amber); color: var(--flap); }
 @media (hover: hover) { .botao.principal:hover { background: var(--amber-hover); } }
 .botao[aria-disabled="true"], .botao[aria-disabled="true"]:hover { background: var(--teal-deep); border-color: var(--rule); color: var(--ink-2); cursor: progress; transform: none; }
-.botao.discreto { padding-inline: 0; border-color: transparent; background: none; color: var(--ink-2); font-size: var(--t-nota); text-decoration: underline; text-underline-offset: 0.2em; }
+.botao.discreto { min-inline-size: var(--toque); padding-inline: 0; border-color: transparent; background: none; color: var(--ink-2); font-size: var(--t-nota); text-decoration: underline; text-underline-offset: 0.2em; }
 .botao.discreto:hover { background: none; color: var(--ink); }
 .acoes { display: flex; flex-wrap: wrap; gap: var(--e3); margin-block-start: var(--e5); }
 
@@ -186,20 +186,21 @@ div.linha.pede { background: none; color: var(--ink); }
 
 /* ---- Campo ---- */
 
-.campo { display: grid; gap: var(--e2); }
+.campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); } /* com a fonte dobrada, a data não estica a página */
 .campo label { font-size: var(--t-texto); }
 .campo-ajuda { font-size: var(--t-nota); color: var(--ink-2); }
 .campo :is(input, select, textarea) { inline-size: 100%; min-height: 3rem; padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
 .campo ::placeholder { color: var(--label); opacity: 1; }
 .campo [aria-invalid] { border: 2px solid var(--ink); }
 .campo-erro { display: flex; gap: var(--e2); font-size: var(--t-nota); }
+/* Vazio, continua na página para ser lido quando encher, mas fora da grade: ali ele somaria um vão. */
+.campo-erro:empty { position: absolute; }
 .campo-erro .icone { inline-size: 1.25rem; block-size: 1.25rem; }
 
 /* ---- Quadro, confirmação e recado ---- */
 
 .quadro { display: grid; gap: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--rail); }
 .quadro > * { min-inline-size: 0; overflow-wrap: anywhere; }
-.quadro, .botao { hyphens: auto; }
 .confirmacao { margin-block-start: var(--e4); }
 .de-risco { background: var(--flap); } /* o preto é da situação e do risco */
 .observacao { margin-block-start: var(--e3); }

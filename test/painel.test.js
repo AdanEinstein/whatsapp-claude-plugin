@@ -1,5 +1,6 @@
 // A lógica pura do painel, e as regras que valem para todo arquivo de painel/. O que é desenho se confere olhando.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -114,5 +115,57 @@ test('painel/: nada embutido, nada de fora, nenhum innerHTML, nenhuma cor de ter
     if (/\.(html|svg)$/.test(nome)) assert.doesNotMatch(texto, /<script(?![^>]*\ssrc=)|<style|\sstyle=|\son\w+=/i, nome)
     if (nome.endsWith('.js')) assert.doesNotMatch(texto, /setAttribute\(\s*['"]style/, `${nome}: a CSP bloqueia`)
     if (nome.endsWith('.css')) assert.doesNotMatch(texto.replace(/:root \{[^}]*color-scheme[^}]*\}/, ''), /#[0-9a-f]{3,8}\b|\brgba?\(/i, `${nome}: cor fora de :root`)
+  }
+})
+
+// `telas.js` segue em frente quando uma tela não carrega, e os outros testes só importam os `-lib.js`: sem isto, um erro de
+// sintaxe numa tela só apareceria no navegador.
+test('painel/: todo arquivo .js tem sintaxe válida', () => {
+  const pasta = join(import.meta.dirname, '..', 'painel')
+  const arquivos = readdirSync(pasta, { recursive: true }).filter((f) => f.endsWith('.js'))
+  assert.ok(arquivos.length > 30)
+  for (const nome of arquivos) {
+    const { status, stderr } = spawnSync(process.execPath, ['--check', join(pasta, nome)], { encoding: 'utf8' })
+    assert.equal(status, 0, `${nome}: ${stderr}`)
+  }
+})
+
+/** Os seletores de uma folha, um por item, sem os quadros de `@keyframes`. A vírgula dentro de `:is()` não separa. */
+function seletores(css) {
+  const achados = []
+  const limpo = css.replace(/\/\*[^]*?\*\//g, '').replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '')
+  for (const [, cabeca] of limpo.matchAll(/([^{};]+)\{/g)) {
+    if (cabeca.trim().startsWith('@')) continue
+    let fundo = 0
+    let atual = ''
+    for (const letra of cabeca) {
+      if (letra === '(') fundo++
+      if (letra === ')') fundo--
+      if (letra === ',' && !fundo) {
+        achados.push(atual.trim())
+        atual = ''
+      } else atual += letra
+    }
+    achados.push(atual.trim())
+  }
+  return achados
+}
+
+test('painel/telas: as folhas valem no painel inteiro, então todo seletor começa por uma classe da própria tela', () => {
+  assert.deepEqual(seletores('@media (x) { .a:is(.b, .c), .d { e: f; } } @keyframes g { from { h: i; } to { h: j; } } /* .k { */ .l { m: n; }'), ['.a:is(.b, .c)', '.d', '.l'])
+  // Classes que são só desta tela, mas não levam o nome dela.
+  const OUTRAS = { avisos: ['aviso-'], conexao: ['pronto', 'parear', 'parear-qr', 'qr', 'passos', 'so-estreito'] }
+  // A barra de salvar do agente muda com a casca em volta: a classe da tela vem logo depois.
+  const DA_CASCA = /^(body:not\(\.uma-area\) |html:has\()(?=\.tela-agente )/
+  const pasta = join(import.meta.dirname, '..', 'painel', 'telas')
+  const folhas = readdirSync(pasta).filter((f) => f.endsWith('.css'))
+  assert.ok(folhas.length > 7)
+  for (const folha of folhas) {
+    const tela = folha.slice(0, -4)
+    for (const seletor of seletores(readFileSync(join(pasta, folha), 'utf8'))) {
+      const classe = /^\.([\w-]+)/.exec(seletor.replace(DA_CASCA, ''))?.[1] ?? ''
+      const serve = classe === tela || classe === `tela-${tela}` || classe.startsWith(`${tela}-`) || (OUTRAS[tela] ?? []).some((o) => (o.endsWith('-') ? classe.startsWith(o) : classe === o))
+      assert.ok(serve, `${folha}: "${seletor}" vale para todas as telas. Comece por .tela-${tela} ou .${tela}-`)
+    }
   }
 })

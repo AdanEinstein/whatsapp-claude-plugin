@@ -1,6 +1,5 @@
 /* Um agente: o formulário em blocos com fios, e a barra de salvar presa embaixo. As folhas de todas as telas valem no
    painel inteiro: aqui tudo começa por `.tela-agente`, a classe que agente.js põe na raiz. */
-.tela-topo h1 { overflow-wrap: anywhere; }
 .tela-agente .agente-form { display: grid; margin-block-start: var(--e5); }
 .tela-agente .bloco-agente, .tela-agente .bloco-corpo { display: grid; gap: var(--e4); }
 .tela-agente .bloco-agente { min-inline-size: 0; margin: 0; padding: var(--e5) 0; border: 0; border-block-start: 1px solid var(--rule); }
@@ -49,7 +48,6 @@
 .tela-agente .escolhidos li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-block-size: 3.5rem; padding-block: var(--e1); }
 .tela-agente .quem { min-inline-size: 0; line-height: 1.3; overflow-wrap: anywhere; }
 .tela-agente .quem .linha-texto { display: block; }
-.tela-agente .escolhidos .botao { min-inline-size: var(--toque); }
 .tela-agente .achado { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; inline-size: 100%; min-block-size: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .tela-agente button.achado { cursor: pointer; }
 .tela-agente .achado-acao { font-size: var(--t-nota); color: var(--ink-2); }
@@ -73,7 +71,6 @@ body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: calc(3.5rem + 
 .tela-agente .barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
 .tela-agente .barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }
 .tela-agente .barra-salvar .quadro { max-block-size: 70dvh; margin: 0; padding: var(--e2) 0; overflow-y: auto; }
-.tela-agente .barra-salvar .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 .tela-agente .barra-salvar .de-risco { padding: var(--e4); }
 html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
 /* Com largura, o assunto fica à esquerda e o que se mexe à direita. */

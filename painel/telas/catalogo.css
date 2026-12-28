@@ -1,4 +1,3 @@
-.catalogo-risco { hyphens: manual; }
 .catalogo-topo { display: grid; justify-items: start; gap: var(--e2); margin-block-start: var(--e5); }
 .catalogo-topo .botao { margin-block-start: var(--e2); }
 .catalogo-aviso { display: flex; gap: var(--e2); }
@@ -18,7 +17,6 @@
 .catalogo-texto p { font-size: var(--t-nota); line-height: 1.45; color: var(--ink-2); }
 .catalogo-texto .catalogo-aviso { color: var(--ink); }
 .catalogo-acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 var(--e5); }
-.catalogo-acoes .botao { min-inline-size: var(--toque); }
 .catalogo .recado:not(:empty) { margin-block: 0 var(--e4); }
 .catalogo .quadro { margin-block: var(--e3) var(--e4); }
 .catalogo-nome { text-transform: none; letter-spacing: 0; }
@@ -36,8 +34,7 @@
 
 /* ---- Formulário ---- */
 
-.catalogo-form { hyphens: manual; gap: var(--e4); margin-block-start: var(--e5); }
-.catalogo-form h2 { overflow-wrap: anywhere; }
+.catalogo-form { gap: var(--e4); margin-block-start: var(--e5); }
 .catalogo-form-imagem { display: grid; justify-items: start; align-content: start; gap: var(--e1); }
 .catalogo-previa { display: block; max-inline-size: 100%; max-block-size: 14rem; border-radius: 3px; background: var(--teal-deep); }
 .catalogo-form-troca { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e4); }
@@ -46,7 +43,7 @@
 .catalogo-form .catalogo-conta { font-variant-numeric: tabular-nums; }
 .catalogo-form .acoes { margin: 0; }
 /* Região vazia fica na página, para ser lida quando encher, mas fora da grade: vazia ela somaria um vão. */
-.catalogo-form .campo-erro:empty, .catalogo-outra:empty { position: absolute; }
+.catalogo-outra:empty { position: absolute; }
 .catalogo-form-fim > .nota { margin-block-end: var(--e4); }
 .catalogo-form-fim > :is(.recado, .catalogo-andamento):not(:empty) { margin-block: 0 var(--e4); }
 .catalogo-outra:not(:empty) { margin-block-start: var(--e1); }
