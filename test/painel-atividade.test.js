@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { duracao, enderecoDoFiltro, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, porQueEspera, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -34,7 +34,7 @@ test('atividade: motivos com detalhe, sem detalhe e desconhecidos', () => {
   assert.equal(m('em_pausa', 'pausa', ''), 'Você assumiu esta conversa, e o agente ficou fora por um tempo.')
   assert.equal(m('sem_resposta', 'erro_motor', ''), 'O Claude deu erro antes de responder.')
   assert.equal(m('respondida', 'sem_voz', 'a mensagem passou de 500 caracteres'), 'Foi em texto porque a voz falhou. A mensagem passou de 500 caracteres.')
-  assert.equal(m('avisou_o_dono', '', '2 destinos'), 'Mandou um aviso para 2 destinos e não escreveu ao contato.')
+  assert.equal(m('avisou_o_dono', '', '2 destinos'), 'Mandou o aviso para 2 destinos e não escreveu ao contato.')
   assert.equal(m('respondida', '', ''), '', 'resposta comum não precisa de motivo')
   assert.equal(m('respondida', '', 'avisou em 1 destino'), 'Avisou em 1 destino.')
   assert.equal(m('calado', 'coisa_nova', 'x'), 'O servidor não explicou o motivo.')
@@ -46,9 +46,16 @@ test('atividade: o contato é o nome, o número ou um texto neutro; identificado
   assert.equal(quemE(null, ['123456789012345@lid', '5511900000001@s.whatsapp.net']), '+55 11 90000-0001')
   assert.equal(quemE(null, ['123456789012345@lid']), 'Contato sem nome (final 2345)')
   assert.equal(quemE(null, ['120363000000004321@g.us']), 'Grupo sem nome (final 4321)')
-  assert.equal(porQueEspera({ enderecos: ['1@s.whatsapp.net'], ultima: { situacao: 'fora_do_escopo', motivo: 'fora_do_horario' } }), 'Fora do escopo. Chegou fora do horário do agente.')
-  assert.equal(porQueEspera({ enderecos: ['1@g.us'], ultima: null }), 'Os agentes não atendem grupos.')
-  assert.match(porQueEspera({ enderecos: ['1@lid'], ultima: null }), /ainda/)
+  assert.equal(esperaSemDecisao(['1@g.us']), 'Os agentes não atendem grupos.')
+  assert.match(esperaSemDecisao(['1@lid']), /nenhuma decisão/)
+})
+
+test('número digitado: sem DDI é do Brasil; com "+" vale como veio; a busca usa só o final', () => {
+  assert.deepEqual(numeroDigitado('11 98000-0000'), { jid: '5511980000000@s.whatsapp.net', busca: '80000000' })
+  assert.equal(numeroDigitado('+55 (11) 98000-0000').jid, '5511980000000@s.whatsapp.net')
+  assert.equal(numeroDigitado('+1 415 555 0100').jid, '14155550100@s.whatsapp.net')
+  assert.equal(numeroDigitado('1130000001').jid, '551130000001@s.whatsapp.net')
+  for (const nao of ['Ana', '98000-0000', 'Ana 11 98000-0000', '1'.repeat(16), '']) assert.equal(numeroDigitado(nao), undefined, nao)
 })
 
 test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {
@@ -82,6 +89,7 @@ test('lista: linhas agrupadas pelo dia do servidor, com o dia dito por extenso',
   const grupos = porDia(linhas, FUSO, agora)
   assert.deepEqual(grupos.map((g) => [g.titulo, g.linhas.length]), [['Hoje', 2], ['Ontem', 1], ['sexta-feira, 25 de dezembro', 1], ['quinta-feira, 25 de dezembro de 2025', 1]])
   assert.deepEqual(porDia([], FUSO, agora), [])
+  assert.deepEqual([diaCurto(linhas[0].ts, FUSO, agora), diaCurto(linhas[2].ts, FUSO, agora)], ['', '26/12'])
 })
 
 test('lista: linha nova entra na ordem; a mesma linha com outra situação ou hora substitui, sem duplicar', () => {

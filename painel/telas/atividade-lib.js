@@ -64,7 +64,7 @@ export function motivoDa({ situacao, motivo, detalhe = '' }, espera = true) {
   const dito = Object.hasOwn(MOTIVOS, motivo) ? MOTIVOS[motivo] : undefined
   let texto
   if (dito) texto = typeof dito === 'string' ? dito : dito(detalhe)
-  else if (situacao === 'avisou_o_dono') texto = `Mandou um aviso${/^\d+ destinos?$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
+  else if (situacao === 'avisou_o_dono') texto = `Mandou o aviso${/^\d+ destinos$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
   else if (situacao === 'respondida' && !motivo) texto = frase(detalhe)
   else texto = 'O servidor não explicou o motivo.'
   if (situacao === 'sem_resposta' && !espera) return `${texto} Já não espera você.`
@@ -83,11 +83,19 @@ export function quemE(nome, enderecos) {
 /** Até quando a conversa desta linha está em pausa, em ms; 0 se não está. A pausa pode estar em qualquer endereço do contato. */
 export const pausadaAte = (enderecos, pausas, agora = Date.now()) => Math.max(0, ...pausas.filter((p) => p.ate > agora && enderecos.includes(p.chat)).map((p) => p.ate))
 
-/** Por que uma conversa espera o dono, sendo a última decisão do agente nela `ultima` (ou nenhuma). */
-export function porQueEspera({ enderecos, ultima }) {
-  if (ultima) return [`${letreiroDa(ultima).texto}.`, motivoDa(ultima)].filter(Boolean).join(' ')
-  return enderecos[0]?.endsWith('@g.us') ? 'Os agentes não atendem grupos.' : 'Nenhum agente decidiu nada nesta conversa ainda.'
+/**
+ * O número que o dono digitou, com DDI: sem ele e sem "+", 10 ou 11 dígitos são do Brasil. `undefined`: não é um número inteiro.
+ * `busca`: o final, que acha o contato na agenda com ou sem DDI e com ou sem o nono dígito.
+ */
+export function numeroDigitado(texto) {
+  const digitos = String(texto).replace(/\D/g, '')
+  if (!/^\s*\+?[\d\s().-]+$/.test(texto) || digitos.length < 10 || digitos.length > 15) return undefined
+  const semDdi = digitos.length <= 11 && !texto.trim().startsWith('+')
+  return { jid: `${semDdi ? '55' : ''}${digitos}@s.whatsapp.net`, busca: digitos.slice(-8) }
 }
+
+/** Por que uma conversa em que nenhum agente decidiu nada espera o dono. */
+export const esperaSemDecisao = (enderecos) => (enderecos[0]?.endsWith('@g.us') ? 'Os agentes não atendem grupos.' : 'O servidor não registrou nenhuma decisão de agente nesta conversa.')
 
 // Um formatador por fuso, guardado: criar um a cada linha de uma lista longa trava a página.
 const formatos = new Map()
@@ -136,6 +144,9 @@ const maisNova = (a, b) => b.ts - a.ts || b.id - a.id
  * horário novos, nunca duas vezes. A lista recebida não muda.
  */
 export const juntar = (linhas, ...novas) => [...new Map([...linhas, ...novas].map((l) => [l.id, l])).values()].sort(maisNova)
+
+/** O dia curto ("27/12") de uma linha que não é de hoje; de hoje, ''. */
+export const diaCurto = (ms, fuso, agora = Date.now()) => (diaDe(ms, fuso) === diaDe(agora, fuso) ? '' : diaDe(ms, fuso).split('-').slice(1).reverse().join('/'))
 
 /** As linhas em grupos de um dia, na ordem em que vieram: `[{ chave, titulo, linhas }]`. */
 export function porDia(linhas, fuso, agora = Date.now()) {

@@ -20,6 +20,7 @@
 .tela-atividade .pausa-tempo { display: grid; gap: var(--e4); }
 .tela-atividade .pausa-tempo .campo, .tela-atividade .pausas .campo { max-inline-size: 24rem; }
 .tela-atividade .tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
+.tela-atividade .quadro .recado[data-tom="erro"] { padding: 0; }
 .tela-atividade .contatos { margin-block-start: var(--e2); }
 .tela-atividade .contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; hyphens: manual; cursor: pointer; }
 .tela-atividade .contato .linha-texto { grid-column: 1; grid-row: 2; }
@@ -29,7 +30,7 @@
 /* ---- Filtro: um trilho que rola no celular e quebra a linha no computador ---- */
 
 .tela-atividade .filtro { min-inline-size: 0; margin: var(--e5) 0 0; padding: 0; border: 0; }
-.tela-atividade .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) var(--margem-f) var(--e1) var(--margem-i); overflow-x: auto; scrollbar-width: none; }
+.tela-atividade .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) 3rem var(--e1) var(--margem-i); mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent); overflow-x: auto; scrollbar-width: none; }
 .tela-atividade .filtro label { position: relative; flex: none; cursor: pointer; }
 .tela-atividade .filtro input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
 .tela-atividade .filtro span { display: flex; align-items: center; min-height: var(--toque); padding-inline: var(--e3); border: 1px solid var(--rule); border-radius: 3px; }
@@ -37,9 +38,12 @@
 .tela-atividade .filtro input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (hover: hover) { .tela-atividade .filtro label:hover input:not(:checked) + span { background: var(--teal-deep); } }
 /* Com mouse não há como arrastar o trilho: ali as opções também quebram a linha. */
-@media (min-width: 56rem), (hover: hover) and (pointer: fine) { .tela-atividade .filtro-opcoes { flex-wrap: wrap; margin-inline: 0; padding-inline: 0; } }
+@media (min-width: 56rem), (hover: hover) and (pointer: fine) { .tela-atividade .filtro-opcoes { flex-wrap: wrap; margin-inline: 0; padding-inline: 0; mask-image: none; } }
+.tela-atividade .filtro + div > h2 { margin-block-start: var(--e5); }
 .tela-atividade .filtro + div > .nota { margin-block-start: var(--e3); }
-.tela-atividade .filtro + div .linha { min-height: 0; }
+.tela-atividade .filtro + div > h2 + .nota { margin-block-start: var(--e1); }
+.tela-atividade .filtro + div > .decisoes { margin-block-start: var(--e3); }
+.tela-atividade .filtro + div .lista { margin-block-start: 0; }
 
 /* ---- As decisões: tabela de horários, com a situação em palhetas ---- */
 
@@ -48,7 +52,7 @@
 .tela-atividade .decisoes { container-type: inline-size; margin-block-start: var(--e5); scroll-margin-block-start: var(--e4); outline: none; }
 .tela-atividade .dia + .dia { margin-block-start: var(--e6); }
 .tela-atividade .dia .lista { margin-block-start: var(--e2); }
-.tela-atividade .decisao { --cw: min(0.875rem, calc((100cqi - 4rem) / 14 - 2px)); display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; column-gap: var(--e3); align-items: baseline; padding-block: var(--e3); content-visibility: auto; contain-intrinsic-block-size: auto 7rem; }
+.tela-atividade .decisao { --cw: min(0.875rem, calc((100cqi - 4rem) / 14 - 2px)); --letreiro: calc(14 * (var(--cw) + 2px) - 2px); display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; column-gap: var(--e3); align-items: baseline; padding-block: var(--e3); content-visibility: auto; contain-intrinsic-block-size: auto 7rem; }
 .tela-atividade .decisao time { font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .tela-atividade .quem { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1.125rem; min-inline-size: 0; overflow-x: clip; }
 .tela-atividade .quem > * { min-inline-size: 0; }
@@ -65,13 +69,13 @@
 .tela-atividade .fim { margin-block-start: var(--e5); }
 
 @container (min-width: 34rem) {
-  .tela-atividade .decisao { grid-template-columns: 3.25rem auto minmax(0, 1fr) auto; }
+  .tela-atividade .decisao { grid-template-columns: 3.25rem var(--letreiro) minmax(0, 1fr) auto; }
   .tela-atividade .quem { grid-column: 2 / span 2; }
   .tela-atividade .situacao { grid-column: 2; grid-row: 2; }
   .tela-atividade .motivo { grid-column: 3 / -1; grid-row: 2; margin-block-start: 0; }
 }
 @container (min-width: 50rem) {
-  .tela-atividade .decisao { grid-template-columns: 3.25rem minmax(0, 5fr) auto minmax(0, 7fr) 4rem; column-gap: var(--e4); }
+  .tela-atividade .decisao { grid-template-columns: 3.25rem minmax(0, 5fr) var(--letreiro) minmax(0, 7fr) 4rem; column-gap: var(--e4); }
   .tela-atividade .quem { grid-column: 2; display: grid; }
   .tela-atividade .quem .linha-texto { grid-column: 1; grid-row: 2; }
   .tela-atividade .agente::before { content: none; }

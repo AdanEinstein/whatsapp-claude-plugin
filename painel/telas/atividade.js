@@ -1,10 +1,10 @@
 // Atividade: o que os agentes fizeram com cada conversa, e por quê; e as conversas de que eles estão fora.
 // Nenhum texto de conversa passa por aqui: só nome, hora, agente, situação e motivo.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, linha, lista, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { duracao, enderecoDoFiltro, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, pausadaAte, porDia, porQueEspera, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -61,7 +61,7 @@ export const tela = {
       pausas = lista
       semPausas.replaceChildren()
       desenharPausas()
-      for (const l of linhas ?? []) nos.get(l.id)?.mostrarPausa()
+      for (const n of [...nos.values(), ...deQuem]) n.mostrarPausa()
     }
     let vezDasPausas = 0 // a resposta pedida antes de uma mudança mais nova é velha
     function buscarPausas() {
@@ -87,6 +87,7 @@ export const tela = {
           gatilho?.setAttribute('aria-expanded', 'false')
           if (quadro === este) quadro = undefined
           if (tinhaFoco) (gatilho?.isConnected ? gatilho : secaoPausas.querySelector('button'))?.focus()
+          if (adiado) explicarFiltro()
         },
       }
       quadro = este
@@ -100,10 +101,12 @@ export const tela = {
 
     /** Escolher o tempo e pausar. `quem`: { nome, enderecos }. `dizer`: recado que fica depois de fechar. */
     function perguntarPausa({ quem, lugar, gatilho, dizer }) {
+      const ateAntes = emPausa(quem.enderecos)
+      const jaVolta = voltaDaPausa(ateAntes, fuso())
       const escolha = el(
         'select',
         {},
-        [['padrao', rotuloDoPadrao()], ['120', '2 horas'], ['amanha', 'Até amanhã às 8h'], ['outro', 'Outro tempo']].map(([value, rotulo]) => el('option', { value }, rotulo)),
+        [...(jaVolta ? [['', 'Escolha o novo tempo']] : []), ['padrao', rotuloDoPadrao()], ['120', '2 horas'], ['amanha', 'Até amanhã às 8h'], ['outro', 'Outro tempo']].map(([value, rotulo]) => el('option', { value }, rotulo)),
       )
       const tempo = campo({ rotulo: 'Por quanto tempo?', controle: escolha })
       const digitado = campo({ rotulo: 'Quanto tempo?', ajuda: 'No máximo 30 dias.', controle: el('input', { type: 'text', inputMode: 'numeric', autocomplete: 'off' }) })
@@ -117,13 +120,14 @@ export const tela = {
       const mostrar = () => {
         digitado.no.hidden = escolha.value !== 'outro'
         digitado.erro('')
+        tempo.erro('')
         const m = minutos()
-        volta.textContent = m ? `O agente volta ${voltaDaPausa(Date.now() + m * 60_000, fuso())}.` : ''
+        const ate = Date.now() + (m ?? 0) * 60_000
+        volta.textContent = m ? `${ate < ateAntes ? 'Isto encurta a pausa: o' : 'O'} agente volta ${voltaDaPausa(ate, fuso())}.` : ''
       }
       escolha.addEventListener('change', mostrar)
       unidade.addEventListener('change', mostrar)
       digitado.controle.addEventListener('input', mostrar)
-      const jaVolta = voltaDaPausa(emPausa(quem.enderecos), fuso())
       const pergunta = confirmacao({
         titulo: jaVolta ? `Mudar a pausa com ${quem.nome}?` : `Pausar a conversa com ${quem.nome}?`,
         texto: el('div', {}, el('div', { className: 'pausa-tempo' }, el('p', {}, jaVolta ? `O agente já está fora desta conversa, e volta ${jaVolta}. O tempo novo vale no lugar deste.` : 'O agente para de responder nela, e você assume. Depois ele volta sozinho.'), tempo.no, digitado.no, volta), erro.no),
@@ -132,6 +136,10 @@ export const tela = {
         async aoConfirmar() {
           erro.limpar()
           const m = minutos()
+          if (!escolha.value) {
+            tempo.erro('Escolha por quanto tempo.')
+            return escolha.focus()
+          }
           if (escolha.value === 'outro' && !m) {
             digitado.erro('Digite um número inteiro, de no máximo 30 dias.')
             digitado.controle.focus()
@@ -154,7 +162,7 @@ export const tela = {
         api('/api/ajustes').then(
           (ajustes) => {
             minutosPadrao = ajustes.find((a) => a.chave === 'agentPauseMinutes')?.valor
-            escolha.options[0].textContent = rotuloDoPadrao()
+            escolha.querySelector('[value=padrao]').textContent = rotuloDoPadrao()
             mostrar()
           },
           () => undefined, // sem o número, "tempo padrão" ainda funciona
@@ -170,27 +178,25 @@ export const tela = {
     function perguntarRetomada({ quem, lugar, gatilho, dizer }) {
       const erro = recado()
       const texto = atual.modoAutonomo ? 'O agente volta a responder nela agora, sem pedir a sua aprovação.' : 'A pausa acaba agora. O modo autônomo está desligado: quando você ligar, o agente responde nela sem pedir a sua aprovação.'
-      abrirQuadro(
-        lugar,
-        gatilho,
-        confirmacao({
-          titulo: `Devolver a conversa com ${quem.nome} ao agente?`,
-          texto: el('div', {}, el('p', {}, texto), erro.no),
-          confirmar: 'Retomar agora',
-          ocupado: 'Retomando…',
-          async aoConfirmar() {
-            erro.limpar()
-            try {
-              await mudarPausa({ chat: quem.enderecos[0], pausado: false })
-            } catch (e) {
-              return dizerErro(erro, e)
-            }
-            quadro?.fechar()
-            dizer.certo(`A conversa com ${quem.nome} voltou para o agente.`)
-          },
-          aoCancelar: () => quadro?.fechar(),
-        }),
-      )
+      const pergunta = confirmacao({
+        titulo: `Devolver a conversa com ${quem.nome} ao agente?`,
+        texto: el('div', {}, el('p', {}, texto), erro.no),
+        confirmar: 'Retomar agora',
+        ocupado: 'Retomando…',
+        async aoConfirmar() {
+          erro.limpar()
+          try {
+            await mudarPausa({ chat: quem.enderecos[0], pausado: false })
+          } catch (e) {
+            return dizerErro(erro, e)
+          }
+          quadro?.fechar()
+          dizer.certo(`A conversa com ${quem.nome} voltou para o agente.`)
+        },
+        aoCancelar: () => quadro?.fechar(),
+      })
+      pergunta.querySelector('.acoes').append(botao('Mudar o tempo', () => perguntarPausa({ quem, lugar, gatilho, dizer }), { discreto: true }))
+      abrirQuadro(lugar, gatilho, pergunta)
     }
 
     // ---- Conversas em pausa ----
@@ -270,7 +276,7 @@ export const tela = {
     /** Pausar quem não está na lista: procura na agenda, ou usa o número digitado. */
     function escolherContato() {
       dizerDasPausas.limpar()
-      const busca = campo({ rotulo: 'Com quem?', ajuda: 'O nome na sua agenda ou o número com DDI.', controle: el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search' }) })
+      const busca = campo({ rotulo: 'Com quem?', ajuda: 'O nome na sua agenda ou o número com DDD.', controle: el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search' }) })
       const achados = el('div', { 'aria-live': 'polite' })
       const id = 'escolher-contato'
       let espera
@@ -295,21 +301,22 @@ export const tela = {
       function recentes() {
         const vistos = new Map()
         for (const l of linhas ?? []) if (l.agente && !emPausa(l.enderecos)) vistos.set(quemE(l.nome, l.enderecos), l.enderecos)
-        const quens = [...vistos].slice(0, 5).map(([nome, enderecos]) => comNumero(nome, enderecos))
+        const quens = [...vistos].slice(0, estreita.matches ? 3 : 5).map(([nome, enderecos]) => comNumero(nome, enderecos))
         if (quens.length) opcoes('Conversas recentes', quens)
         else achados.replaceChildren()
       }
       async function procurar(texto) {
         const este = ++pedido
-        const digitos = texto.replace(/\D/g, '')
-        if (/^[+\d\s().-]+$/.test(texto) && digitos.length >= 10 && digitos.length <= 15) return opcoes('Usar este número', [comNumero(null, [`${digitos}@s.whatsapp.net`])])
+        const numero = numeroDigitado(texto)
         if (texto.length < 2) return recentes()
         try {
-          const contatos = await api(`/api/contatos?${new URLSearchParams({ busca: texto })}`)
+          const contatos = await api(`/api/contatos?${new URLSearchParams({ busca: numero?.busca ?? texto })}`)
           if (este !== pedido) return
           const quens = contatos.slice(0, 8).map((c) => comNumero(c.nome ?? c.apelido, c.jids))
-          if (quens.length) opcoes(contatos.length > 8 ? 'Os 8 primeiros. Digite mais para achar outro.' : plural(quens.length, 'contato', 'contatos'), quens)
-          else achados.replaceChildren(el('p', { className: 'nota' }, 'Ninguém na agenda com esse nome. Você também pode digitar o número com DDI, como 55 11 90000-0000.'))
+          // Número inteiro: primeiro quem já está na agenda; fora dela, diz isso antes de o dono escolher.
+          if (numero && !quens.length) opcoes('Este número não está na sua agenda. Confira antes de escolher.', [comNumero(null, [numero.jid])])
+          else if (quens.length) opcoes(contatos.length > 8 ? 'Os 8 primeiros. Digite mais para achar outro.' : plural(quens.length, 'contato', 'contatos'), quens)
+          else achados.replaceChildren(el('p', { className: 'nota' }, 'Ninguém na agenda com esse nome. Você também pode digitar o número com DDD, como 11 90000-0000.'))
         } catch (e) {
           if (este !== pedido) return
           const r = recado()
@@ -319,6 +326,8 @@ export const tela = {
       }
       busca.controle.addEventListener('input', () => {
         clearTimeout(espera)
+        pedido++
+        if (busca.controle.value.trim().length > 1) achados.replaceChildren(el('p', { className: 'nota' }, 'Procurando…')) // o que estava ali já não vale
         espera = setTimeout(procurar, BUSCA_MS, busca.controle.value.trim())
       })
       recentes()
@@ -357,7 +366,7 @@ export const tela = {
       filtro = situacao
       history.replaceState(null, '', enderecoDoFiltro(filtro)) // sem `hashchange`: a tela não reabre e o foco fica no filtro
       filtros.marcar(filtro)
-      if (quadro && corpo.contains(quadro.lugar)) quadro.fechar()
+      if (quadro && !secaoPausas.contains(quadro.lugar)) quadro.fechar()
       geracao++
       filtrou = true
       anuncio.textContent = ''
@@ -375,21 +384,36 @@ export const tela = {
      * é só o que o agente tentou. Quem espera por outro motivo aparece aqui em cima, com ele.
      */
     let explicado = ''
+    let adiado = false // há um quadro aberto numa destas linhas: refaz quando ele fechar
     let todosOsQueEsperam = false
+    let deQuem = [] // as linhas daqui de cima
     const outros = () => esperam.filter((e) => e.ultima?.situacao !== 'sem_resposta')
     function explicarFiltro() {
-      const nota =
-        filtro === 'sem_resposta' && esperam.length ? `${plural(esperam.length, 'conversa espera', 'conversas esperam')} você. Responda pelo celular ou peça ao Claude.`
-        : filtro === 'em_pausa' ? 'O que chegou enquanto o agente estava fora da conversa.'
-        : ''
-      const linhasDeQuem = filtro === 'sem_resposta' ? outros().map((e) => ({ titulo: quemE(e.nome, e.enderecos), texto: porQueEspera(e) })) : []
-      const agora = JSON.stringify([nota, linhasDeQuem, todosOsQueEsperam])
+      adiado = !!quadro && aviso.contains(quadro.lugar)
+      if (adiado) return
+      const n = filtro === 'sem_resposta' ? esperam.length : 0
+      const quens = n ? outros() : []
+      const agora = JSON.stringify([filtro === 'em_pausa', n, quens, todosOsQueEsperam])
       if (agora === explicado) return
       explicado = agora
-      const aVista = todosOsQueEsperam || linhasDeQuem.length <= 4 ? linhasDeQuem : linhasDeQuem.slice(0, 3)
-      const abre = linhasDeQuem.length > 4 && el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': String(todosOsQueEsperam), onclick: () => ((todosOsQueEsperam = !todosOsQueEsperam), explicarFiltro()) }, todosOsQueEsperam ? 'Mostrar menos' : `Ver as ${linhasDeQuem.length} que o agente não tentou responder`)
+      const aVista = todosOsQueEsperam || quens.length <= 4 ? quens : quens.slice(0, 3)
+      const comDecisao = aVista.filter((e) => e.ultima).map((e) => [e, criarLinha({ ...e.ultima, nome: e.nome }, { comDia: true })])
+      deQuem = comDecisao.map(([, feita]) => feita)
+      const linhasDeQuem = aVista.map((e) => {
+        const feita = comDecisao.find(([x]) => x === e)?.[1].no
+        return feita ?? el('li', { className: 'decisao' }, el('span'), el('div', { className: 'quem' }, el('span', { className: 'linha-titulo' }, quemE(e.nome, e.enderecos))), el('p', { className: 'nota motivo' }, esperaSemDecisao(e.enderecos)))
+      })
+      const abre = quens.length > 4 && el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': String(todosOsQueEsperam), onclick: () => ((todosOsQueEsperam = !todosOsQueEsperam), explicarFiltro()) }, todosOsQueEsperam ? 'Mostrar menos' : `Ver as ${quens.length} que o agente não tentou responder`)
       const tinhaFoco = aviso.contains(document.activeElement)
-      aviso.replaceChildren(...[nota && el('p', { className: 'nota' }, nota), aVista.length && lista(...aVista.map(linha)), abre].filter(Boolean))
+      aviso.replaceChildren(
+        ...[
+          n && el('h2', {}, `${plural(n, 'conversa espera', 'conversas esperam')} você`),
+          n && el('p', { className: 'nota' }, 'Responda pelo celular ou peça ao Claude.'),
+          filtro === 'em_pausa' && el('p', { className: 'nota' }, 'O que chegou enquanto o agente estava fora da conversa.'),
+          linhasDeQuem.length && el('div', { className: 'decisoes' }, el('ul', { className: 'lista' }, linhasDeQuem)),
+          abre,
+        ].filter(Boolean),
+      )
       if (tinhaFoco) (abre || filtros.no.querySelector(':checked')).focus()
     }
     function receberEsperam(quem) {
@@ -458,7 +482,7 @@ export const tela = {
 
     const serve = (l) => !filtro || l.situacao === filtro
     /** O dono está lendo ou decidindo mais abaixo: a linha nova espera, em vez de empurrar. */
-    const lendo = () => corpo.getBoundingClientRect().top < 0 || (corpo.contains(document.activeElement) && document.activeElement !== corpo) || (!!quadro && corpo.contains(quadro.lugar))
+    const lendo = () => corpo.getBoundingClientRect().top < 0 || (corpo.contains(document.activeElement) && document.activeElement !== corpo) || (!!quadro && !secaoPausas.contains(quadro.lugar))
 
     /** A decisão nova passa a ser o motivo de a conversa esperar. */
     function atualizarUltima(l) {
@@ -551,7 +575,7 @@ export const tela = {
 
     function semLinhas() {
       const verTodas = () => botao('Ver todas', () => (filtrar(''), filtros.no.querySelector(':checked').focus()))
-      if (filtro === 'sem_resposta' && outros().length) return vazio({ titulo: 'Nenhuma tentativa falhou', texto: 'As conversas acima esperam você por outro motivo, dito em cada uma.', acao: verTodas() })
+      if (filtro === 'sem_resposta' && outros().length) return el('div', { className: 'vazio' }, el('p', {}, 'Fora essas, o agente não deixou nada sem resposta.'), verTodas())
       if (filtro) return vazio({ titulo: 'Nada nesta situação', texto: `Nenhuma decisão está como "${SITUACOES[filtro].palheta}".`, acao: verTodas() })
       const desligado = !atual.modoAutonomo
       return vazio({
@@ -570,7 +594,7 @@ export const tela = {
       else pe.replaceChildren(...(paginou ? [el('p', { className: 'nota fim' }, 'Não há nada mais antigo que isto.')] : []))
     }
 
-    function criarLinha(inicial) {
+    function criarLinha(inicial, { comDia = false } = {}) {
       let l = inicial
       let resposta // criado quando o dono age nesta linha
       const quando = el('time')
@@ -618,7 +642,7 @@ export const tela = {
       function mostrar(nova, girar = false) {
         l = nova
         quando.dateTime = new Date(l.ts).toISOString()
-        quando.textContent = horaDe(l.ts, fuso())
+        quando.textContent = [comDia && diaCurto(l.ts, fuso()), horaDe(l.ts, fuso())].filter(Boolean).join(' ')
         nome.textContent = quemE(l.nome, l.enderecos)
         // Fora da tela ninguém vê a palheta virar: uma nova já aparece pronta.
         if (!girar || !aVista()) situacao.replaceChildren((palhetas = linhaDePalhetas(COLUNAS)).no)
