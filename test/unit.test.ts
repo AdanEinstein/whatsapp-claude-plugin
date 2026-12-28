@@ -4591,9 +4591,9 @@ test('painel dados: pausar lista a conversa com o nome da agenda; retomar vale n
   const { api, store, world } = await openData(t)
   const jid = '5511900000001@s.whatsapp.net'
   store.saveContact({ id: jid, lid: '77@lid', name: 'Ana' })
-  assert.deepEqual(await api('PUT', '/api/pausas', { chat: '5511900000001', pausado: true, minutos: 45 }), [200, [{ chat: jid, ate: world.now + 45 * 60_000, nome: 'Ana' }]])
+  assert.deepEqual(await api('PUT', '/api/pausas', { chat: '5511900000001', pausado: true, minutos: 45 }), [200, [{ chat: jid, ate: world.now + 45 * 60_000, enderecos: [jid, '77@lid'], nome: 'Ana' }]])
   await api('PUT', '/api/pausas', { chat: '77@lid', pausado: true })
-  assert.deepEqual((await api('GET', '/api/pausas'))[1].map((p: { chat: string }) => p.chat), ['77@lid', jid])
+  assert.deepEqual((await api('GET', '/api/pausas'))[1].map((p: { chat: string; enderecos: string[] }) => [p.chat, [...p.enderecos].sort()]), [['77@lid', [jid, '77@lid']], [jid, [jid, '77@lid']]], 'cada pausa diz os dois endereços do contato')
   assert.deepEqual(await api('PUT', '/api/pausas', { chat: '77@lid', pausado: false }), [200, []])
   for (const data of [{ chat: jid, pausado: true, minutos: 0 }, { chat: jid, pausado: true, minutos: 43_201 }, { chat: 'Ana', pausado: true }, { pausado: true }]) assert.equal((await api('PUT', '/api/pausas', data))[0], 400)
 })

@@ -1,7 +1,8 @@
 // A lógica pura da tela de Ajustes e o contrato dela com o servidor. O que é desenho se confere olhando.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ajustesDe, descreverGrupo, EFEITO, fazerFila, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, mudarAjustes, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, resumoDoAssistente, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
+import { mudarAjustes } from '../painel/api.js'
+import { ajustesDe, descreverGrupo, EFEITO, fazerFila, GRUPOS, grupoDe, lerCampo, lerNumero, mesmoNumero, mostrarValor, nomeDoAparelho, nomeDoNumero, numeroDoContato, pergunta, resumoDe, resumoDoAssistente, SECOES, textoDaOrigem } from '../painel/telas/ajustes-lib.js'
 import { describeSettings, SETTING_KEYS } from '../src/settings.ts'
 
 const dia = { chave: 'agentPerDay', rotulo: 'Respostas por dia', tipo: 'numero', valor: 60, padrao: 200, definido: true, origem: 'painel', trava: true }

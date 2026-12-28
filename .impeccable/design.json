@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-27T02:38:18Z",
+  "generatedAt": "2026-12-28T03:39:01Z",
   "title": "Design System: WhatsApp + Claude",
   "extensions": {
     "colorMeta": {
@@ -168,6 +168,66 @@
           "#f9b9b5",
           "#fde6e4"
         ]
+      },
+      "flap-dim": {
+        "role": "neutral",
+        "displayName": "Lâmpada apagada (painel de operação)",
+        "canonical": "#8e9799",
+        "tonalRamp": [
+          "#232628",
+          "#3a3f41",
+          "#535a5c",
+          "#6f777a",
+          "#8e9799",
+          "#aab1b3",
+          "#c8cdce",
+          "#eceeee"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Botão (painel de operação)",
+        "canonical": "#17181b",
+        "tonalRamp": [
+          "#0c0c0e",
+          "#17181b",
+          "#202226",
+          "#34363c",
+          "#50545a",
+          "#7d8188",
+          "#b2b5ba",
+          "#e9eaeb"
+        ]
+      },
+      "control-hover": {
+        "role": "neutral",
+        "displayName": "Botão sob o ponteiro (painel de operação)",
+        "canonical": "#202226",
+        "tonalRamp": [
+          "#0c0c0e",
+          "#17181b",
+          "#202226",
+          "#34363c",
+          "#50545a",
+          "#7d8188",
+          "#b2b5ba",
+          "#e9eaeb"
+        ]
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Borda do botão (painel de operação)",
+        "canonical": "#50545a",
+        "tonalRamp": [
+          "#0c0c0e",
+          "#17181b",
+          "#202226",
+          "#34363c",
+          "#50545a",
+          "#7d8188",
+          "#b2b5ba",
+          "#e9eaeb"
+        ]
       }
     },
     "typographyMeta": {
@@ -194,6 +254,22 @@
       "mono": {
         "displayName": "Mono",
         "purpose": "Comandos de instalação."
+      },
+      "op-title": {
+        "displayName": "Op-title",
+        "purpose": "Painel de operação: título da tela (h1), um por tela."
+      },
+      "op-section": {
+        "displayName": "Op-section",
+        "purpose": "Painel de operação: seção, quadro e pergunta (h2)."
+      },
+      "op-row": {
+        "displayName": "Op-row",
+        "purpose": "Painel de operação: título de linha, de chave e de contato."
+      },
+      "op-note": {
+        "displayName": "Op-note",
+        "purpose": "Painel de operação: ajuda, apoio e nota."
       }
     },
     "shadows": [
@@ -253,6 +329,16 @@
         "name": "reduced-motion",
         "value": "sem giro, sem ciclo, sem transição, rolagem direta",
         "purpose": "prefers-reduced-motion: reduce."
+      },
+      {
+        "name": "op-surgir",
+        "value": "opacity 0.2s cubic-bezier(0.2, 0.7, 0.2, 1)",
+        "purpose": "Painel de operação: recado e o que se abre no lugar."
+      },
+      {
+        "name": "op-chave",
+        "value": "transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1)",
+        "purpose": "Painel de operação: o pino da chave."
       }
     ],
     "breakpoints": [
@@ -287,6 +373,10 @@
       {
         "name": "board-row-5 (min-height)",
         "value": "880px"
+      },
+      {
+        "name": "op-trilho",
+        "value": "56rem"
       }
     ]
   },
@@ -362,11 +452,59 @@
       "description": "Número do passo de instalação numa palheta com o corte do meio.",
       "html": "<span class=\"ds-step\">1</span>",
       "css": ".ds-step{display:grid;place-items:center;inline-size:2.1rem;block-size:3.1rem;border-radius:3px;background:linear-gradient(#1c1d21 calc(50% - .5px),#000 calc(50% - .5px) calc(50% + .5px),#111215 calc(50% + .5px));color:var(--ink,#f3f4f2);font:700 2rem/1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif}"
+    },
+    {
+      "name": "Botão do painel de operação",
+      "kind": "button",
+      "refersTo": "op-button",
+      "description": "Ação comum; o principal é o mesmo em âmbar, um por tela.",
+      "html": "<button class=\"ds-op-btn\">Cancelar</button> <button class=\"ds-op-btn ds-op-pri\">Salvar</button>",
+      "css": ".ds-op-btn{min-height:3rem;padding:.5rem 1.5rem;border:1px solid var(--borda,#50545a);border-radius:3px;background:var(--botao,#17181b);color:var(--ink,#f3f4f2);font:400 1.0625rem/1.25 \"Barlow\",system-ui,sans-serif;cursor:pointer;transition:background-color .18s,transform .12s}.ds-op-btn:hover{background:var(--botao-hover,#202226)}.ds-op-btn:active{transform:translateY(1px)}.ds-op-btn:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}.ds-op-pri{border-color:transparent;background:var(--amber,#ffb000);color:var(--flap,#0c0c0e)}.ds-op-pri:hover{background:#ffc233}"
+    },
+    {
+      "name": "Linha de tarefa do painel de operação",
+      "kind": "nav",
+      "refersTo": "op-row",
+      "description": "Leva a uma tarefa: título, apoio e a linha inteira como alvo.",
+      "html": "<a class=\"ds-op-row\" href=\"#\"><span>Trocar a voz</span><small>A voz das respostas em áudio.</small></a>",
+      "css": ".ds-op-row{display:grid;align-content:center;min-height:4.5rem;padding:.75rem;border-block:1px solid rgb(243 244 242/.18);color:var(--ink,#f3f4f2);font:400 1.1875rem/1.3 \"Barlow\",system-ui,sans-serif;text-decoration:none}.ds-op-row small{font-size:.9375rem;color:var(--ink-2,#c4e0e3)}.ds-op-row:hover{background:var(--teal-deep,#0a434a)}.ds-op-row:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Chave do painel de operação",
+      "kind": "input",
+      "refersTo": "op-switch",
+      "description": "Liga e desliga na hora, com a situação em palavra.",
+      "html": "<label class=\"ds-op-sw\">Usar este servidor <input type=\"checkbox\" role=\"switch\" checked></label>",
+      "css": ".ds-op-sw{display:flex;align-items:center;gap:.75rem;min-height:2.75rem;color:var(--ink,#f3f4f2);font:400 1.1875rem/1.3 \"Barlow\",system-ui,sans-serif}.ds-op-sw input{appearance:none;position:relative;width:3.5rem;height:2rem;margin:0;border:2px solid var(--ink-2,#c4e0e3);border-radius:3px;background:var(--rail,#072f35);cursor:pointer}.ds-op-sw input::before{content:\"\";position:absolute;inset-block:3px;left:3px;width:1.375rem;border-radius:2px;background:var(--ink-2,#c4e0e3);transition:transform .18s}.ds-op-sw input:checked{background:var(--ink,#f3f4f2);border-color:var(--ink,#f3f4f2)}.ds-op-sw input:checked::before{transform:translateX(1.375rem);background:var(--rail,#072f35)}.ds-op-sw input:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Caixa e bolinha do painel de operação",
+      "kind": "input",
+      "refersTo": "op-choice",
+      "description": "Escolha entre opções: nos formulários vale ao salvar; na lista de vozes, na hora.",
+      "html": "<label class=\"ds-op-ch\"><input type=\"checkbox\" checked><span>padaria</span></label><label class=\"ds-op-ch\"><input type=\"radio\" checked><span>Só alguns agentes</span></label>",
+      "css": ".ds-op-ch{display:flex;align-items:start;gap:.75rem;min-height:2.75rem;padding-block:.6rem;color:var(--ink,#f3f4f2);font:400 1.0625rem/1.5 \"Barlow\",system-ui,sans-serif;cursor:pointer}.ds-op-ch input{appearance:none;display:grid;place-items:center;flex:none;width:1.5rem;height:1.5rem;margin:0;border:2px solid var(--ink-2,#c4e0e3);border-radius:3px;background:var(--rail,#072f35)}.ds-op-ch input:checked{border-color:var(--ink,#f3f4f2);background:var(--ink,#f3f4f2)}.ds-op-ch input:checked::before{content:\"\";width:.4rem;height:.75rem;margin-top:-.2rem;border:solid var(--rail,#072f35);border-width:0 3px 3px 0;rotate:45deg}.ds-op-ch input[type=radio]{border-radius:50%;background:var(--rail,#072f35)}.ds-op-ch input[type=radio]:checked::before{width:.75rem;height:.75rem;margin:0;border:0;border-radius:50%;background:var(--ink,#f3f4f2);rotate:none}.ds-op-ch input:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Campo do painel de operação",
+      "kind": "input",
+      "refersTo": "op-field",
+      "description": "Rótulo em cima, ajuda e controle nativo.",
+      "html": "<label class=\"ds-op-f\">Endereço<small>Vazio, vale o da máquina do servidor.</small><input type=\"text\"></label>",
+      "css": ".ds-op-f{display:grid;gap:.5rem;color:var(--ink,#f3f4f2);font:400 1.0625rem/1.5 \"Barlow\",system-ui,sans-serif}.ds-op-f small{font-size:.9375rem;color:var(--ink-2,#c4e0e3)}.ds-op-f input{min-height:3rem;padding:.5rem .75rem;border:1px solid var(--ink-2,#c4e0e3);border-radius:3px;background:var(--rail,#072f35);color:inherit;font:inherit}.ds-op-f input:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
+    },
+    {
+      "name": "Pergunta com risco do painel de operação",
+      "kind": "card",
+      "refersTo": "op-box-risk",
+      "description": "Abre abaixo do que foi tocado; diz o que fica exposto antes do sim.",
+      "html": "<section class=\"ds-op-q\"><h2>Ligar o modo autônomo?</h2><p>As respostas saem sem a sua aprovação.</p></section>",
+      "css": ".ds-op-q{display:grid;gap:.75rem;padding:1rem;border-radius:4px;background:var(--flap,#0c0c0e);color:var(--ink,#f3f4f2);font:400 1.0625rem/1.5 \"Barlow\",system-ui,sans-serif}.ds-op-q h2{margin:0;font:700 1.375rem/1.1 \"Barlow Condensed\",\"Arial Narrow\",sans-serif;letter-spacing:.04em;text-transform:uppercase}.ds-op-q p{margin:0;color:var(--risk,#f0625a)}"
     }
   ],
   "narrative": {
     "northStar": "O Painel de Partidas",
-    "overview": "A página é um painel de palhetas de saguão ferroviário. Cada mensagem que chega é uma linha do painel, e a linha vira, letra por letra, até mostrar a situação. O material é concreto: palhetas pretas foscas, letra branca condensada em caixa alta, células de largura fixa com o corte horizontal no meio. O que não é palheta é moldura, e a moldura é pintada no azul-petróleo da marca.\n\nA luz do painel é uma só, a lâmpada âmbar, e ela marca o que pede ação ou atenção: o comando de instalação, o botão principal, o foco do teclado, a linha que avisou o dono. O vermelho é apagado e raro, e só aparece quando o assunto é risco. O resto é preto, branco e azul-petróleo em três profundidades.\n\nO sistema recusa a página de ferramenta para desenvolvedor com título centrado e grade de cartões. Listas são tabelas de horários com fios, e as únicas superfícies emolduradas são painéis.",
+    "overview": "A página é um painel de palhetas de saguão ferroviário. Cada mensagem que chega é uma linha do painel, e a linha vira, letra por letra, até mostrar a situação. O material é concreto: palhetas pretas foscas, letra branca condensada em caixa alta, células de largura fixa com o corte horizontal no meio. O que não é palheta é moldura, e a moldura é pintada no azul-petróleo da marca.\n\nA luz do painel é uma só, a lâmpada âmbar, e ela marca o que pede ação ou atenção: o comando de instalação, o botão principal, o foco do teclado, a linha que avisou o dono. O vermelho é apagado e raro, e só aparece quando o assunto é risco. O resto é preto, branco e azul-petróleo em três profundidades.\n\nO sistema recusa a página de ferramenta para desenvolvedor com título centrado e grade de cartões. Listas são tabelas de horários com fios, e as únicas superfícies emolduradas são painéis.\n\nSão duas superfícies no mesmo mundo. A **página de divulgação** (`site/`) é o painel de partidas por inteiro, e é dela que este documento fala quando não diz o contrário. O **painel de operação** (`painel/`) é onde o dono cumpre uma tarefa, quase sempre no celular: usa a mesma tinta, as mesmas letras e a mesma palheta, em dose menor. Ali a palheta só diz a situação, e navegação, listas e controles são os comuns de um aplicativo. O que é só dele leva \"do painel de operação\" no título, e os tokens começam por `op-`.",
     "keyCharacteristics": [
       "Palhetas em células fixas, com o corte do meio passando por cima da letra.",
       "Moldura em azul-petróleo em três profundidades: `teal`, `teal-deep`, `rail`.",
@@ -394,6 +532,16 @@
         "name": "A Regra da Caixa Alta",
         "body": "Barlow Condensed aparece sempre em caixa alta e com espaçamento positivo; Barlow aparece sempre em caixa normal. As duas nunca trocam de papel.",
         "section": "typography"
+      },
+      {
+        "name": "A Regra de Uma Lâmpada por Tela",
+        "body": "No painel de operação há um âmbar por vez: a linha que pede o dono ou o botão principal. Com uma pergunta aberta, a lâmpada é do botão dela, e o anterior apaga.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Marcado em Tinta",
+        "body": "Chave ligada, caixa marcada e filtro escolhido ficam em `ink`, nunca em âmbar: âmbar é ação, e o que já foi escolhido não pede nada.",
+        "section": "colors"
       }
     ],
     "dos": [
@@ -404,7 +552,9 @@
       "Faça as listas como tabela de horários, com fios de 1px, e reserve a moldura grossa para painéis.",
       "Faça o âmbar marcar uma ação ou um pedido de atenção por vez em cada painel.",
       "Faça toda demonstração levar uma legenda dizendo que é exemplo.",
-      "Faça o movimento parar por completo com `prefers-reduced-motion`."
+      "Faça o movimento parar por completo com `prefers-reduced-motion`.",
+      "Faça, no painel de operação, a tela nova com as peças de `painel/componentes.js`; peça própria só se nenhuma servir, com classe da própria tela.",
+      "Faça, no painel de operação, a situação dita sempre em palavra, além da cor."
     ],
     "donts": [
       "Não faça uso do verde do WhatsApp nem do laranja do Claude, em nenhuma peça.",
@@ -413,7 +563,9 @@
       "Não faça Barlow Condensed em caixa normal nem Barlow em caixa alta.",
       "Não faça o símbolo receber sombra, gradiente, contorno ou giro; ele entra branco sobre o trilho.",
       "Não faça movimento que não seja palheta virando: nada de entrada por rolagem, paralaxe ou brilho.",
-      "Não faça sombra em palheta, botão ou texto; a sombra de queda é só do painel."
+      "Não faça sombra em palheta, botão ou texto; a sombra de queda é só do painel.",
+      "Não faça, no painel de operação, palheta fora da situação, título em palhetas nem seções em faixas: isso é da página.",
+      "Não faça, no painel de operação, janela por cima da tela, girador ou aviso que some sozinho."
     ]
   }
 }

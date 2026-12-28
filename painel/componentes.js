@@ -116,6 +116,21 @@ export function campo({ rotulo, ajuda, controle }) {
   }
 }
 
+/**
+ * Caixa de marcar ou bolinha de escolha, com texto. `tipo`: "checkbox" ou "radio" (este com `nome`, que junta o grupo).
+ * `texto`: uma linha de apoio. `rotulo`: frase ou nó. `aoMudar(marcada)`. Devolve `{ no, controle }`.
+ */
+export function opcao({ tipo = 'checkbox', nome, rotulo, texto, marcada, aoMudar }) {
+  const controle = el('input', { type: tipo, name: nome, checked: marcada, onchange: () => aoMudar?.(controle.checked) })
+  return { controle, no: el('label', { className: 'opcao' }, controle, el('span', {}, rotulo, texto && el('span', { className: 'opcao-texto' }, texto))) }
+}
+
+/** Algo que o dono precisa saber sobre o que está logo acima, com o ícone de atenção. `filhos`: texto ou nós. */
+export const aviso = (...filhos) => el('p', { className: 'aviso' }, icone('atencao'), el('span', {}, ...filhos))
+
+/** O risco de verdade, que fica à vista enquanto existe: vermelho, sobre o preto. `filhos`: o que fazer a respeito. */
+export const avisoDeRisco = (frase, ...filhos) => el('div', { className: 'quadro de-risco risco-a-vista' }, el('p', { className: 'risco' }, icone('atencao'), el('span', {}, frase)), ...filhos)
+
 /** A frase de um erro qualquer: a da API vem pronta; o resto é falha nossa. */
 export const fraseDoErro = (e) => {
   if (e instanceof ErroDaApi) return e.message
@@ -199,4 +214,15 @@ export function focar(raiz) {
   if (!titulo) return
   titulo.tabIndex = -1
   titulo.focus({ preventScroll: true })
+}
+
+/** Deixa em `pai` exatamente `querem`, nesta ordem, sem tirar do lugar quem já está certo (o foco e a rolagem ficam). */
+export function arrumar(pai, querem) {
+  const ficam = new Set(querem)
+  for (const no of [...pai.children]) if (!ficam.has(no)) no.remove()
+  let vez = pai.firstChild
+  for (const no of querem) {
+    if (no === vez) vez = vez.nextSibling
+    else pai.insertBefore(no, vez)
+  }
 }

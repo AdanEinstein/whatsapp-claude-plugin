@@ -1,7 +1,7 @@
 // Avisos e lembranças: o que os agentes devem saber, até quando e para quem. Guardar é a tarefa da tela; a lista vem abaixo.
 // O servidor grava a lista inteira de uma vez, e o chat de configuração mexe na mesma lista: toda gravação relê antes.
 import { api, ErroDaApi } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, opcao, recado, trocar, vazio } from '../componentes.js'
 import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, MAX_AVISOS, MAX_ENDERECOS, MAX_TEXTO, mesmoRelogio, montar, novoId, pessoa, pessoasDe, recadoDeGuardado, somarMinutos, validadePorExtenso, validar } from './avisos-lib.js'
 
 const CONFERIR_MS = 15_000 // aviso que vence com a tela aberta sai dela
@@ -36,12 +36,6 @@ const EXEMPLOS = [
 ]
 const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** Uma opção com caixa ou bolinha. `detalhe` em letra de apoio. */
-function opcao({ tipo, grupo, rotulo, detalhe, marcada, aoMudar }) {
-  const controle = el('input', { type: tipo, name: grupo, checked: marcada, onchange: () => aoMudar?.(controle.checked) })
-  return { controle, no: el('label', { className: 'aviso-opcao' }, controle, el('span', {}, rotulo, detalhe && el('span', { className: 'nota' }, detalhe))) }
-}
-
 /** Busca na agenda: digite, toque no nome. `aoEscolher(contato)` devolve a frase do que houve. */
 function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
   const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search' })
@@ -63,7 +57,7 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     achados.replaceChildren(
       ...novos.slice(0, MOSTRAR).map((contato) => {
         const { titulo, detalhe } = pessoa(contato)
-        const no = el('button', { type: 'button', className: 'aviso-achado', onclick: () => escolher(contato) }, el('span', {}, titulo), detalhe && el('span', { className: 'nota' }, detalhe))
+        const no = el('button', { type: 'button', className: 'achado', onclick: () => escolher(contato) }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe))
         return el('li', {}, no)
       }),
     )
@@ -291,12 +285,12 @@ export const tela = {
         for (const o of [todos, alguns]) o.controle.addEventListener('change', mudar)
         return mudar
       }
-      const todosAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Todos os agentes', marcada: !comeco.soAgentes })
-      const algunsAgentes = opcao({ tipo: 'radio', grupo: `${grupo}-agentes`, rotulo: 'Só alguns agentes', marcada: !!comeco.soAgentes })
-      const todasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Todas as conversas', marcada: !comeco.soContatos })
-      const algumasConversas = opcao({ tipo: 'radio', grupo: `${grupo}-conversas`, rotulo: 'Só com certos contatos', marcada: !!comeco.soContatos })
+      const todosAgentes = opcao({ tipo: 'radio', nome: `${grupo}-agentes`, rotulo: 'Todos os agentes', marcada: !comeco.soAgentes })
+      const algunsAgentes = opcao({ tipo: 'radio', nome: `${grupo}-agentes`, rotulo: 'Só alguns agentes', marcada: !!comeco.soAgentes })
+      const todasConversas = opcao({ tipo: 'radio', nome: `${grupo}-conversas`, rotulo: 'Todas as conversas', marcada: !comeco.soContatos })
+      const algumasConversas = opcao({ tipo: 'radio', nome: `${grupo}-conversas`, rotulo: 'Só com certos contatos', marcada: !!comeco.soContatos })
 
-      const semAgentes = el('span', { className: 'nota' }, 'você ainda não criou nenhum')
+      const semAgentes = el('span', { className: 'opcao-texto' }, 'você ainda não criou nenhum')
       algunsAgentes.no.lastChild.append(semAgentes)
 
       function desenharAgentes() {
@@ -306,7 +300,7 @@ export const tela = {
           opcao({
             tipo: 'checkbox',
             rotulo: nome,
-            detalhe,
+            texto: detalhe,
             marcada: marcados.includes(nome),
             aoMudar(sim) {
               marcados = sim ? [...marcados, nome] : marcados.filter((n) => n !== nome)
@@ -317,7 +311,7 @@ export const tela = {
         // Sem nenhum agente não há o que marcar: guardar para todos vale para os que forem criados.
         algunsAgentes.controle.disabled = agentes?.length === 0 && !sumidos.length
         semAgentes.hidden = !algunsAgentes.controle.disabled
-        const emUso = caixas.contains(document.activeElement) ? (document.activeElement.closest('.aviso-opcao')?.textContent ?? '') : undefined
+        const emUso = caixas.contains(document.activeElement) ? (document.activeElement.closest('.opcao')?.textContent ?? '') : undefined
         caixas.replaceChildren(...[
           !agentes && el('p', { className: 'nota' }, 'A lista de agentes não carregou.'),
           !agentes && botao('Carregar os agentes', async () => {
@@ -331,7 +325,7 @@ export const tela = {
         // Redesenhar tira o foco de quem estava aqui: volta para a mesma caixa, ou para a primeira parada.
         if (emUso === undefined) return
         const paradas = [...caixas.querySelectorAll('input, button')]
-        ;(paradas.find((p) => p.closest('.aviso-opcao')?.textContent === emUso) ?? paradas[0] ?? todosAgentes.controle).focus()
+        ;(paradas.find((p) => p.closest('.opcao')?.textContent === emUso) ?? paradas[0] ?? todosAgentes.controle).focus()
       }
 
       const busca = buscaDeContato({
@@ -358,7 +352,7 @@ export const tela = {
               ;(escolhidos.querySelectorAll('button')[Math.min(i, pessoas.length - 2)] ?? busca.entrada).focus()
             }, { discreto: true })
             tirar.setAttribute('aria-label', `Tirar ${titulo} deste aviso`)
-            return el('li', { className: 'aviso-escolhido' }, el('span', {}, titulo, detalhe && el('span', { className: 'nota' }, detalhe)), tirar)
+            return el('li', { className: 'achado' }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe), tirar)
           }),
         )
         dizerEscopo()
@@ -743,7 +737,7 @@ export const tela = {
     const semNada = vazio({
       titulo: 'Nenhum aviso guardado',
       texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Toque num exemplo para começar por ele:',
-      acao: el('ul', { className: 'lista aviso-exemplos' }, EXEMPLOS.map(([oQue, exemplo]) => el('li', {}, el('button', { type: 'button', className: 'aviso-achado', onclick: () => comecarPor(exemplo(agora())) }, el('span', {}, `“${exemplo(agora()).texto}”`), el('span', { className: 'nota' }, oQue))))),
+      acao: el('ul', { className: 'lista aviso-exemplos' }, EXEMPLOS.map(([oQue, exemplo]) => el('li', {}, el('button', { type: 'button', className: 'achado', onclick: () => comecarPor(exemplo(agora())) }, el('span', { className: 'linha-titulo' }, `“${exemplo(agora()).texto}”`), el('span', { className: 'linha-texto' }, oQue))))),
     })
     /** O exemplo só enche o formulário vazio: o que o dono já escreveu não se perde. */
     function comecarPor({ texto, expira }) {

@@ -3,31 +3,19 @@
 .ferramentas-corpo > .esqueleto { margin-block-start: var(--e3); }
 .ferramentas-topo { display: grid; gap: var(--e3); }
 .ferramentas-topo:not(:empty) { margin-block-end: var(--e6); }
-.tela-ferramentas a.botao { text-decoration: none; }
 .tela-ferramentas .botao.discreto { min-block-size: var(--toque); }
-
-.ferramentas-aviso { display: flex; align-items: start; gap: var(--e2); font-size: var(--t-nota); }
-.ferramentas-aviso > span { min-inline-size: 0; }
-.ferramentas-aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
-.ferramentas-risco { gap: var(--e2); font-size: var(--t-nota); hyphens: manual; }
-.ferramentas-risco .risco { display: flex; align-items: start; gap: var(--e2); }
-.ferramentas-risco .risco > span { min-inline-size: 0; }
-.ferramentas-risco > .botao { justify-self: start; }
-.ferramentas-risco .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
 
 /* A chave de uma ferramenta diz se ela está liberada, e não se está ligada. */
 .ferramentas-painel .chave-situacao { display: none; }
 .ferramentas-painel .chave-controle::before { content: "Não"; font-size: var(--t-nota); color: var(--ink-2); }
 .ferramentas-painel .chave-controle:has(:checked)::before { content: "Sim"; }
 .ferramentas-painel .chave-controle:has([aria-busy])::before { content: "Salvando…"; }
-.tela-ferramentas .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 
 /* ---- Servidor: quem ele é de um lado, o que oferece do outro ---- */
 
 .ferramentas-servidor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); padding-block: var(--e6); border-block-start: 1px solid var(--rule); }
 .ferramentas-servidor:first-child { padding-block-start: 0; border: 0; }
 .ferramentas-cabeca { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--e3); }
-.ferramentas-cabeca h2 { overflow-wrap: anywhere; }
 .ferramentas-cabeca > :is(.confirmacao, .recado) { margin: 0; }
 .ferramentas-cabeca > :empty { display: none; }
 .ferramentas-cabeca > .recado:empty { display: flex; position: absolute; }
@@ -55,7 +43,7 @@
 .ferramentas-abre > .icone { grid-column: 3; grid-row: 1; rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
 .ferramentas-aberta .ferramentas-abre > .icone { rotate: -90deg; }
 @media (hover: hover) { .ferramentas-abre:hover > .icone { color: var(--ink); } }
-.ferramentas-linha > div > .ferramentas-risco { margin-block-end: var(--e4); }
+.ferramentas-linha > div > .risco-a-vista { margin-block-end: var(--e4); }
 
 .ferramentas-painel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5); padding-block: var(--e2) var(--e5); }
 .ferramentas-painel > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
@@ -78,7 +66,7 @@
 .ferramentas-parametro > form { grid-column: 1 / -1; }
 .ferramentas-sobre { display: grid; gap: var(--e1); }
 .ferramentas-acoes { display: grid; justify-items: end; margin-block: -0.6rem; }
-.ferramentas-painel .ferramentas-acoes .botao { min-inline-size: var(--toque); justify-self: end; justify-content: end; }
+.ferramentas-painel .ferramentas-acoes .botao { justify-self: end; justify-content: end; }
 .ferramentas-fixo { display: flex; align-items: start; gap: var(--e2); }
 .ferramentas-fixo .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.15rem; }
 .ferramentas-fixo > span { min-inline-size: 0; }

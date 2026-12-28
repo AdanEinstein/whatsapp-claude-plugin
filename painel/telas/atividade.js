@@ -1,10 +1,10 @@
 // Atividade: o que os agentes fizeram com cada conversa, e por quê; e as conversas de que eles estão fora.
 // Nenhum texto de conversa passa por aqui: só nome, hora, agente, situação e motivo.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { arrumar, botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -17,7 +17,8 @@ export const tela = {
   area: { rotulo: 'Atividade', icone: 'atividade', ordem: 10 },
   folha: true,
   tarefas: () => [
-    { ordem: 100, titulo: 'Por que o agente não respondeu?', texto: 'O motivo de cada mensagem que ficou sem resposta.', href: '#/atividade?situacao=sem-resposta' },
+    // A lista inteira, e não o filtro "Sem resposta": fora do horário, pausa e agente desligado também são motivos.
+    { ordem: 100, titulo: 'Por que o agente não respondeu?', texto: 'O motivo de cada mensagem que ficou sem resposta.', href: '#/atividade' },
     { ordem: 110, titulo: 'Pausar uma conversa', texto: 'O agente sai da conversa pelo tempo que você escolher.', href: '#/atividade?pausar=sim' },
   ],
   abrir(raiz, { estado, parametros, ouvir }) {
@@ -211,21 +212,9 @@ export const tela = {
     let todasAsPausas = false
     secaoPausas.append(el('div', { className: 'pausas-topo' }, tituloDasPausas, pausarOutra), semPausas, lugarDaNova, listaDePausas, verTodas, dizerDasPausas.no)
 
-    const nosDasPausas = new Map() // conversa → { no, mostrar }
-    /** A mesma conversa pode estar em pausa pelos dois endereços: uma linha só, com a volta mais tardia. */
-    function conversasEmPausa() {
-      const juntas = []
-      for (const p of pausas ?? []) {
-        const conhecida = (linhas ?? []).find((l) => l.enderecos.includes(p.chat))
-        const enderecos = conhecida?.enderecos ?? [p.chat]
-        const mesma = juntas.find((j) => j.enderecos.includes(p.chat))
-        if (mesma) mesma.ate = Math.max(mesma.ate, p.ate)
-        else juntas.push({ chat: p.chat, ate: p.ate, enderecos: [p.chat, ...enderecos.filter((e) => e !== p.chat)], nome: quemE(p.nome ?? conhecida?.nome, enderecos) })
-      }
-      return juntas.sort((a, b) => a.ate - b.ate)
-    }
+    const nosDasPausas = new Map() // contato → { no, mostrar }
     function desenharPausas() {
-      const todas = conversasEmPausa().filter((p) => p.ate > Date.now())
+      const todas = conversasEmPausa(pausas ?? [], linhas).filter((p) => p.ate > Date.now())
       // No celular a lista de decisões não pode sair da primeira tela: só a pausa que acaba antes fica à vista.
       const aVista = estreita.matches ? (todas.length > 2 ? 1 : 2) : 3
       const visiveis = todasAsPausas ? todas : todas.slice(0, aVista)
@@ -235,14 +224,14 @@ export const tela = {
       pausarOutra.textContent = todas.length ? 'Pausar outra' : 'Pausar uma conversa'
       const tinhaFoco = listaDePausas.contains(document.activeElement) || document.activeElement === verTodas
       const querem = visiveis.map((p) => {
-        if (!nosDasPausas.has(p.chat)) nosDasPausas.set(p.chat, linhaDePausa(p))
-        nosDasPausas.get(p.chat).mostrar(p)
-        return nosDasPausas.get(p.chat).no
+        if (!nosDasPausas.has(p.chave)) nosDasPausas.set(p.chave, linhaDePausa(p))
+        nosDasPausas.get(p.chave).mostrar(p)
+        return nosDasPausas.get(p.chave).no
       })
-      for (const [chat, { no }] of nosDasPausas)
+      for (const [chave, { no }] of nosDasPausas)
         if (!querem.includes(no)) {
           if (quadro && no.contains(quadro.lugar)) quadro.fechar()
-          nosDasPausas.delete(chat)
+          nosDasPausas.delete(chave)
         }
       arrumar(listaDePausas, querem)
       listaDePausas.hidden = !visiveis.length
@@ -292,7 +281,7 @@ export const tela = {
       const opcoes = (titulo, quens) =>
         achados.replaceChildren(
           el('p', { className: 'nota' }, titulo),
-          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'contato', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), subtitulo(q) && el('span', { className: 'linha-texto' }, subtitulo(q)), icone('seta'))))),
+          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'achado', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), subtitulo(q) && el('span', { className: 'linha-texto' }, subtitulo(q)), icone('seta'))))),
         )
       const comNumero = (nome, enderecos) => {
         const numero = enderecos.find((e) => e.endsWith('@s.whatsapp.net'))
@@ -578,7 +567,7 @@ export const tela = {
 
     function semLinhas() {
       const verTodas = () => botao('Ver todas', () => (filtrar(''), filtros.no.querySelector(':checked').focus()))
-      if (filtro === 'sem_resposta' && outros().length) return el('div', { className: 'vazio' }, el('p', {}, 'Fora essas, o agente não deixou nada sem resposta.'), verTodas())
+      if (filtro === 'sem_resposta' && outros().length) return el('div', { className: 'vazio' }, el('p', {}, 'Fora essas, nenhuma tentativa de resposta do agente falhou.'), verTodas())
       if (filtro) return vazio({ titulo: 'Nada nesta situação', texto: `Nenhuma decisão está como "${SITUACOES[filtro].palheta}".`, acao: verTodas() })
       const desligado = !atual.modoAutonomo
       return vazio({
@@ -701,15 +690,4 @@ export const tela = {
       fechar: () => void (fechada = true),
     }
   },
-}
-
-/** Deixa em `pai` exatamente `querem`, nesta ordem, sem tirar do lugar quem já está certo (o foco e a rolagem ficam). */
-function arrumar(pai, querem) {
-  const ficam = new Set(querem)
-  for (const no of [...pai.children]) if (!ficam.has(no)) no.remove()
-  let vez = pai.firstChild
-  for (const no of querem) {
-    if (no === vez) vez = vez.nextSibling
-    else pai.insertBefore(no, vez)
-  }
 }

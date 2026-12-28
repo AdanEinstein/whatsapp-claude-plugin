@@ -1,9 +1,4 @@
 /* Agentes: a lista, e as peças que a tela de um agente também usa. Tudo começa por `.tela-agentes`, que as duas põem na raiz. */
-a.botao { text-decoration: none; }
-
-.tela-agentes .aviso { display: flex; align-items: start; gap: var(--e2); font-size: var(--t-nota); }
-.tela-agentes .aviso > span { min-inline-size: 0; }
-.tela-agentes .aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
 
 .tela-agentes .agente { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e2); }
 .tela-agentes .agente > .linha { margin-inline-end: 0; column-gap: var(--e2); padding-inline-end: var(--e2); }

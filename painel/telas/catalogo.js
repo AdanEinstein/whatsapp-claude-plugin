@@ -1,6 +1,6 @@
 // Catálogo de imagens: o que os agentes podem mandar aos clientes. Guardar, mudar a descrição e apagar, tudo na lista.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { ajustarNome, combina, contagem, erroDaDescricao, erroDoArquivo, erroDoNome, limparDescricao, MAX_DESCRICAO, quemUsa, sugerirNome, tamanho, tipoDaImagem } from './catalogo-lib.js'
 
 const ENVIO_MS = 180_000 // 5 MB viram 7 MB no pedido, e a rede pode ser a do celular
@@ -111,7 +111,7 @@ export const tela = {
     const corpo = el('div', {}, esqueleto(4))
     const seletor = el('input', { type: 'file', accept: TIPOS, hidden: true, tabIndex: -1, 'aria-label': 'Arquivo da imagem' })
     const escolherNova = botao('Guardar uma imagem', () => vez() && escolher(novaImagem, resposta), { principal: true })
-    const risco = el('div', { className: 'quadro de-risco catalogo-risco' }, el('p', { className: 'risco' }, 'O que está aqui pode ir para qualquer contato que um agente atende, sem a sua aprovação. Não guarde documento nem foto pessoal.'))
+    const risco = avisoDeRisco('O que está aqui pode ir para qualquer contato que um agente atende, sem a sua aprovação. Não guarde documento nem foto pessoal.')
     raiz.append(risco, topo, lugar, resposta.no, corpo, seletor)
 
     const busca = el('input', { type: 'search', autocomplete: 'off', oninput: filtrar })
@@ -184,8 +184,8 @@ export const tela = {
         imagens.length > 0 && el('h2', {}, conta.texto),
         // Sem nada guardado, só interessa saber se falta ligar um agente.
         uso?.alguem && imagens.length > 0 && el('p', { className: 'nota' }, uso.texto),
-        uso && !uso.alguem && el('p', { className: 'catalogo-aviso' }, icone('atencao'), el('span', {}, `${uso.texto} `, temAgentes ? el('a', { href: '#/agentes' }, `Falta ${uso.falta}`) : `Falta ${uso.falta}: peça ao assistente, na conversa com você mesmo no WhatsApp.`)),
-        cheioDe && el('p', { className: 'catalogo-aviso' }, icone('atencao'), el('span', {}, cheioDe)),
+        uso && !uso.alguem && aviso(`${uso.texto} `, temAgentes ? el('a', { href: '#/agentes' }, `Falta ${uso.falta}`) : `Falta ${uso.falta}: peça ao assistente, na conversa com você mesmo no WhatsApp.`),
+        cheioDe && aviso(cheioDe),
         imagens.length > 0 && !conta.cheio && escolherNova,
       ].filter(Boolean)
       mantendoFoco(() => topo.replaceChildren(...partes))
@@ -266,7 +266,7 @@ export const tela = {
           }
           miniatura.alt = imagem.descricao
           const quadro = quebrada ? el('span', { className: 'catalogo-miniatura' }, icone('atencao')) : ver
-          const semArquivo = quebrada && el('p', { className: 'catalogo-aviso' }, el('span', {}, temContato ? 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.' : 'A imagem aparece quando o servidor voltar.'))
+          const semArquivo = quebrada && el('p', { className: 'catalogo-sem-arquivo' }, temContato ? 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.' : 'A imagem aparece quando o servidor voltar.')
           mantendoFoco(() => miolo.replaceChildren(el('div', { className: 'catalogo-imagem' }, quadro, el('div', { className: 'catalogo-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'catalogo-acoes' }, editar, apagar))))
         },
         /** Baixa a imagem de novo: ela mudou, ou não tinha aberto. */

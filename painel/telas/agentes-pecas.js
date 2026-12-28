@@ -1,4 +1,4 @@
-// Peças das telas de agentes: aviso, opção de marcar, bloco de campos e a chave que liga um agente.
+// Peças das telas de agentes: bloco de campos e a chave que liga um agente.
 import { api } from '../api.js'
 import { chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
 import { estaFora, horasDe, itens, lerHorario, pedeConfirmacao } from './agentes-lib.js'
@@ -8,15 +8,6 @@ export const rotaDoAgente = (nome) => `/api/agentes/${encodeURIComponent(nome)}`
 /** O agente como está no servidor agora; `undefined` se não existe mais. */
 export const lerAgente = async (nome) => (await api('/api/agentes')).agentes.find((a) => a.nome === nome)
 export const enderecoDoAgente = (nome) => `#/agente?${new URLSearchParams({ nome })}`
-
-/** Algo que o dono precisa saber sobre o que está logo acima. `filhos`: texto ou nós. */
-export const aviso = (...filhos) => el('p', { className: 'aviso' }, icone('atencao'), el('span', {}, ...filhos))
-
-/** Caixa de marcar ou botão de escolha, com uma linha dizendo o que muda. `tipo`: "checkbox" ou "radio" (este com `nome`). */
-export function opcao({ tipo = 'checkbox', nome, rotulo, texto, marcada, aoMudar }) {
-  const controle = el('input', { type: tipo, name: nome, checked: marcada, onchange: () => aoMudar(controle.checked) })
-  return el('label', { className: 'opcao' }, controle, el('span', {}, rotulo, texto && el('span', { className: 'opcao-texto' }, texto)))
-}
 
 let contador = 0
 /**

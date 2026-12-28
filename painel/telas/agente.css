@@ -1,6 +1,5 @@
 /* Um agente: o formulário em blocos com fios, e a barra de salvar presa embaixo. As folhas de todas as telas valem no
    painel inteiro: aqui tudo começa por `.tela-agente`, a classe que agente.js põe na raiz. */
-.tela-topo h1 { overflow-wrap: anywhere; }
 .tela-agente .agente-form { display: grid; margin-block-start: var(--e5); }
 .tela-agente .bloco-agente, .tela-agente .bloco-corpo { display: grid; gap: var(--e4); }
 .tela-agente .bloco-agente { min-inline-size: 0; margin: 0; padding: var(--e5) 0; border: 0; border-block-start: 1px solid var(--rule); }
@@ -26,15 +25,6 @@
 .tela-agente .campo textarea { display: block; min-block-size: 9rem; max-block-size: min(20rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
 .tela-agente .contador { max-inline-size: none; margin-block-start: var(--e1); text-align: end; font-variant-numeric: tabular-nums; }
 
-.tela-agente .opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
-/* Marcado é tinta, como a chave: o âmbar é só do botão de salvar. */
-.tela-agente .opcao input { appearance: none; display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
-.tela-agente .opcao input[type="radio"] { border-radius: 50%; }
-.tela-agente .opcao input:checked { border-color: var(--ink); background: var(--ink); }
-.tela-agente .opcao input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-start: -0.2rem; border: solid var(--rail); border-width: 0 3px 3px 0; rotate: 45deg; }
-.tela-agente .opcao input[type="radio"]:checked::before { inline-size: 0.625rem; block-size: 0.625rem; margin: 0; border: 0; border-radius: 50%; background: var(--rail); rotate: none; }
-.tela-agente .opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
-.tela-agente .opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
 .tela-agente .bloco-corpo > .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
 
 /* Com uma pergunta aberta embaixo, o formulário espera. */
@@ -46,15 +36,6 @@
 .tela-agente .seletor .lista { margin-block-start: var(--e2); }
 .tela-agente .recolhe { display: flex; align-items: center; justify-content: space-between; min-block-size: var(--toque); cursor: pointer; list-style: none; }
 .tela-agente .recolhe::-webkit-details-marker { display: none; }
-.tela-agente .escolhidos li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-block-size: 3.5rem; padding-block: var(--e1); }
-.tela-agente .quem { min-inline-size: 0; line-height: 1.3; overflow-wrap: anywhere; }
-.tela-agente .quem .linha-texto { display: block; }
-.tela-agente .escolhidos .botao { min-inline-size: var(--toque); }
-.tela-agente .achado { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; inline-size: 100%; min-block-size: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
-.tela-agente button.achado { cursor: pointer; }
-.tela-agente .achado-acao { font-size: var(--t-nota); color: var(--ink-2); }
-.tela-agente button.achado .achado-acao { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
-@media (hover: hover) { .tela-agente button.achado:hover { background: var(--teal-deep); } }
 
 .tela-agente summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
 .tela-agente details[open] > summary .icone { rotate: -90deg; }
@@ -67,13 +48,13 @@
 /* A barra fica à vista enquanto o formulário rola, por cima da navegação do celular. */
 .tela-agente .barra-salvar { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--margem)); margin-block-end: calc(-1 * var(--e6)); padding: var(--e3) var(--margem); padding-block-end: max(var(--e3), env(safe-area-inset-bottom)); background: var(--rail); }
 body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: calc(3.5rem + env(safe-area-inset-bottom)); padding-block-end: var(--e3); }
-.tela-agente .barra-acoes { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); }
-.tela-agente .barra-acoes > div { min-inline-size: 0; overflow-wrap: anywhere; }
+/* Com o texto ampliado, o botão desce em vez de espremer o recado até virar uma letra por linha. */
+.tela-agente .barra-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); }
+.tela-agente .barra-acoes > div { flex: 1 1 10rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .tela-agente .barra-acoes > .botao { flex: none; }
 .tela-agente .barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
 .tela-agente .barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }
 .tela-agente .barra-salvar .quadro { max-block-size: 70dvh; margin: 0; padding: var(--e2) 0; overflow-y: auto; }
-.tela-agente .barra-salvar .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 .tela-agente .barra-salvar .de-risco { padding: var(--e4); }
 html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
 /* Com largura, o assunto fica à esquerda e o que se mexe à direita. */
@@ -91,9 +72,5 @@ html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
   .tela-agente .barra-salvar { margin-block-end: calc(-1 * var(--e7)); }
   body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: 0; }
   .tela-agente .campo textarea { max-block-size: min(32rem, 60dvh); }
-}
-@media (forced-colors: active) {
-  .tela-agente .opcao input:checked { border-width: 4px; }
-  .tela-agente .opcao input:checked::before { background: Highlight; forced-color-adjust: none; }
 }
 @media (prefers-reduced-motion: reduce) { .tela-agente :is(summary, .bloco-abrir) .icone { transition: none; } }

@@ -3,7 +3,6 @@
 /* ---- Conversas em pausa ---- */
 
 .tela-atividade .sem-pausas:not(:empty) { display: grid; justify-items: start; gap: var(--e3); margin-block-start: var(--e3); }
-.tela-atividade .pausas .linha-titulo { overflow-wrap: anywhere; }
 /* Sem pausas, o botão sobe para a linha do título e a lista começa antes. Em `em`: com o texto ampliado, ele fica embaixo. */
 @media (min-width: 22em) {
   .tela-atividade .sem-nenhuma .pausas-topo { justify-content: end; margin-block-start: -3.9625rem; }
@@ -22,10 +21,6 @@
 .tela-atividade .tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
 .tela-atividade .quadro .recado[data-tom="erro"] { padding: 0; }
 .tela-atividade .contatos { margin-block-start: var(--e2); }
-.tela-atividade .contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; hyphens: manual; cursor: pointer; }
-.tela-atividade .contato .linha-texto { grid-column: 1; grid-row: 2; }
-.tela-atividade .contato .icone { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); }
-@media (hover: hover) { .tela-atividade .contato:hover { background: var(--teal-deep); } }
 
 /* ---- Filtro: um trilho que rola no celular e quebra a linha no computador ---- */
 
@@ -65,7 +60,6 @@
 .tela-atividade .motivo { margin-block-start: var(--e1); line-height: 1.4; }
 .tela-atividade .decisao > .recado { grid-column: 1 / -1; }
 .tela-atividade .decisao:focus-within { content-visibility: visible; } /* senão o anel de foco sai cortado */
-.tela-atividade .decisoes a.botao { text-decoration: none; }
 .tela-atividade .fim { margin-block-start: var(--e5); }
 
 @container (min-width: 34rem) {
