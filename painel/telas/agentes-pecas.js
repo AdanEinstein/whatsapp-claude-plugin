@@ -1,7 +1,7 @@
 // Peças das telas de agentes: aviso, opção de marcar, bloco de campos e a chave que liga um agente.
 import { api } from '../api.js'
 import { chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
-import { horasDe, lerHorario, pedeConfirmacao } from './agentes-lib.js'
+import { estaFora, horasDe, lerHorario, pedeConfirmacao } from './agentes-lib.js'
 
 export const rotaDoAgente = (nome) => `/api/agentes/${encodeURIComponent(nome)}`
 /** O agente como está no servidor agora; `undefined` se não existe mais. */
@@ -20,7 +20,7 @@ export function opcao({ tipo = 'checkbox', nome, rotulo, texto, marcada, aoMudar
 let contador = 0
 /**
  * Um assunto do formulário: título, ajuda, controles e o erro deles. Com `resumo()`, ele abre e fecha: fechado, mostra
- * em uma linha o que está escolhido, e continua mostrando avisos e erro. Devolve `{ no, erro(texto), abrir(), resumir() }`.
+ * em uma linha o que está escolhido, e continua mostrando avisos e erro. Devolve `{ no, erro(texto), abrir(), resumir(mexido) }`.
  */
 export function bloco({ titulo, ajuda, filhos, resumo, aberto = true, aoAlternar = () => {} }) {
   const id = `bloco-${++contador}`
@@ -51,7 +51,9 @@ export function bloco({ titulo, ajuda, filhos, resumo, aberto = true, aoAlternar
     no,
     erro: (texto) => erro.replaceChildren(...(texto ? [icone('atencao'), el('span', {}, texto)] : [])),
     abrir: () => resumo && alternar(true),
-    resumir: () => (valor.textContent = resumo?.() ?? ''),
+    resumir(mexido) {
+      valor.textContent = resumo ? `${mexido ? 'Não salvo. ' : ''}${resumo()}` : ''
+    },
   }
 }
 
@@ -74,9 +76,8 @@ export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, 
   const age = silencioso ? 'observa' : 'responde'
   if (!modoAutonomo) return `Ligado. Ele só ${age} quando você ligar o modo autônomo.`
   if (conexao.status !== 'conectado') return `Ligado. Ele só ${age} quando o WhatsApp conectar.`
-  const horas = horasDe(horario)
-  if (!horas.length) return 'Ligado, mas sem hora nenhuma para atender.'
-  if (!horas.includes(horaDoServidor(fuso))) return `Ligado. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
+  if (!horasDe(horario).length) return 'Ligado, mas sem hora nenhuma para atender.'
+  if (estaFora(horario, horaDoServidor(fuso))) return `Ligado. Agora está fora do horário dele: ele começa às ${lerHorario(horario)[0]}h.`
   return disputado ? 'Ligado.' : `Ligado. Ele já ${age}.` // o aviso ao lado diz quem age no lugar dele
 }
 

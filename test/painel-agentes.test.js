@@ -88,6 +88,7 @@ test('sobreposição: diz quem vale, e é o mesmo que o servidor escolhe', () =>
   assert.match(fraseDaSobreposicao({ vale: 'x', contatos: ['1', '2', '3'] }), /atende 3 contatos\./)
   assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [], observa: true }), /ele só observa, e ninguém responde/)
   assert.match(fraseDaSobreposicao({ vale: 'x', contatos: [] }), /atende todos/)
+  assert.equal(fraseDaSobreposicao({ vale: 'x'.repeat(60), contatos: ['1'] }, ['Ana'], true), `"${'x'.repeat(22)}…" já responde a Ana no mesmo horário.`)
 })
 
 test('quem só observa cala o agente geral para aqueles contatos, como o servidor escolhe', () => {

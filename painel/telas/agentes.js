@@ -115,7 +115,7 @@ export const tela = {
         // O mesmo aviso em vários agentes é sobre o servidor: sobe uma vez só.
         const vezes = new Map()
         for (const x of agentes.flatMap((a) => a.avisos.map(avisoCurto))) vezes.set(x, (vezes.get(x) ?? 0) + 1)
-        comuns.replaceChildren(...[...vezes].filter(([, v]) => v > 1).map(([x, v]) => aviso(`Em ${v} agentes: ${x}`)))
+        comuns.replaceChildren(...[...vezes].filter(([, v]) => v > 1).map(([x, v]) => aviso(`${v > 2 ? `Em ${v} agentes` : agentes.filter((a) => a.avisos.map(avisoCurto).includes(x)).map((a) => `"${a.nome}"`).join(' e ')}: ${x}`)))
         for (const a of agentes) {
           textos.get(a.nome).textContent = dizer(a)
           const frases = [...a.avisos.map(avisoCurto).filter((x) => vezes.get(x) === 1), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome)]

@@ -4,8 +4,8 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
-import { calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
-import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
+import { calados, campoDoAviso, conflitos, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
 const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço' }
@@ -120,14 +120,19 @@ export const tela = {
       const este = { ...como, ativo: true }
       const lista = agentes.some((a) => a.nome === este.nome) ? agentes.map((a) => (a.nome === este.nome ? este : a)) : [...agentes, este]
       const dele = (d) => d.nome === este.nome
-      return [...sobreposicoes(lista, agenda.gemeos).filter(dele).map((d) => fraseDaSobreposicao(d, nomes(d.contatos))), ...calados(lista, agenda.gemeos).filter(dele).map((d) => fraseDoCalado(d, nomes(d.contatos)))]
+      const mudos = calados(lista, agenda.gemeos)
+      return [
+        ...sobreposicoes(lista, agenda.gemeos).filter(dele).map((d) => fraseDaSobreposicao(d, nomes(d.contatos))),
+        ...mudos.filter(dele).map((d) => fraseDoCalado(d, nomes(d.contatos))),
+        ...mudos.filter((d) => d.cala === este.nome).map((d) => fraseDeQuemCala(d, nomes(d.contatos))),
+      ]
     }
 
     /** Um bloco que abre e fecha. No celular a edição começa toda fechada: o agente inteiro cabe na tela, um valor por linha. */
-    function montar({ aberto = !agente || larga, ...resto }) {
+    function montar({ aberto = !agente || larga, campos, ...resto }) {
       const { titulo } = resto
       const b = bloco({ ...resto, aberto: abertos.get(titulo) ?? aberto, aoAlternar: (sim) => abertos.set(titulo, sim) })
-      resumir.push(b.resumir)
+      resumir.push((mexidos) => b.resumir(campos.some((c) => c in mexidos)))
       b.erroDe = (mostrar) => (texto) => (texto && b.abrir(), mostrar(texto)) // com o bloco fechado, o foco não chegaria ao campo
       return b
     }
@@ -167,7 +172,8 @@ export const tela = {
       const semLugar = el('div', { className: 'bloco-avisos' }, escolher)
       const b = montar({
         titulo: 'O que ele faz',
-        resumo: () => `${f.silencioso ? 'Só observa e avisa. ' : ''}${f.instrucoes.trim().slice(0, 160)}`,
+        campos: ['instrucoes', 'silencioso', 'imagens'],
+        resumo: () => `${f.silencioso ? 'Só observa e avisa. ' : ''}${f.imagens ? 'Envia imagens. ' : ''}${f.instrucoes.trim().slice(0, 160)}`,
         filhos: [
           el('div', {}, c.no, conta),
           el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
@@ -194,6 +200,7 @@ export const tela = {
       seletor.no.hidden = f.todos
       const b = montar({
         titulo: 'Quem ele atende',
+        campos: ['contatos'],
         resumo: () => (f.todos ? 'Todos' : !f.contatos.length ? 'Ninguém ainda' : f.contatos.length > 2 ? plural(f.contatos.length, 'contato', 'contatos') : nomes(f.contatos).join(' e ')),
         filhos: [
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }),
@@ -211,11 +218,11 @@ export const tela = {
           avisar(lugar, frases)
         },
       }
-      void agenda.conhecer(f.contatos.length > POUCOS ? f.contatos.filter((c) => c.endsWith('@lid')) : f.contatos).then(() => {
+      const observados = calados(agentes).filter((d) => d.cala === agente?.nome && d.contatos.length <= 2).flatMap((d) => d.contatos)
+      void agenda.conhecer([...observados, ...(f.contatos.length > POUCOS ? f.contatos.filter((c) => c.endsWith('@lid')) : f.contatos)]).then(() => {
         if (fechada || !seletor.no.isConnected || seletor.no.contains(document.activeElement)) return
         seletor.desenhar()
-        blocos.contatos.avisos()
-        for (const faz of resumir) faz()
+        mostrarAvisos()
       })
       return b.no
     }
@@ -230,7 +237,11 @@ export const tela = {
       }
       const b = montar({
         titulo: 'Quando',
-        resumo: () => horarioPorExtenso(paraEnvio(f).horario).replace('sempre', 'Sempre'),
+        campos: ['horario'],
+        resumo() {
+          const { horario } = paraEnvio(f)
+          return horarioPorExtenso(horario).replace('sempre', 'Sempre') + (agente?.ativo && estaFora(horario, horaDoServidor(atual.fuso)) ? ', fora do horário agora' : '')
+        },
         ajuda: `Vale o relógio do servidor, que agora marca ${relogio(atual.fuso)}. Fora do horário ele fica calado.`,
         filhos: [
           opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Sempre', marcada: f.sempre, aoMudar: () => escolher(true) }),
@@ -273,6 +284,7 @@ export const tela = {
       const onde = el('p', { className: 'nota' }, lista.length ? 'Para usar outro lugar, libere antes ' : 'Nenhum lugar liberado ainda. Libere ', temAjustes ? [el('a', { href: '#/ajustes' }, 'em Ajustes'), ' ou '] : '', `pelo chat com você mesmo: "agente, libera ${lista.some((d) => d.eu) ? 'o grupo tal' : 'o meu número'}".`)
       const b = montar({
         titulo: 'Para onde ele avisa',
+        campos: ['destinos'],
         resumo() {
           const marcados = lista.filter((d) => d.marcado)
           return !marcados.length ? 'Nenhum lugar' : marcados.length > 2 ? plural(marcados.length, 'lugar', 'lugares') : marcados.map((d) => d.rotulo).join(' e ')
@@ -322,6 +334,7 @@ export const tela = {
       const ferramentas = itens(agente?.ferramentas).length
       const b = montar({
         titulo: 'Modelo e ferramentas',
+        campos: ['modelo', 'esforco'],
         aberto: false,
         resumo: () => `${f.modelo.trim() || 'Modelo padrão'}${f.esforco && f.esforco !== 'low' ? `, esforço ${ESFORCOS.find(([v]) => v === f.esforco)[1].toLowerCase()}` : ''}${ferramentas ? `, ${plural(ferramentas, 'ferramenta', 'ferramentas')}` : ''}`,
         filhos: [modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Esta tela só mostra as ferramentas e a entrega de arquivos deste agente. Para mudar, peça no chat com você mesmo ou ao Claude.')],
@@ -352,9 +365,9 @@ export const tela = {
     function mostrarAvisos() {
       blocos.contatos?.avisos()
       blocos.horario?.avisos()
-      for (const faz of resumir) faz()
-      blocos.silencioso?.semLugar(f.silencioso && !f.destinos.length)
       const mexidos = agente ? mudancas(agente, f) : {}
+      for (const faz of resumir) faz(mexidos)
+      blocos.silencioso?.semLugar(f.silencioso && !f.destinos.length)
       const vale = (c) => !(c in mexidos) && !(c === 'silencioso' && 'destinos' in mexidos)
       const porLugar = new Map([blocos.silencioso, blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
       if (f.silencioso && !f.destinos.length) porLugar.get(blocos.silencioso?.lugar)?.push('Sem um lugar marcado em "Para onde ele avisa", ele não responde ao contato nem avisa ninguém.')

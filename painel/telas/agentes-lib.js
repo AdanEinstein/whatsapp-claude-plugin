@@ -29,6 +29,8 @@ export function horasDe(horario) {
   return Array.from({ length: 24 }, (_, h) => h).filter((h) => (das <= ate ? h >= das && h < ate : h >= das || h < ate))
 }
 
+export const estaFora = (horario, hora) => horasDe(horario).length > 0 && !horasDe(horario).includes(hora)
+
 export function horarioPorExtenso(horario) {
   if (!horario) return 'sempre'
   const [das, ate] = lerHorario(horario)
@@ -53,7 +55,7 @@ export function notaDoHorario(horario) {
 export function resumo({ contatos, horario, silencioso, ativo }, { nomes = [], hora } = {}) {
   const n = itens(contatos).length
   const quem = contatos ? (n && nomes.length === n ? nomes.join(' e ') : n ? plural(n, 'contato', 'contatos') : 'nenhum contato') : silencioso ? 'todos' : 'a todos'
-  const fora = ativo && hora !== undefined && horasDe(horario).length && !horasDe(horario).includes(hora)
+  const fora = ativo && hora !== undefined && estaFora(horario, hora)
   return `${silencioso ? 'Só observa' : contatos ? 'Atende' : 'Responde'} ${quem}, ${horarioPorExtenso(horario)}${fora ? ', fora do horário agora' : ''}`
 }
 
@@ -184,12 +186,15 @@ const chamar = (contatos, nomes) => (!contatos.length ? 'todos' : nomes.length >
 /** A sobreposição em uma frase. `nomes`: como chamar cada contato, quando se sabe. `curta`: para a lista. */
 export function fraseDaSobreposicao({ vale, contatos, observa }, nomes = contatos.map(mostrarEndereco), curta = false) {
   const quem = chamar(contatos, nomes)
+  const nome = curta && vale.length > 24 ? `${vale.slice(0, 22).trim()}…` : vale
+  if (curta) return observa ? `"${nome}" só observa ${quem} no mesmo horário, e ninguém responde.` : `"${nome}" já responde a ${quem} no mesmo horário.`
   const fim = observa ? 'ele só observa, e ninguém responde' : 'quem responde é ele'
-  if (curta) return `"${vale}" vem antes para ${quem}: no mesmo horário, ${fim}.`
   return `"${vale}" é mais antigo e também atende ${quem}. Quando os dois estão no horário, ${fim}.`
 }
 
 export const fraseDoCalado = ({ cala, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto ele observa, "${cala}" não responde a ${chamar(contatos, nomes)}.`
+/** A mesma coisa, dita na tela de quem ficou calado. */
+export const fraseDeQuemCala = ({ nome, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto "${nome}" observa, este agente não responde a ${chamar(contatos, nomes)}.`
 
 // ---- Avisos do servidor ----
 
