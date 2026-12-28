@@ -73,7 +73,9 @@ test('risco no agente: conta só o que está valendo; sem o catálogo, conta tud
   assert.deepEqual(emRisco(cheio, catalogo), ['mcp__a__ler'])
   assert.equal(emRisco(cheio, undefined).length, 4)
   assert.deepEqual(emRisco({ ...cheio, contatos: '1' }, catalogo), [])
-  assert.match(fraseDoRiscoNoAgente(cheio, 1), /tem uma ferramenta que pode ler/)
+  assert.match(fraseDoRiscoNoAgente(cheio, ['mcp__a__ler']), /tem "ler", que pode ler/)
+  assert.match(fraseDoRiscoNoAgente(cheio, ['mcp__a__ler', 'mcp__b__b']), /tem "ler" e "b", que podem ler/)
+  assert.match(fraseDoRiscoNoAgente(cheio, ['1', '2', '3', '4']), /tem 4 ferramentas que podem ler/)
 })
 
 test('salvar o agente pergunta quando o risco aumenta, e só então', () => {

@@ -9,6 +9,7 @@ import { aviso, linhaDaFerramenta } from './ferramentas-pecas.js'
 // Ler a tela pergunta a cada servidor MCP ligado o que ele oferece: subir um programa pode levar 30 s, e responder, 60 s.
 const PRAZO_MS = 130_000
 const MUITAS = 10 // a partir daqui há busca
+const ARQUIVO = 'WHATSAPP_AGENT_MCP_CONFIG' // a variável que diz onde está o arquivo de MCPs
 const LINHAS = 12 // à vista antes de "Mostrar todas"
 
 export const tela = {
@@ -33,7 +34,7 @@ export const tela = {
     const lista = el('div', { className: 'ferramentas-servidores' })
     const fim = el('div')
     const espera = el('p', { className: 'nota', role: 'status' }, 'Perguntando aos servidores o que eles oferecem…')
-    const demora = setTimeout(() => (espera.textContent = 'Um dos servidores está demorando. Pode levar até um minuto.'), 5_000)
+    const demora = setTimeout(() => (espera.textContent = 'Um dos servidores está demorando. Pode levar até um minuto e meio.'), 5_000)
     const corpo = el('div', { className: 'ferramentas-corpo' }, espera, esqueleto(4))
     raiz.append(el('p', { className: 'ferramentas-intro' }, 'Um agente só usa uma ferramenta liberada aqui e escolhida nele. Nada vem liberado.'), corpo)
 
@@ -58,11 +59,14 @@ export const tela = {
       topo.replaceChildren(
         ...[
           pede,
-          erroDoArquivo && aviso(erroDoArquivo),
+          erroDoArquivo && el('div', { className: 'ferramentas-parado' }, aviso(erroDoArquivo, erroDoArquivo.includes(ARQUIVO) ? '' : ` O arquivo é o que ${ARQUIVO} indica.`), botao('Ler de novo', () => carregar({ sempre: true }).catch((e) => geral.erro(e)), { ocupado: 'Lendo…' })),
           motorApi && aviso('Os agentes estão no motor Claude API, que não usa ferramentas. O que você liberar aqui só passa a valer no motor claude -p.'),
         ].filter(Boolean),
       )
     }
+
+    /** Uma pergunta por vez na tela: duas abertas seriam dois botões âmbar e duas decisões. */
+    const calarTodas = () => partes.forEach((p) => p.calar())
 
     // ---- Um servidor ----
 
@@ -97,6 +101,7 @@ export const tela = {
             contar()
             desenharTopo()
           },
+          aoPerguntar: calarTodas,
           async aoRecusar(frase) {
             await carregar({ sempre: true }).catch(() => {})
             partes.find((p) => p.nome === servidor.nome)?.recusar(f, frase)
@@ -169,6 +174,7 @@ export const tela = {
       }
 
       function perguntar(opcoes, volta = controle.controle, onde = lugar) {
+        calarTodas()
         const fechar = () => {
           onde.replaceChildren()
           volta.focus()
@@ -217,11 +223,11 @@ export const tela = {
           controle.no,
           lugar,
           resposta.no,
-          servidor.ligado && !servidor.alcancavel && el('div', { className: 'ferramentas-parado' }, aviso(`${servidor.erro} ${guardadas ? 'Até ele voltar, os agentes respondem sem as ferramentas dele. As liberações ficam guardadas.' : ''}`), botao('Tentar de novo', () => reler((s) => (s.alcancavel ? 'O servidor voltou.' : { erro: 'O servidor continua sem responder.' })), { ocupado: 'Tentando…' })),
-          !servidor.ligado && guardadas && aviso('Desligado: o que está liberado abaixo só volta a valer quando você ligar.'),
+          servidor.ligado && !servidor.alcancavel && el('div', { className: 'ferramentas-parado' }, aviso(`${servidor.erro} ${/credencial/.test(servidor.erro) ? (arquivo ? 'Corrija a credencial no arquivo de MCPs. ' : 'Para trocar a credencial, tire este servidor e acrescente de novo, com o cabeçalho certo. ') : ''}${guardadas ? 'Até ele voltar, os agentes respondem sem as ferramentas dele.' : ''}`), botao('Tentar de novo', () => reler((s) => (s.alcancavel ? 'O servidor voltou.' : { erro: 'O servidor continua sem responder.' })), { ocupado: 'Tentando…' })),
+          !servidor.ligado && guardadas && aviso('Desligado: as ferramentas liberadas só voltam a valer quando você ligar.'),
         ),
         el('div', { className: 'ferramentas-oferta' }, ordem.length ? [conta, procura.no, achadas, ul, todas] : el('p', { className: 'nota' }, parado ? (servidor.ligado ? '' : 'Ligue para ver o que ele oferece.') : 'Este servidor não oferece nenhuma ferramenta.')),
-        el('div', { className: 'ferramentas-saida' }, el('p', { className: 'nota' }, arquivo ? 'Para mudar ou tirar este servidor, edite o arquivo de MCPs.' : 'Para trocar o endereço ou o cabeçalho, tire o servidor e acrescente de novo.'), !arquivo && tirar, lugarDeTirar),
+        el('div', { className: 'ferramentas-saida' }, el('p', { className: 'nota' }, arquivo ? `Para mudar ou tirar este servidor, edite o arquivo que ${ARQUIVO} indica e volte aqui.` : 'Para trocar o endereço ou o cabeçalho, tire o servidor e acrescente de novo. As liberações e os valores fixos dele se perdem.'), !arquivo && tirar, lugarDeTirar),
       )
       contar()
       desenharLista()
@@ -229,6 +235,11 @@ export const tela = {
         nome: servidor.nome,
         servidor,
         no,
+        calar() {
+          lugar.replaceChildren()
+          lugarDeTirar.replaceChildren()
+          for (const l of linhas.values()) l.calar()
+        },
         ocupada: () => !!lugar.firstChild || !!lugarDeTirar.firstChild || controle.controle.hasAttribute('aria-busy') || [...linhas.values()].some((l) => l.ocupada()),
         dizer(dizer) {
           const dito = dizer(servidor)

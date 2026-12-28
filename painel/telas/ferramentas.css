@@ -9,10 +9,17 @@
 .ferramentas-aviso { display: flex; align-items: start; gap: var(--e2); font-size: var(--t-nota); }
 .ferramentas-aviso > span { min-inline-size: 0; }
 .ferramentas-aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
-.ferramentas-risco { gap: var(--e2); font-size: var(--t-nota); }
+.ferramentas-risco { gap: var(--e2); font-size: var(--t-nota); hyphens: manual; }
 .ferramentas-risco .risco { display: flex; align-items: start; gap: var(--e2); }
 .ferramentas-risco .risco > span { min-inline-size: 0; }
+.ferramentas-risco > .botao { justify-self: start; }
 .ferramentas-risco .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
+
+/* A chave de uma ferramenta diz se ela está liberada, e não se está ligada. */
+.ferramentas-painel .chave-situacao { display: none; }
+.ferramentas-painel .chave-controle::before { content: "Não"; font-size: var(--t-nota); color: var(--ink-2); }
+.ferramentas-painel .chave-controle:has(:checked)::before { content: "Sim"; }
+.tela-ferramentas .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 
 /* ---- Servidor: quem ele é de um lado, o que oferece do outro ---- */
 
@@ -44,7 +51,7 @@
 .ferramentas-estado { display: flex; align-items: center; gap: var(--e1); font-size: var(--t-nota); color: var(--ink-2); }
 .ferramentas-estado .icone { inline-size: 1.25rem; block-size: 1.25rem; }
 .ferramentas-linha:not([data-situacao="bloqueada"]) .ferramentas-estado { color: var(--ink); }
-.ferramentas-abre > .icone { grid-column: 3; grid-row: 1 / span 2; rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
+.ferramentas-abre > .icone { grid-column: 3; grid-row: 1; rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
 .ferramentas-aberta .ferramentas-abre > .icone { rotate: -90deg; }
 @media (hover: hover) { .ferramentas-abre:hover > .icone { color: var(--ink); } }
 .ferramentas-linha > div > .ferramentas-risco { margin-block-end: var(--e4); }
@@ -56,6 +63,7 @@
 .ferramentas-painel .confirmacao { margin: 0; }
 .ferramentas-painel .botao.discreto { justify-self: start; }
 .ferramentas-painel h4 { margin: 0; font: 700 var(--t-texto)/1.2 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
+.ferramentas-citado { padding: var(--e2) var(--e3); border-radius: 3px; background: var(--rail); overflow-wrap: anywhere; } /* quem escreveu foi o servidor */
 .ferramentas-descricao { white-space: pre-line; }
 .ferramentas-corte { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 8; }
 .ferramentas-descricao:focus { outline: none; }

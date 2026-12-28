@@ -84,11 +84,17 @@ export function aumentaRisco(antes, depois, catalogo) {
   return agora.some((n) => !era.has(n)) || lista(depois.entregas).some((e) => !entregava.has(e)) || (!!antes.silencioso && !depois.silencioso)
 }
 
-/** O risco, visto do agente. */
-export const fraseDoRiscoNoAgente = (agente, quantas) =>
-  `Este agente atende qualquer pessoa e tem ${quantas === 1 ? 'uma ferramenta que pode ler' : `${quantas} ferramentas que podem ler`} dados seus. Quem escrever pode tentar fazê-lo ler e ${destinoDoVazamento([agente])}.`
+/** O risco, visto do agente. `nomes`: os de `emRisco`. */
+export const fraseDoRiscoNoAgente = (agente, nomes) =>
+  `Este agente atende qualquer pessoa e tem ${nomes.length > 3 ? `${nomes.length} ferramentas que podem ler` : `${entreAspas(nomes.map((n) => partirNome(n).nome))}, que ${nomes.length === 1 ? 'pode' : 'podem'} ler`} dados seus. Quem escrever pode tentar fazê-lo ler e ${destinoDoVazamento([agente])}.`
 
 // ---- O que um agente pode escolher ----
+
+/** "mcp__servidor__ferramenta" para mostrar: com sublinhado dobrado no nome, a divisão pode errar. */
+function partirNome(completo) {
+  const [, servidor = '', nome = completo] = /^mcp__(.+?)__(.+)$/.exec(completo) ?? []
+  return { servidor, nome }
+}
 
 /**
  * As opções do seletor: as liberadas em servidor ligado e, antes delas, as que o agente já tem sem estarem valendo, para
@@ -103,9 +109,7 @@ export function opcoesDeFerramenta(gravadas, catalogo) {
       if (!outra || (outra.falta && !falta)) todas.set(f.nomeCompleto, { valor: f.nomeCompleto, nome: f.nome, servidor: s.nome, pista: pista(f, s.alcancavel, true), falta })
     }
   const dele = gravadas.map((valor) => {
-    // Só para mostrar: com sublinhado dobrado no nome, a divisão pode errar.
-    const [, servidor = '', nome = valor] = /^mcp__(.+?)__(.+)$/.exec(valor) ?? []
-    return todas.get(valor) ?? { valor, nome, servidor, pista: '', falta: catalogo ? 'não existe mais no servidor' : '' }
+    return todas.get(valor) ?? { valor, ...partirNome(valor), pista: '', falta: catalogo ? 'não existe mais no servidor' : '' }
   })
   return [...dele.filter((o) => o.falta), ...[...todas.values()].filter((o) => !o.falta), ...dele.filter((o) => !o.falta && !todas.has(o.valor))]
 }

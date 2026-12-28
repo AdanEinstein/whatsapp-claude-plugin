@@ -10,7 +10,9 @@ export const aviso = (...filhos) => el('p', { className: 'ferramentas-aviso' }, 
 export const avisoDeRisco = (frase, ...filhos) => el('div', { className: 'quadro de-risco ferramentas-risco' }, el('p', { className: 'risco' }, icone('atencao'), el('span', {}, frase)), ...filhos)
 
 const linkDoAgente = (nome) => el('a', { href: `#/agente?${new URLSearchParams({ nome })}` }, nome)
-const ligados = (nomes) => nomes.flatMap((n, i) => [i ? (i === nomes.length - 1 ? ' e ' : ', ') : '', linkDoAgente(n)])
+const ligados = (nomes, fim = ' e ') => nomes.flatMap((n, i) => [i ? (i === nomes.length - 1 ? fim : ', ') : '', linkDoAgente(n)])
+/** `agentes`: os que ainda podem escolhê-la. */
+const escolherEm = (agentes) => (agentes.length && agentes.length <= 5 ? ['Escolher em ', ...ligados(agentes.map((a) => a.nome), ' ou '), '.'] : [el('a', { href: '#/agentes' }, 'Escolher em um agente')])
 const DITO = { liberada: 'Liberada', bloqueada: 'Bloqueada', mudou: 'Mudou, bloqueada' }
 const LONGA = 600 // caracteres da descrição à vista antes de "Mostrar tudo"
 const mudar = (corpo) => api('/api/ferramentas', { metodo: 'PATCH', corpo })
@@ -19,10 +21,10 @@ let contador = 0
 /**
  * `servidor` e `ferramenta`: os objetos lidos, que esta linha atualiza quando o servidor aceita uma mudança.
  * `agentes()`: os de agora. `versaoLiberada(f)`: como ela era liberada, se esta tela viu. `aoMudar()`: a situação mudou.
- * `aoRecusar(frase)`: o servidor não aceitou, e o que está na tela pode estar velho.
+ * `aoPerguntar()`: vai abrir uma pergunta, e as outras da tela têm de fechar. `aoRecusar(frase)`: o servidor não aceitou, e o que está na tela pode estar velho.
  * Devolve `{ no, ocupada(), abrir(), dizer(tom, texto) }`.
  */
-export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, versaoLiberada, aoAlternar, aoMudar, aoRecusar }) {
+export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, versaoLiberada, aoAlternar, aoMudar, aoPerguntar, aoRecusar }) {
   const id = `ferramenta-${++contador}`
   const nome = mostrarTexto(f.nome)
   const meta = el('span', { className: 'ferramentas-meta' })
@@ -47,12 +49,13 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   function desenharResumo() {
     const s = situacao(f)
     no.dataset.situacao = s
-    estado.replaceChildren(...[s !== 'bloqueada' && icone(s === 'liberada' ? 'certo' : 'atencao'), DITO[s]].filter(Boolean))
+    const parada = s === 'liberada' && !servidor.alcancavel // o servidor está desligado ou não responde
+    estado.replaceChildren(...[s !== 'bloqueada' && !parada && icone(s === 'liberada' ? 'certo' : 'atencao'), parada ? 'Liberada, sem efeito' : DITO[s]].filter(Boolean))
     const quem = f.agentes.length > 2 ? `${f.agentes.length} agentes` : entreAspas(f.agentes)
-    meta.textContent = [pista(f, servidor.alcancavel, true), f.agentes.length && (f.liberada ? `usada por ${quem}` : `escolhida em ${quem}, mas não funciona`)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase())
+    meta.textContent = [pista(f, servidor.alcancavel, true), f.agentes.length && (f.liberada && !parada ? `usada por ${quem}` : `escolhida em ${quem}, mas não funciona`)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase())
     const em = comRisco()
     const inteiro = !painel.hidden
-    risco.replaceChildren(...(em && em.length ? [avisoDeRisco(inteiro ? fraseDoRisco(em) : riscoCurto(em), inteiro && el('p', {}, 'Para sair do risco, bloqueie aqui ou limite os contatos de ', ligados(em.map((a) => a.nome)), '.'))] : []))
+    risco.replaceChildren(...(em && em.length ? [avisoDeRisco(inteiro ? fraseDoRisco(em) : riscoCurto(em), inteiro && el('p', {}, 'Para sair do risco, bloqueie a ferramenta ou limite os contatos de ', ligados(em.map((a) => a.nome)), '.'), inteiro && botao('Bloquear', bloquear, { ocupado: 'Bloqueando…' }))] : []))
   }
 
   // ---- Aberta ----
@@ -80,7 +83,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     texto.replaceChildren(
       ...[
         titulo('O que o servidor diz que ela faz'),
-        descricao,
+        el('div', { className: 'ferramentas-citado' }, descricao),
         mais,
         f.descricaoCortada && el('p', { className: 'nota' }, 'O servidor mandou um texto maior. O que passa daqui não chega a você nem ao agente.'),
         el('p', { className: 'nota' }, pista(f, servidor.alcancavel)),
@@ -104,7 +107,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     lista.replaceChildren(...[
       titulo('Parâmetros'),
       ...(todos.length
-        ? [el('p', { className: 'nota' }, 'O agente preenche estes valores. O que você fixar, ele não troca: por exemplo, a pasta em que uma busca procura.'), el('ul', { className: 'lista' }, todos.map(linhaDoParametro))]
+        ? [el('p', { className: 'nota' }, 'O agente preenche estes valores. O que você fixar, ele não troca: por exemplo, a pasta em que uma busca procura. O que está em fundo escuro foi escrito pelo servidor.'), el('ul', { className: 'lista' }, todos.map(linhaDoParametro))]
         : [el('p', { className: 'nota' }, 'Ela não tem parâmetros para fixar.')]),
       temMais(f.esquema) && el('p', { className: 'nota' }, 'A definição completa tem partes que a lista acima não mostra. O agente recebe tudo.'),
       detalhes,
@@ -122,7 +125,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
           'div',
           { className: 'ferramentas-sobre' },
           el('p', {}, el('span', { className: 'ferramentas-nome' }, nomeDele), el('span', { className: 'nota' }, ` ${p.escrito}${p.obrigatorio ? ', obrigatório' : ''}`)),
-          p.descricao && el('p', { className: 'nota' }, mostrarTexto(p.descricao)),
+          p.descricao && el('p', { className: 'nota ferramentas-citado' }, mostrarTexto(p.descricao)),
           p.fixo && el('p', { className: 'ferramentas-fixo' }, icone('certo'), el('span', {}, `Fixo em ${mostrarValor(p.valor)}`)),
         ),
         el('div', { className: 'ferramentas-acoes' }, acao, p.fixo && Object.assign(botao('Deixar livre', soltar, { discreto: true }), { ariaLabel: `Deixar livre: ${nomeDele}` })),
@@ -192,7 +195,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
       ...(quais.length
         ? [f.liberada ? 'Escolhida em ' : 'Está escolhida em ', ...ligados(quais), f.liberada ? '.' : ', mas só funciona depois de liberada.']
         : f.liberada
-          ? ['Nenhum agente a usa ainda. ', el('a', { href: '#/agentes' }, 'Escolher em um agente')]
+          ? ['Nenhum agente a usa ainda. ', ...escolherEm(agentes())]
           : ['Nenhum agente a escolheu.']),
     )
   }
@@ -210,11 +213,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
           perguntarAntesDeLiberar()
           return false
         }
-        return gravar({ liberada: false }, () => {
-          f.liberada = false
-          situou()
-          resposta.certo('Bloqueada. Nenhum agente a usa a partir de agora.')
-        }).then(() => f.liberada)
+        return bloquear().then(() => f.liberada)
       },
     })
     desenharTexto()
@@ -222,6 +221,19 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     desenharParametros()
     desenharUso()
     painel.append(topo, texto, lista, controle.no, lugar, resposta.no, uso)
+  }
+  async function bloquear() {
+    const daCaixa = risco.contains(document.activeElement) // ela some com o risco
+    fecharPergunta()
+    resposta.limpar()
+    await gravar({ liberada: false }, () => {
+      f.liberada = false
+      situou()
+      resposta.certo('Bloqueada. Nenhum agente a usa a partir de agora.')
+      if (!daCaixa) return
+      controle.controle.focus({ preventScroll: true })
+      controle.no.scrollIntoView({ block: 'center' })
+    })
   }
   function situou() {
     controle?.marcar(f.liberada)
@@ -235,6 +247,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
 
   function perguntarAntesDeLiberar() {
     if (editando) return resposta.erro('Salve ou cancele o valor fixo antes de liberar.')
+    const abriu = !!descricao.mais?.isConnected || (temMais(f.esquema) && !detalhes.open)
     mostrarTudo()
     if (temMais(f.esquema)) detalhes.open = true
     const perdidos = fixosPerdidos(f)
@@ -248,13 +261,13 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
       f.agentes.length ? `Já está escolhida em ${entreAspas(f.agentes)}${servidor.ligado ? ': vale na próxima resposta.' : ', e vale quando você ligar o servidor.'}` : 'Ela só vale nos agentes em que você a escolher.',
       abertos.length ? `${entreAspas(abertos)} ${abertos.length === 1 ? 'atende' : 'atendem'} qualquer pessoa: um desconhecido pode pedir isso.` : '',
       Object.keys(fixos).length ? `Fica com ${mostrarFixos(fixos)}.` : '',
-      perdidos.length ? `O limite que você tinha, ${mostrarFixos(f.fixos, perdidos)}, não existe mais nesta versão. Liberar assim é liberar sem ele.` : '',
+      perdidos.length ? `O limite que você tinha, ${mostrarFixos(f.fixos, perdidos)}, não existe mais nesta versão. Se outro parâmetro serve de limite, cancele e fixe o valor dele antes.` : '',
     ].filter(Boolean)
     perguntar({
       titulo: `Liberar ${nome}?`,
       risco: em.length ? fraseDoRisco(em) : undefined,
-      texto: el('div', { className: 'ferramentas-pergunta' }, partes.map((t) => el('p', {}, t)), el('p', { className: 'nota' }, 'Você está aprovando o texto e os parâmetros acima. Se o servidor mudar um deles, ela volta a ser bloqueada.')),
-      confirmar: f.mudou ? 'Liberar de novo' : 'Liberar',
+      texto: el('div', { className: 'ferramentas-pergunta' }, partes.map((t) => el('p', {}, t)), el('p', { className: 'nota' }, `Você está aprovando o texto e os parâmetros acima${abriu ? ', que acabaram de se abrir inteiros' : ''}. Se o servidor mudar um deles, ela volta a ser bloqueada.`), abriu && botao('Ler do começo', () => texto.scrollIntoView({ block: 'start' }), { discreto: true })),
+      confirmar: perdidos.length ? 'Liberar sem o limite' : f.mudou ? 'Liberar de novo' : 'Liberar',
       ocupado: 'Liberando…',
       aoConfirmar: () =>
         gravar({ liberada: true, impressao: f.impressao, ...(perdidos.length && { fixos }) }, () => {
@@ -270,6 +283,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   // ---- Perguntas e gravação ----
 
   function perguntar(opcoes) {
+    aoPerguntar()
     const volta = document.activeElement
     const pergunta = confirmacao({ ...opcoes, aoCancelar: () => fecharPergunta() })
     lugar.volta = volta
@@ -322,6 +336,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
       no.scrollIntoView({ block: 'start' })
     },
     focar: () => abre.focus({ preventScroll: true }),
+    calar: () => gravando || fecharPergunta(),
     erro: (frase) => resposta.erro(frase),
   }
 }

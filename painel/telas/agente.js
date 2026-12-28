@@ -6,7 +6,7 @@ import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
 import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
-import { aumentaRisco, emRisco, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
+import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 import { avisoDeRisco } from './ferramentas-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
@@ -41,6 +41,7 @@ export const tela = {
     let f = paraFormulario() // o que o dono vê e mexe
     let destinos // [{ jid, nome }] liberados; undefined = não deu para ler
     let modeloPadrao = ''
+    let motorApi = false // o motor da Claude API não usa ferramentas
     let catalogo // os servidores de GET /api/ferramentas; undefined = ainda não chegou, ou não deu para ler
     let faltaCatalogo = '' // por que não chegou
     let pronto = false
@@ -324,6 +325,9 @@ export const tela = {
       const link = el('a', { href: '#/ferramentas' })
       const onde = el('p', { className: 'nota' }, link)
 
+      const busca = campo({ rotulo: 'Procurar pelo nome', controle: el('input', { type: 'search', autocomplete: 'off', oninput: () => desenhar() }) })
+      const semAchado = el('p', { className: 'nota', role: 'status' })
+
       const marcar = (valor, sim) => {
         // A ordem gravada fica; o que é novo entra no fim. Desmarcar e marcar de novo não vira mudança.
         const ordem = [...new Set([...itens(agente?.ferramentas), ...f.ferramentas, valor])]
@@ -333,7 +337,8 @@ export const tela = {
       function desenhar() {
         const opcoes = opcoesDeFerramenta([...new Set([...itens(agente?.ferramentas), ...f.ferramentas])], catalogo)
         const comFoco = lista.contains(document.activeElement) && document.activeElement.value
-        const linhas = opcoes.map((o) => {
+        busca.no.hidden = opcoes.length <= 10
+        const linhas = filtrar(opcoes, busca.no.hidden ? '' : busca.controle.value).map((o) => {
           const no = opcao({
             rotulo: mostrarTexto(o.nome),
             texto: [o.servidor && `Do servidor ${mostrarTexto(o.servidor)}`, o.falta || o.pista.replace(/^O servidor/, 'que')].filter(Boolean).join(o.falta ? ': ' : ', '),
@@ -345,6 +350,7 @@ export const tela = {
         })
         lista.replaceChildren(...linhas)
         lista.hidden = !linhas.length
+        semAchado.textContent = opcoes.length && !linhas.length ? 'Nenhuma ferramenta com esse nome.' : ''
         if (comFoco) [...lista.querySelectorAll('input')].find((x) => x.value === comFoco)?.focus({ preventScroll: true })
         nota.textContent = catalogo ? (opcoes.some((o) => !o.falta) ? '' : 'Nenhuma ferramenta liberada no servidor ainda.') : faltaCatalogo || 'Lendo as ferramentas liberadas…'
         if (!faltaCatalogo && tentar === document.activeElement) b.no.focus({ preventScroll: true })
@@ -357,7 +363,10 @@ export const tela = {
         resumo: () => `${f.ferramentas.length ? plural(f.ferramentas.length, 'ferramenta', 'ferramentas') : 'Nenhuma ferramenta: ele só conversa'}${f.entregas.length ? `, entrega ${new Intl.ListFormat('pt-BR').format(f.entregas.map((e) => ENTREGA[e][0].toLowerCase()))}` : ''}`,
         ajuda: 'O que ele pode usar sozinho além de conversar. Marcar limita o que ele alcança, não quando ele usa: isso ele decide.',
         filhos: [
+          motorApi && aviso('Os agentes estão no motor Claude API, que não usa ferramentas. O que você marcar aqui só vale no motor claude -p.'),
           risco,
+          busca.no,
+          semAchado,
           lista,
           nota,
           tentar,
@@ -380,8 +389,8 @@ export const tela = {
         avisos() {
           semUso.textContent = !f.entregas.length ? '' : f.silencioso ? 'Enquanto ele só observa, não entrega nada ao contato.' : f.ferramentas.length ? '' : 'Sem ferramenta escolhida, não há o que entregar.'
           // Enquanto o catálogo não chega não dá para dizer quais leem; se ele falhar, contam todas.
-          const perigosas = catalogo || faltaCatalogo ? emRisco(naTela(), catalogo).length : 0
-          const frase = perigosas ? fraseDoRiscoNoAgente(naTela(), perigosas) : ''
+          const perigosas = catalogo || faltaCatalogo ? emRisco(naTela(), catalogo) : []
+          const frase = perigosas.length ? fraseDoRiscoNoAgente(naTela(), perigosas) : ''
           if (frase === riscoAntes) return
           riscoAntes = frase
           risco.replaceChildren(...(frase ? [avisoDeRisco(frase, el('p', {}, 'Para sair do risco, desmarque as ferramentas ou escolha "Só estes contatos" em "Quem ele atende".'))] : []))
@@ -468,7 +477,7 @@ export const tela = {
         aoTerminar: () => (corpo.inert = salvando || !!pergunta.firstChild),
         aoSalvar: receberComMudancas,
         aoSumir: sumiu,
-        leituras: (a) => emRisco(a, catalogo).length,
+        leituras: (a) => emRisco(a, catalogo),
       })
       trocar(topo, ligador.no, notaAutonomo, ligador.lugar)
       rotular()
@@ -570,10 +579,10 @@ export const tela = {
       const conflito = [...disputados].filter((c) => c in mudou).map((c) => CHAMAR[c])
       const mudouLa = conflito.length ? `Enquanto você editava, isto mudou por outro lugar: ${new Intl.ListFormat('pt-BR').format(conflito)}. Salvar troca pelo que está nesta tela.` : ''
       const depois = { ...agente, ...mudou }
-      const leitura = tipo || aumentaRisco(agente, depois, catalogo) ? emRisco(depois, catalogo).length : 0
-      if (!tipo && !leitura && !mudouLa) return gravar()
-      if (!tipo && !leitura) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
-      perguntar(confirmarExposicao({ tipo, nome: agente.nome, leitura: leitura ? fraseDoRiscoNoAgente(depois, leitura) : '', texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      const leitura = tipo || aumentaRisco(agente, depois, catalogo) ? emRisco(depois, catalogo) : []
+      if (!tipo && !leitura.length && !mudouLa) return gravar()
+      if (!tipo && !leitura.length) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      perguntar(confirmarExposicao({ tipo, nome: agente.nome, leitura: leitura.length ? fraseDoRiscoNoAgente(depois, leitura) : '', texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
     }
 
     async function enviar(caminho, metodo, dados) {
@@ -720,6 +729,7 @@ export const tela = {
       if (pedido !== undefined && !agente)
         return trocar(corpo, vazio({ titulo: 'Este agente não existe mais', texto: 'Ele foi apagado, ou o endereço está errado.', acao: el('a', { className: 'botao principal', href: '#/agentes' }, 'Ver os agentes') }))
       modeloPadrao = ajustes.value?.find((a) => a.chave === 'agentModel')?.valor ?? ''
+      motorApi = ajustes.value?.find((a) => a.chave === 'agentEngine')?.valor === 'api'
       f = paraFormulario(agente)
       const guardado = pegarRascunho()
       if (guardado && agente) disputados = new Set(conflitos(guardado.base, guardado.f, agente))
