@@ -46,26 +46,34 @@ export const tela = {
     const anuncio = el('span', { className: 'so-leitor', role: 'status' })
     const corpo = el('div', { className: 'decisoes', tabIndex: -1, role: 'region', 'aria-label': 'Decisões dos agentes' })
     const pe = el('div')
-    raiz.append(secaoPausas, filtros.no, aviso, anuncio, el('div', {}, novas, corpo, pe))
+    // Até se saber das pausas, só o esqueleto: elas ficam no topo, e empurrariam o que já estivesse na tela.
+    const chegando = esqueleto(4)
+    const tudo = el('div', { hidden: true }, secaoPausas, filtros.no, aviso, el('div', {}, novas, corpo, pe))
+    raiz.classList.add('tela-atividade')
+    raiz.append(chegando, anuncio, tudo)
 
     const fuso = () => atual.fuso
 
     // ---- Pausar e retomar ----
 
     function receberPausas(lista) {
+      vezDasPausas++
       pausas = lista
       semPausas.replaceChildren()
       desenharPausas()
       for (const l of linhas ?? []) nos.get(l.id)?.mostrarPausa()
     }
-    const buscarPausas = () =>
-      api('/api/pausas').then(
-        (lista) => fechada || receberPausas(lista),
+    let vezDasPausas = 0 // a resposta pedida antes de uma mudança mais nova é velha
+    function buscarPausas() {
+      const vez = vezDasPausas
+      return api('/api/pausas').then(
+        (lista) => fechada || vez !== vezDasPausas || receberPausas(lista),
         (e) => {
           if (fechada || pausas) return // a lista que já está na tela continua valendo
           semPausas.replaceChildren(el('p', {}, `Não deu para ver as conversas em pausa. ${fraseDoErro(e)}`), botao('Tentar de novo', buscarPausas, { ocupado: 'Tentando…' }))
         },
       )
+    }
     const emPausa = (enderecos) => pausadaAte(enderecos, pausas ?? [])
 
     /** Põe `conteudo` em `lugar`, no lugar do quadro que estiver aberto; ao fechar, o foco volta a `gatilho`. */
@@ -219,7 +227,7 @@ export const tela = {
       tituloDasPausas.hidden = !todas.length
       secaoPausas.classList.toggle('sem-nenhuma', !todas.length)
       pausarOutra.textContent = todas.length ? 'Pausar outra' : 'Pausar uma conversa'
-      const tinhaFoco = listaDePausas.contains(document.activeElement)
+      const tinhaFoco = listaDePausas.contains(document.activeElement) || document.activeElement === verTodas
       const querem = visiveis.map((p) => {
         if (!nosDasPausas.has(p.chat)) nosDasPausas.set(p.chat, linhaDePausa(p))
         nosDasPausas.get(p.chat).mostrar(p)
@@ -231,11 +239,12 @@ export const tela = {
           nosDasPausas.delete(chat)
         }
       arrumar(listaDePausas, querem)
-      if (tinhaFoco && !listaDePausas.contains(document.activeElement)) pausarOutra.focus() // a linha acabou com o foco nela
       listaDePausas.hidden = !visiveis.length
       verTodas.hidden = todas.length <= aVista
       verTodas.textContent = todasAsPausas ? 'Mostrar menos' : `Ver as ${todas.length} conversas em pausa`
       verTodas.setAttribute('aria-expanded', String(todasAsPausas))
+      // A linha acabou, ou o botão sumiu, com o foco ali.
+      if (tinhaFoco && !listaDePausas.contains(document.activeElement) && (verTodas.hidden || document.activeElement !== verTodas)) pausarOutra.focus()
     }
     function linhaDePausa(p) {
       let desta = p
@@ -378,8 +387,10 @@ export const tela = {
       if (agora === explicado) return
       explicado = agora
       const aVista = todosOsQueEsperam || linhasDeQuem.length <= 4 ? linhasDeQuem : linhasDeQuem.slice(0, 3)
-      const abre = linhasDeQuem.length > 4 && el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': String(todosOsQueEsperam), onclick: () => ((todosOsQueEsperam = !todosOsQueEsperam), explicarFiltro(), aviso.querySelector('button').focus()) }, todosOsQueEsperam ? 'Mostrar menos' : `Ver as ${linhasDeQuem.length} que o agente não tentou responder`)
+      const abre = linhasDeQuem.length > 4 && el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': String(todosOsQueEsperam), onclick: () => ((todosOsQueEsperam = !todosOsQueEsperam), explicarFiltro()) }, todosOsQueEsperam ? 'Mostrar menos' : `Ver as ${linhasDeQuem.length} que o agente não tentou responder`)
+      const tinhaFoco = aviso.contains(document.activeElement)
       aviso.replaceChildren(...[nota && el('p', { className: 'nota' }, nota), aVista.length && lista(...aVista.map(linha)), abre].filter(Boolean))
+      if (tinhaFoco) (abre || filtros.no.querySelector(':checked')).focus()
     }
     function receberEsperam(quem) {
       const antes = outros().length
@@ -399,14 +410,14 @@ export const tela = {
       const esta = geracao
       try {
         const pagina = await buscar()
-        if (abrindo) await Promise.race([pausasPrimeiro, new Promise((r) => setTimeout(r, PAUSAS_MS))])
+        if (abrindo) await pronta
         if (esta !== geracao || fechada) return
         abrindo = false
         esperam = pagina.esperam
         for (const l of cedo) atualizarUltima(l)
         explicarFiltro()
         // Ficou fora por muito tempo: sem linha em comum haveria um buraco no meio, então a lista recomeça.
-        const emenda = linhas?.length && (!pagina.proximo || pagina.linhas.some((l) => nos.has(l.id)))
+        const emenda = linhas?.length && (!pagina.proximo || pagina.linhas.some((l) => linhas.some((x) => x.id === l.id && x.ts === l.ts)))
         if (emenda) {
           receber(pagina.linhas)
           return receberEsperam(esperam)
@@ -642,15 +653,16 @@ export const tela = {
     })
     desenharPausas()
     corpo.append(esqueleto(4))
-    const pausasPrimeiro = buscarPausas()
-    void carregar()
-    // Depois de a casca pôr o foco no título da tela.
-    queueMicrotask(() => {
+    const pronta = Promise.race([buscarPausas(), new Promise((r) => setTimeout(r, PAUSAS_MS))]).then(() => {
+      if (fechada) return
+      chegando.remove()
+      tudo.hidden = false
       filtros.marcar(filtro)
       if (!parametros.get('pausar')) return
       history.replaceState(null, '', enderecoDoFiltro(filtro)) // recarregar a página não reabre o quadro
       escolherContato()
     })
+    void carregar()
 
     return {
       atualizar(novo) {
