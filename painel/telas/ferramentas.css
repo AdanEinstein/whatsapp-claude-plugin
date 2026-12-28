@@ -78,7 +78,7 @@
 .ferramentas-parametro > form { grid-column: 1 / -1; }
 .ferramentas-sobre { display: grid; gap: var(--e1); }
 .ferramentas-acoes { display: grid; justify-items: end; margin-block: -0.6rem; }
-.ferramentas-acoes .botao { min-inline-size: var(--toque); justify-content: end; }
+.ferramentas-painel .ferramentas-acoes .botao { min-inline-size: var(--toque); justify-self: end; justify-content: end; }
 .ferramentas-fixo { display: flex; align-items: start; gap: var(--e2); }
 .ferramentas-fixo .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.15rem; }
 .ferramentas-fixo > span { min-inline-size: 0; }
@@ -100,7 +100,8 @@
   .ferramentas-estado { grid-column: 1; grid-row: 3; }
   .ferramentas-abre > .icone { grid-column: 2; }
   .ferramentas-parametro { grid-template-columns: minmax(0, 1fr); }
-  .ferramentas-acoes { justify-items: start; margin-block: 0; }
+  .ferramentas-acoes { margin-block: 0; }
+  .ferramentas-painel .ferramentas-acoes .botao { justify-self: start; }
 }
 
 /* ---- Servidor novo ---- */
