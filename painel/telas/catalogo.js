@@ -111,7 +111,7 @@ export const tela = {
     const corpo = el('div', {}, esqueleto(4))
     const seletor = el('input', { type: 'file', accept: TIPOS, hidden: true, tabIndex: -1, 'aria-label': 'Arquivo da imagem' })
     const escolherNova = botao('Guardar uma imagem', () => vez() && escolher(novaImagem, resposta), { principal: true })
-    const risco = el('div', { className: 'quadro de-risco' }, el('p', { className: 'risco' }, 'O que está aqui pode ir para qualquer contato que um agente atende, sem a sua aprovação. Não guarde documento nem foto pessoal.'))
+    const risco = el('div', { className: 'quadro de-risco catalogo-risco' }, el('p', { className: 'risco' }, 'O que está aqui pode ir para qualquer contato que um agente atende, sem a sua aprovação. Não guarde documento nem foto pessoal.'))
     raiz.append(risco, topo, lugar, resposta.no, corpo, seletor)
 
     const busca = el('input', { type: 'search', autocomplete: 'off', oninput: filtrar })

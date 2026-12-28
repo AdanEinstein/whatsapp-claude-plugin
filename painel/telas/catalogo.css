@@ -1,3 +1,4 @@
+.catalogo-risco { hyphens: manual; }
 .catalogo-topo { display: grid; justify-items: start; gap: var(--e2); margin-block-start: var(--e5); }
 .catalogo-topo .botao { margin-block-start: var(--e2); }
 .catalogo-aviso { display: flex; gap: var(--e2); }
@@ -53,7 +54,7 @@
 @keyframes catalogo-enviar { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 
 @media (min-width: 40rem) {
-  .catalogo-form { grid-template: auto auto 1fr / 16rem minmax(0, 1fr); column-gap: var(--e5); }
+  .catalogo-form { grid-template: auto auto 1fr / minmax(0, 1fr) minmax(0, 2fr); column-gap: var(--e5); }
   .catalogo-form > * { grid-column: 2; }
   .catalogo-form > h2 { grid-column: 1 / -1; }
   .catalogo-form > .catalogo-form-imagem { grid-column: 1; grid-row: 2 / span 2; }
