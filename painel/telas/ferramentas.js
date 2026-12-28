@@ -351,6 +351,7 @@ export const tela = {
         desenhar()
         const nova = partes.find((p) => p.nome === dado.nome)
         nova?.dizer(() => 'Acrescentado, ainda desligado.')
+        nova?.no.querySelector('[role=switch]').focus({ preventScroll: true }) // o próximo passo é ligar
         nova?.no.scrollIntoView({ block: 'start' })
       }, { principal: true, ocupado: 'Acrescentando…' })
       salvar.type = 'submit'
