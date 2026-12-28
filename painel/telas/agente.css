@@ -1,0 +1,99 @@
+/* Um agente: o formulário em blocos com fios, e a barra de salvar presa embaixo. As folhas de todas as telas valem no
+   painel inteiro: aqui tudo começa por `.tela-agente`, a classe que agente.js põe na raiz. */
+.tela-topo h1 { overflow-wrap: anywhere; }
+.tela-agente .agente-form { display: grid; margin-block-start: var(--e5); }
+.tela-agente .bloco-agente, .tela-agente .bloco-corpo { display: grid; gap: var(--e4); }
+.tela-agente .bloco-agente { min-inline-size: 0; margin: 0; padding: var(--e5) 0; border: 0; border-block-start: 1px solid var(--rule); }
+.tela-agente .agente-form > .bloco-agente:first-child { border: 0; padding-block-start: 0; }
+.tela-agente .bloco-ajuda { margin-block-start: calc(-1 * var(--e2)); }
+.tela-agente .bloco-agente > *, .tela-agente .bloco-agente h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.tela-agente .bloco-corpo > * { min-inline-size: 0; max-inline-size: 44rem; }
+.tela-agente .bloco-avisos { display: grid; gap: var(--e3); }
+.tela-agente .bloco-corpo > :is(.bloco-avisos, .bloco-erro, .nota):empty { display: none; }
+/* O título inteiro abre e fecha; fechado, diz ao lado o que está escolhido, e só avisos e erro continuam à vista. */
+.tela-agente .bloco-abrir { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--e3); inline-size: 100%; min-block-size: var(--toque); margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: start; cursor: pointer; }
+.tela-agente .bloco-abrir .icone { grid-area: 1 / 2 / span 2; rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
+.tela-agente .bloco-agente:not(.fechado) .bloco-abrir .icone { rotate: -90deg; }
+.tela-agente .bloco-valor { display: none; font: 400 var(--t-nota)/1.4 var(--text); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
+.tela-agente .fechado .bloco-valor { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tela-agente .fechado { gap: var(--e3); padding-block: var(--e3); }
+.tela-agente .fechado .bloco-ajuda, .tela-agente .fechado .bloco-corpo > :not(.bloco-avisos, .bloco-erro) { display: none; }
+.tela-agente .fechado .bloco-corpo:not(:has(> :is(.bloco-avisos, .bloco-erro):not(:empty, [hidden]))) { display: none; }
+@media (hover: hover) { .tela-agente .bloco-abrir:hover .icone { color: var(--ink); } }
+/* Erro impede salvar: ganha fundo. Aviso é só para saber. */
+.tela-agente .agente-form .campo-erro:not(:empty), .tela-agente .bloco-erro { padding: var(--e2) var(--e3); border-radius: 3px; background: var(--rail); }
+
+.tela-agente .campo textarea { display: block; min-block-size: 9rem; max-block-size: min(20rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
+.tela-agente .contador { max-inline-size: none; margin-block-start: var(--e1); text-align: end; font-variant-numeric: tabular-nums; }
+
+.tela-agente .opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
+/* Marcado é tinta, como a chave: o âmbar é só do botão de salvar. */
+.tela-agente .opcao input { appearance: none; display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
+.tela-agente .opcao input[type="radio"] { border-radius: 50%; }
+.tela-agente .opcao input:checked { border-color: var(--ink); background: var(--ink); }
+.tela-agente .opcao input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-start: -0.2rem; border: solid var(--rail); border-width: 0 3px 3px 0; rotate: 45deg; }
+.tela-agente .opcao input[type="radio"]:checked::before { inline-size: 0.625rem; block-size: 0.625rem; margin: 0; border: 0; border-radius: 50%; background: var(--rail); rotate: none; }
+.tela-agente .opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.tela-agente .opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
+.tela-agente .bloco-corpo > .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
+
+/* Com uma pergunta aberta embaixo, o formulário espera. */
+.tela-agente:has(.barra-salvar .confirmacao) :is(.agente-form, .chave) { opacity: 0.55; }
+.tela-agente .faixa-de-horas { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e4); padding-inline-start: calc(1.5rem + var(--e3)); }
+.tela-agente .faixa-de-horas select { min-block-size: 3rem; margin-inline-start: var(--e1); padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
+
+.tela-agente .seletor { display: grid; gap: var(--e3); padding-inline-start: calc(1.5rem + var(--e3)); }
+.tela-agente .seletor .lista { margin-block-start: var(--e2); }
+.tela-agente .recolhe { display: flex; align-items: center; justify-content: space-between; min-block-size: var(--toque); cursor: pointer; list-style: none; }
+.tela-agente .recolhe::-webkit-details-marker { display: none; }
+.tela-agente .escolhidos li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; min-block-size: 3.5rem; padding-block: var(--e1); }
+.tela-agente .quem { min-inline-size: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.tela-agente .quem .linha-texto { display: block; }
+.tela-agente .escolhidos .botao { min-inline-size: var(--toque); }
+.tela-agente .achado { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; inline-size: 100%; min-block-size: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+.tela-agente button.achado { cursor: pointer; }
+.tela-agente .achado-acao { font-size: var(--t-nota); color: var(--ink-2); }
+.tela-agente button.achado .achado-acao { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (hover: hover) { .tela-agente button.achado:hover { background: var(--teal-deep); } }
+
+.tela-agente summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
+.tela-agente details[open] > summary .icone { rotate: -90deg; }
+.tela-agente .so-leitura h3 { margin: 0 0 var(--e1); font: 400 var(--t-texto)/1.5 var(--text); }
+.tela-agente .so-leitura > :not(h3) { color: var(--ink-2); overflow-wrap: anywhere; }
+.tela-agente .bloco-corpo > .botao.discreto { justify-self: start; }
+.tela-agente .bloco-avisos > .botao.discreto { justify-self: start; margin-block: calc(-1 * var(--e3)); margin-inline-start: 1.75rem; min-block-size: var(--toque); }
+.tela-agente .agente-lugar:has(> .recado:not(:empty)) { margin-block-start: var(--e4); }
+.tela-agente .simples { padding-inline-start: 1.2em; }
+
+/* A barra fica à vista enquanto o formulário rola, por cima da navegação do celular. */
+.tela-agente .barra-salvar { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--margem)); margin-block-end: calc(-1 * var(--e6)); padding: var(--e3) var(--margem); padding-block-end: max(var(--e3), env(safe-area-inset-bottom)); background: var(--rail); }
+body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: calc(3.5rem + env(safe-area-inset-bottom)); padding-block-end: var(--e3); }
+.tela-agente .barra-acoes { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); }
+.tela-agente .barra-acoes > div { min-inline-size: 0; overflow-wrap: anywhere; }
+.tela-agente .barra-acoes > .botao { flex: none; }
+.tela-agente .barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
+.tela-agente .barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }
+.tela-agente .barra-salvar .quadro { max-block-size: 70dvh; margin: 0; padding: var(--e2) 0; overflow-y: auto; }
+.tela-agente .barra-salvar .de-risco { padding: var(--e4); }
+html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
+/* Com largura, o assunto fica à esquerda e o que se mexe à direita. */
+@media (min-width: 72rem) {
+  .tela-agente .bloco-agente { grid-template: auto auto 1fr / 15rem minmax(0, 1fr); column-gap: var(--e7); }
+  .tela-agente .bloco-corpo { grid-area: 1 / 2 / -1 / 3; }
+  /* Fechado, o valor vai para a coluna do que se mexe. */
+  .tela-agente .bloco-agente.fechado { grid-template-rows: auto; row-gap: 0; }
+  .tela-agente .fechado > h2 { grid-column: 1 / -1; }
+  .tela-agente .fechado .bloco-abrir { grid-template-columns: 15rem minmax(0, 1fr) auto; column-gap: var(--e7); }
+  .tela-agente .fechado .bloco-abrir .icone { grid-area: 1 / 3; }
+  .tela-agente .fechado .bloco-corpo { grid-area: 2 / 2; margin-block-start: var(--e2); }
+}
+@media (min-width: 56rem) {
+  .tela-agente .barra-salvar { margin-block-end: calc(-1 * var(--e7)); }
+  body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: 0; }
+  .tela-agente .campo textarea { max-block-size: min(32rem, 60dvh); }
+}
+@media (forced-colors: active) {
+  .tela-agente .opcao input:checked { border-width: 4px; }
+  .tela-agente .opcao input:checked::before { background: Highlight; forced-color-adjust: none; }
+}
+@media (prefers-reduced-motion: reduce) { .tela-agente :is(summary, .bloco-abrir) .icone { transition: none; } }
