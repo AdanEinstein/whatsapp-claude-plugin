@@ -152,7 +152,7 @@ export function pergunta(ajuste, valor) {
   const nome = `“${ajuste.rotulo}”`
   if (Array.isArray(novo)) return { titulo: novo.length ? 'Mudar a lista?' : 'Deixar a lista vazia?', confirmar: novo.length ? 'Mudar' : 'Esvaziar' }
   if (typeof novo === 'boolean') return { titulo: `${novo ? 'Ligar' : 'Desligar'} ${nome}?`, confirmar: novo ? 'Ligar' : 'Desligar' }
-  if (typeof novo === 'number') return { titulo: `Mudar de ${mostrarValor(ajuste)} para ${mostrarValor(ajuste, novo)}?`, confirmar: 'Mudar' }
+  if (typeof novo === 'number') return { titulo: `Mudar ${nome} de ${mostrarValor(ajuste)} para ${mostrarValor(ajuste, novo)}?`, confirmar: 'Mudar' }
   // Texto livre (um endereço) vai no corpo: o título é em caixa alta, e nele as letras mudariam.
   return { titulo: `Mudar ${nome}?`, confirmar: 'Mudar', texto: `De ${mostrarValor(ajuste)} para ${mostrarValor(ajuste, novo)}.` }
 }

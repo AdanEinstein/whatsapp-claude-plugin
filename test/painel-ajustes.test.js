@@ -108,8 +108,8 @@ test('ajustes: número estragado é recusado aqui, porque viraria null, que é "
 })
 
 test('ajustes: a pergunta diz o que muda, com o padrão no lugar de null, e não fala de risco', () => {
-  assert.equal(pergunta(dia, 500).titulo, 'Mudar de 60 para 500?')
-  assert.equal(pergunta(dia, null).titulo, 'Mudar de 60 para 200?')
+  assert.equal(pergunta(dia, 500).titulo, 'Mudar “Respostas por dia” de 60 para 500?')
+  assert.equal(pergunta(dia, null).titulo, 'Mudar “Respostas por dia” de 60 para 200?')
   assert.equal(pergunta({ rotulo: 'X', valor: ['1'], padrao: [] }, []).titulo, 'Deixar a lista vazia?')
   assert.deepEqual(pergunta({ rotulo: 'Modo', valor: false, padrao: false }, true), { titulo: 'Ligar “Modo”?', confirmar: 'Ligar' })
   assert.equal(pergunta({ chave: 'painelUrl', rotulo: 'Endereço', valor: '', padrao: '' }, 'x.y').texto, 'De nenhum para x.y.')

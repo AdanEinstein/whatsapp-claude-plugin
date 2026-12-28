@@ -40,6 +40,8 @@
   .ajustes .ajuste .ajuste-texto { grid-column: 1; align-content: start; }
 }
 
+.ajustes .falta-confirmar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e4); margin-block-start: var(--e3); }
+
 /* ---- Listas com um botão por linha ---- */
 
 .ajustes .grupo > * + *, .ajustes .procura > * + * { margin-block-start: var(--e5); }

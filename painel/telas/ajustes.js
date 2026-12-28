@@ -15,6 +15,9 @@ const OUTRAS = {
   catalogo: ['Catálogo de imagens', 'As imagens que os agentes podem enviar.'],
 }
 
+/** Pela fila, como os ajustes: uma leitura que cruzou com a gravação traria o nome antigo. */
+const lerAssistente = () => fila.ler(() => api('/api/assistente'))
+
 /** A última lista recebida: trocar de grupo não espera o servidor. Não tem segredo nenhum: ele não os manda. */
 let guardados
 
@@ -96,7 +99,7 @@ function inicio(corpo, { estado, tarefas }) {
   corpo.append(primeiro, ...secoes)
   return {
     async carregar() {
-      assistente = await api('/api/assistente').catch(() => undefined)
+      assistente = await lerAssistente().catch(() => undefined)
     },
     desenhado: () => true, // sem a resposta do servidor, a lista continua servindo
     receber(ajustes) {
@@ -128,7 +131,7 @@ function grupo(id, corpo, { estado, sair }) {
   const eu = {
     desenhado: () => !!pecas,
     async carregar() {
-      if (id === 'assistente') assistente = comoAjuste(await api('/api/assistente'))
+      if (id === 'assistente') assistente = comoAjuste(await lerAssistente())
     },
     receber(ajustes) {
       const meus = ajustesDe(id, ajustes)
@@ -157,7 +160,7 @@ function grupo(id, corpo, { estado, sair }) {
   /** A palavra que chama é o nome padrão do assistente: mudou uma, o outro pode ter mudado. */
   function depoisDaPalavra(lista) {
     eu.aoSalvar(lista)
-    api('/api/assistente').then((a) => pecas.get('assistente').receber((assistente = comoAjuste(a))), () => {})
+    lerAssistente().then((a) => pecas.get('assistente').receber((assistente = comoAjuste(a))), () => {})
   }
   async function gravarNome(nome) {
     const pedido = nome ?? ''

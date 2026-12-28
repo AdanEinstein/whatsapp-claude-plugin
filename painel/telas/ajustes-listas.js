@@ -2,7 +2,7 @@
 import { api, ErroDaApi } from '../api.js'
 import { botao, campo, el, esqueleto, falha, fraseDoErro, lista, recado, trocar, vazio } from '../componentes.js'
 import { plural, quando } from '../lib.js'
-import { fila, gravarLista, lugarDaPergunta } from './ajustes-campos.js'
+import { estaAqui, fila, gravarLista, lugarDaPergunta } from './ajustes-campos.js'
 import { descreverGrupo, lerNumero, mesmoNumero, nomeDoAparelho, nomeDoNumero, numeroDoContato } from './ajustes-lib.js'
 
 /** Linha com um botão no fim. O botão diz a mesma palavra em todas: `sobre` completa para o leitor de tela. */
@@ -48,16 +48,22 @@ function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
     } catch (e) {
       c.erro(fraseDoErro(e))
     }
-    c.controle.focus()
+    if (estaAqui(no)) c.controle.focus()
   }
   return {
     no,
-    limpar() {
-      c.controle.value = ''
-      c.erro('')
-      resultado.replaceChildren()
+    /** Chame no começo da ação; a função devolvida, no fim: limpa a busca, se o dono já não começou outra. */
+    marcar() {
+      const texto = c.controle.value
+      return () => {
+        if (c.controle.value !== texto) return
+        c.controle.value = ''
+        c.erro('')
+        resultado.replaceChildren()
+        contagem.textContent = ''
+        if (estaAqui(no)) c.controle.focus()
+      }
     },
-    focar: () => c.controle.focus(),
   }
 }
 
@@ -113,7 +119,7 @@ function destinatario(n, mudar) {
   const nome = () => nomes.get(n) || numero
   const ir = async (paraDentro) => {
     // Só leva o foco de quem ainda está nesta linha: o outro botão tomou o lugar do que foi tocado.
-    if ((await mudar(paraDentro, li)) && (document.activeElement === document.body || li.contains(document.activeElement))) (paraDentro ? tirar : desfazer).focus()
+    if ((await mudar(paraDentro, li)) && estaAqui(li)) (paraDentro ? tirar : desfazer).focus()
   }
   const tirar = botao('Tirar', () => ir(false), { discreto: true })
   const desfazer = botao('Desfazer', () => ir(true))
@@ -195,15 +201,15 @@ export function destinatarios(ajuste, { aoSalvar }) {
     tem: (n) => atual.valor.some((v) => mesmoNumero(v, n)),
     async aoEscolher(numero, nome) {
       const primeiro = !atual.valor.length
+      const terminar = busca.marcar()
       if (!(await por(numero, nome, daBusca))) return
-      busca.limpar()
-      busca.focar()
+      terminar()
       resposta.certo(`Salvo. O Claude já pode enviar a ${nome}, com a sua aprovação.${primeiro ? ' Os agentes agora só respondem a quem está na lista.' : ''}`)
     },
     async aoTirar(numero, nome) {
+      const terminar = busca.marcar()
       if (!(await mudar((tinha) => tinha.filter((v) => !mesmoNumero(v, numero)), daBusca))) return
-      busca.limpar()
-      busca.focar()
+      terminar()
       resposta.certo(`Salvo. ${nome} saiu da lista. Para desfazer, use o botão ao lado do nome, na lista.`)
     },
   })
@@ -329,9 +335,9 @@ export function destinos(ajuste, { conta, aoSalvar }) {
       return [
         el('p', { className: 'nota' }, 'Qualquer pessoa pode criar um grupo com o mesmo nome e pôr você nele. Confira os detalhes.'),
         lista(...grupos.map((g) => item(g.nome, `${descreverGrupo(g)}${tem(g.jid) ? '. Já está liberado' : ''}.`, tem(g.jid) ? undefined : comLugar('Liberar', async (li) => {
+          const terminar = grupo.marcar()
           if (!(await liberar({ destino: g.jid, nome: `“${g.nome}”`, onde: 'nesse grupo', detalhe: `Grupo com ${descreverGrupo(g)}. `, perto: li, sob: grupo.no }))) return
-          grupo.limpar()
-          grupo.focar()
+          terminar()
         }), `${g.nome}, ${descreverGrupo(g)}`))),
         grupos.length >= 8 && el('p', { className: 'nota' }, 'Só os 8 primeiros aparecem. Se o seu não está aqui, escreva o nome completo.'),
       ].filter(Boolean)
@@ -342,15 +348,14 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     aoComecar,
     tem,
     async aoEscolher(n, nome, li) {
+      const terminar = numero.marcar()
       await aoComecar(li)
       const valeu = await agir(async () => {
         const feito = await mudarLista((tinha) => [...tinha.filter((v) => !mesmoNumero(v, n)), n], { titulo: `Liberar ${nome}?`, confirmar: 'Liberar', texto: `${nomeDoNumero(n)}. Aqui não há mensagem de teste: confira o número.` })
         levar(numero.no)
         return feito && `Salvo. ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`
       })
-      if (!valeu) return
-      numero.limpar()
-      numero.focar()
+      if (valeu) terminar()
     },
   })
 

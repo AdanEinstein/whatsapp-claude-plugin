@@ -12,7 +12,7 @@ const gravarAjustes = (caminho, opcoes) => fila.gravar(() => api(caminho, opcoes
 export const lerAjustes = () => fila.ler(() => api('/api/ajustes'))
 
 /** O dono ainda está aqui? Quem já passou para outro campo não perde o foco quando uma resposta chega. */
-const estaAqui = (no) => document.activeElement === document.body || !!no?.contains(document.activeElement)
+export const estaAqui = (no) => document.activeElement === document.body || !!no?.contains(document.activeElement)
 
 /**
  * Lugar da pergunta de uma trava. `perguntar({ titulo, confirmar, texto, onde }, frase, repetir)` devolve o que `repetir()`
@@ -35,10 +35,12 @@ export function lugarDaPergunta(aoMudar = () => {}) {
       await cancelar()
       onde?.append(no)
       const quem = document.activeElement
+      let aviso
       return new Promise((pronto, falhou) => {
         const fechar = () => {
           const tinhaFoco = estaAqui(no)
           no.replaceChildren()
+          aviso?.remove()
           desistir = undefined
           aoMudar(false)
           if (tinhaFoco && quem.isConnected) quem.focus()
@@ -65,9 +67,15 @@ export function lugarDaPergunta(aoMudar = () => {}) {
         }
         no.replaceChildren(quadro)
         aoMudar(true)
-        if (!estaAqui(no.closest('.ajuste, .grupo'))) return
-        focar(quadro)
-        quadro.scrollIntoView({ block: 'nearest' })
+        const ver = () => {
+          focar(quadro)
+          quadro.scrollIntoView({ block: 'nearest' })
+        }
+        if (estaAqui(no.closest('.ajuste, .grupo'))) return ver()
+        // O dono já foi para outro campo: a pergunta não o tira de lá, mas ele precisa saber que falta responder.
+        aviso = el('div', { className: 'falta-confirmar', role: 'status' })
+        document.activeElement.closest('.ajuste, .grupo')?.append(aviso)
+        setTimeout(() => aviso.append(el('p', {}, `Falta confirmar: ${titulo}`), botao('Ver a pergunta', ver)), 50) // região viva que nasce com texto não é lida
       })
     },
   }
@@ -81,7 +89,9 @@ async function conferir(erro, antes, valor) {
   if (!agora) throw erro
   const vazio = valor === null || valor === ''
   if (agora.segredo && !vazio && antes.definido) throw new ErroDaApi(0, 'A resposta se perdeu, e não dá para saber se a chave trocou. Salve de novo.')
-  const valeu = agora.segredo ? agora.definido === !vazio : vazio ? agora.origem === 'padrao' : JSON.stringify(agora.valor) === JSON.stringify(valor)
+  // O servidor guarda só a origem do endereço: a barra do fim e as maiúsculas somem.
+  const igual = (v) => JSON.stringify(agora.chave === 'painelUrl' ? URL.parse(v)?.origin : v)
+  const valeu = agora.segredo ? agora.definido === !vazio : vazio ? agora.origem === 'padrao' : igual(agora.valor) === igual(valor)
   if (!valeu) throw erro
   return ajustes
 }
@@ -180,8 +190,9 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
   }
 
   const voltar = botao('Voltar ao padrão', async () => {
+    const escrevendo = !lugar.aberta() && peca.controle.value // com a pergunta aberta, o valor é o dela, e ela acaba aqui
     peca.mostrar(true) // o que estava sendo escrito não é o que a pergunta vai citar
-    await mudar(null)
+    if (!(await mudar(null)) && escrevendo !== false) peca.repor?.(escrevendo)
     focarEm(peca.controle)
   }, { discreto: true })
   const dona = origem(voltar)
@@ -348,6 +359,12 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
         }
         conferirMudou()
       },
+      /** Desistiu de voltar ao padrão: o que estava sendo escrito continua ali. */
+      repor(valor) {
+        controle.value = valor
+        conferirMudou()
+        guardar()
+      },
       retomar() {
         if (!rascunhos.has(ajuste.chave)) return
         controle.value = rascunhos.get(ajuste.chave)
@@ -380,6 +397,7 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
       trocar.focus()
     })
     const trocar = el('button', { type: 'button', className: 'botao', async onclick() {
+      if (trocar.getAttribute('aria-disabled')) return
       await lugar.cancelar()
       eu.limpar()
       abrir(true)
@@ -403,8 +421,7 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
       ocupar(sim) {
         controle.readOnly = sim
         // Depois que a chave saiu, não há mais o que cancelar.
-        if (sim) desistir.setAttribute('aria-disabled', 'true')
-        else desistir.removeAttribute('aria-disabled')
+        for (const b of [desistir, trocar]) sim ? b.setAttribute('aria-disabled', 'true') : b.removeAttribute('aria-disabled')
       },
       mostrar(forcar) {
         trocar.textContent = atual.definido ? 'Trocar' : 'Definir'
