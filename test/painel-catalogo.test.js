@@ -45,10 +45,10 @@ test('arquivo: o tipo sai do conteúdo e o tamanho tem o teto do servidor', () =
   for (const bytes of [png, jpeg, webp, texto, Buffer.from('RIFF0000WAVE'), Buffer.alloc(3)]) assert.equal(tipoDaImagem(bytes) || undefined, imageMime(bytes))
   assert.equal(MAX_BYTES, MAX_IMAGE_BYTES)
   assert.equal(erroDoArquivo(MAX_BYTES, png), '')
-  assert.match(erroDoArquivo(MAX_BYTES + 1, png), /5,1 MB.*5 MB/)
+  assert.match(erroDoArquivo(MAX_BYTES + 1, png), /5,1\sMB.*5\sMB/)
   assert.match(erroDoArquivo(100, texto), /JPEG, PNG ou WebP/)
   assert.match(erroDoArquivo(0, new Uint8Array()), /vazio/)
-  assert.deepEqual([1, 1024, 860_000, 3_300_000].map(tamanho), ['1 KB', '1 KB', '840 KB', '3,2 MB'])
+  assert.deepEqual([1, 1024, 860_000, 3_300_000].map((n) => tamanho(n).replace('\u00a0', ' ')), ['1 KB', '1 KB', '840 KB', '3,2 MB'])
 })
 
 test('quem usa: nenhum, um e vários agentes; o silencioso não envia nada', () => {

@@ -42,9 +42,9 @@ export function erroDaDescricao(descricao) {
   return descricao.length > MAX_DESCRICAO ? `A descrição tem ${descricao.length} caracteres, e o limite é ${MAX_DESCRICAO}. Encurte.` : ''
 }
 
-/** "3,2 MB", "840 KB". Arredonda para cima: 5 MB e um pouco não pode aparecer como "5 MB". */
+/** "3,2 MB", "840 KB". Arredonda para cima: 5 MB e um pouco não pode aparecer como "5 MB". O espaço não quebra a linha. */
 export const tamanho = (bytes) =>
-  bytes < 1024 * 1024 ? `${Math.max(1, Math.ceil(bytes / 1024))} KB` : `${(Math.ceil((bytes / 1024 / 1024) * 10) / 10).toLocaleString('pt-BR')} MB`
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.ceil(bytes / 1024))}\u00a0KB` : `${(Math.ceil((bytes / 1024 / 1024) * 10) / 10).toLocaleString('pt-BR')}\u00a0MB`
 
 /** O tipo pelo conteúdo, como o servidor confere: a extensão não conta. */
 export function tipoDaImagem(bytes) {
@@ -59,7 +59,7 @@ export function tipoDaImagem(bytes) {
 export function erroDoArquivo(bytes, inicio) {
   if (!bytes) return 'Este arquivo está vazio. Escolha outro.'
   if (!tipoDaImagem(inicio)) return 'Este arquivo não é uma imagem JPEG, PNG ou WebP. Escolha outro ou salve a imagem em um desses formatos.'
-  if (bytes > MAX_BYTES) return `Esta imagem tem ${tamanho(bytes)} e o limite é 5 MB. Uma captura de tela dela costuma caber.`
+  if (bytes > MAX_BYTES) return `Esta imagem tem ${tamanho(bytes)} e o limite é 5\u00a0MB. Uma captura de tela dela costuma caber.`
   return ''
 }
 

@@ -45,6 +45,9 @@
 .catalogo-form textarea { resize: vertical; }
 .catalogo-form .catalogo-conta { font-variant-numeric: tabular-nums; }
 .catalogo-form .acoes { margin: 0; }
+/* Região vazia fica na página, para ser lida quando encher, mas fora da grade: vazia ela somaria um vão. */
+.catalogo-form .campo-erro:empty, .catalogo-outra:empty { position: absolute; }
+.catalogo-form-fim > .nota { margin-block-end: var(--e4); }
 .catalogo-form-fim > :is(.recado, .catalogo-andamento):not(:empty) { margin-block: 0 var(--e4); }
 .catalogo-outra:not(:empty) { margin-block-start: var(--e1); }
 .catalogo-form .recado[data-tom="erro"] { background: var(--teal-deep); }

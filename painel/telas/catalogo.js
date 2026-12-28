@@ -81,7 +81,7 @@ async function abrirArquivo(arquivo) {
   }
 }
 
-/** A imagem nova que ficou pela metade ao sair da tela: volta na próxima visita, até recarregar a página. */
+/** O formulário que ficou pela metade ao sair da tela: volta na próxima visita, até recarregar a página. */
 let rascunho
 
 /** O nome como está escrito, dentro de um título em caixa alta. */
@@ -147,9 +147,10 @@ export const tela = {
         teto = ajustes?.find((a) => a.chave === 'maxImages')?.valor
         desenhar()
         if (rascunho) {
-          const { arquivo, ...textos } = rascunho
+          const { editando, arquivo, ...textos } = rascunho
           rascunho = undefined
-          novaImagem(arquivo, textos)
+          if (!editando) novaImagem(arquivo, textos)
+          else if (linhas.has(editando)) abrirEdicao(linhas.get(editando), { arquivo, textos })
         }
       } catch (e) {
         if (!fechada && !imagens) trocar(corpo, falha(e, carregar))
@@ -344,10 +345,10 @@ export const tela = {
     // ---- Formulário: o mesmo para imagem nova e para editar ----
 
     /**
-     * `linha`: a que está sendo editada; sem ela, imagem nova. `arquivo`: o escolhido. `textos`: o que já foi escrito.
+     * `linha`: a que está sendo editada; sem ela, imagem nova. `arquivo`: o escolhido. `textos`: o que já foi escrito. `aviso`: frase acima dos botões.
      * `gravar({ nome, descricao, arquivo })` lança o que deu errado. `trocarNaOutra`: o que fazer com nome repetido.
      */
-    function formulario({ linha, arquivo, textos = {}, gravar, trocarNaOutra, aoFechar }) {
+    function formulario({ linha, arquivo, textos = {}, aviso, gravar, trocarNaOutra, aoFechar }) {
       const antiga = linha?.imagem
       const erros = recado()
       const andamento = el('p', { className: 'catalogo-andamento', role: 'status' })
@@ -369,7 +370,7 @@ export const tela = {
 
       const nome = !linha && campo({
         rotulo: 'Nome',
-        ajuda: 'Escreva normalmente: “Cardápio almoço” vira cardapio-almoco.',
+        ajuda: 'É como o agente chama a imagem. Escreva normalmente: “Cardápio almoço” vira cardapio-almoco.',
         controle: el('input', { type: 'text', value: textos.nome ?? sugerirNome(arquivo.nome), autocomplete: 'off', autocapitalize: 'none', spellcheck: false, required: true }),
       })
       const descricao = campo({
@@ -431,7 +432,7 @@ export const tela = {
         try {
           await gravar({ nome: nome ? nome.controle.value : antiga.nome, descricao: texto, arquivo })
         } catch (e) {
-          if (fechada) rascunho = linha ? rascunho : comoRascunho() // saiu da tela no meio do envio, e ele falhou
+          if (fechada) rascunho = comoRascunho() // saiu da tela no meio do envio, e ele falhou
           else if (nome && e.noNome) {
             errarNome(e.message)
             nome.controle.focus()
@@ -445,16 +446,16 @@ export const tela = {
         }
       }
 
-      const titulo = el('h2', { tabIndex: -1 }, linha ? ['Editar ', comoEscrito(antiga.nome)] : 'Guardar no catálogo')
+      const titulo = el('h2', { tabIndex: -1 }, linha ? ['Editar ', comoEscrito(antiga.nome)] : 'Nova imagem')
       const no = el(
         'form',
         { className: 'quadro catalogo-form', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudou() && aoFechar() },
         titulo,
         el('div', { className: 'catalogo-form-imagem' }, previa, el('div', { className: 'catalogo-form-troca' }, outra, peso)),
         el('div', { className: 'catalogo-form-campos' }, nome && nome.no, descricao.no),
-        el('div', { className: 'catalogo-form-fim' }, erros.no, andamento, el('div', { className: 'acoes' }, salvar, cancelar)),
+        el('div', { className: 'catalogo-form-fim' }, aviso && el('p', { className: 'nota' }, aviso), erros.no, andamento, el('div', { className: 'acoes' }, salvar, cancelar)),
       )
-      const comoRascunho = () => ({ arquivo, nome: nome.controle.value, descricao: descricao.controle.value })
+      const comoRascunho = () => ({ editando: antiga?.nome, arquivo, nome: nome ? nome.controle.value : undefined, descricao: descricao.controle.value })
       return {
         no,
         linha,
@@ -467,7 +468,7 @@ export const tela = {
           salvar.scrollIntoView({ block: 'center' }) // a recusa e a saída estão ali
           return false
         },
-        rascunho: () => (linha || enviando ? undefined : comoRascunho()),
+        rascunho: () => (enviando || !mudou() ? undefined : comoRascunho()),
       }
     }
 
@@ -514,14 +515,16 @@ export const tela = {
           fecharNova()
           // A lista é por nome: a imagem nova pode ter entrado longe daqui.
           const nova = linhas.get(nome)
-          dizer(nova.recado, `Salvo no catálogo${uso?.alguem === false ? ', mas nenhum agente está enviando imagens' : ''}.`)
+          dizer(nova.recado, `Salvo. A imagem está no catálogo${uso?.alguem === false ? ', mas nenhum agente está enviando imagens' : ''}.`)
           nova.editar.focus({ preventScroll: true })
           nova.no.scrollIntoView({ block: 'center' })
         },
         trocarNaOutra(outra, novo, descricao) {
           busca.value = ''
           fecharNova()
-          abrirEdicao(linhas.get(outra), { arquivo: novo, textos: descricao.trim() ? { descricao } : {} })
+          const linha = linhas.get(outra)
+          const aviso = `Ao salvar, esta imagem entra no lugar da que está lá, e não dá para desfazer.${descricao.trim() ? ` A descrição de hoje também sai: “${linha.imagem.descricao}”` : ''}`
+          abrirEdicao(linha, { arquivo: novo, textos: descricao.trim() ? { descricao } : {}, aviso })
         },
         aoFechar: fecharNova,
       })
