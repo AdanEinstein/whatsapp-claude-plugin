@@ -188,21 +188,6 @@ export function fazerFila() {
   }
 }
 
-/**
- * Muda ajustes. Sem confirmação primeiro; se o servidor responde 409 (afrouxa uma trava), chama
- * `perguntar(frase, repetir)`: `repetir()` manda o mesmo corpo confirmado. Devolve o que `perguntar` devolver, ou a
- * lista de ajustes. `chamar` é a `api` de api.js.
- */
-export async function mudarAjustes(chamar, corpo, perguntar) {
-  const pedir = (busca = '') => chamar(`/api/ajustes${busca}`, { metodo: 'PATCH', corpo })
-  try {
-    return await pedir()
-  } catch (e) {
-    if (e?.status !== 409) throw e
-    return perguntar(e.message, () => pedir('?confirma=1'))
-  }
-}
-
 // ---- Números, grupos e aparelhos ----
 
 /** O endereço de um número, sem o aparelho, como o servidor o compara: "+55 11 90000-0001" e "5511900000001" são o mesmo. */

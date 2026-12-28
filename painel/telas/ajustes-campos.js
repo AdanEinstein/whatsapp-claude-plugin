@@ -1,9 +1,9 @@
 // Um desenhador por tipo de ajuste: texto, número, escolha, liga e desliga, segredo e só leitura.
 // Cada um salva sozinho. `desenharAjuste` devolve `{ no, receber(ajuste) }`; `receber` traz o valor que mudou por
 // outro lugar, sem passar por cima do que o dono está escrevendo.
-import { api, ErroDaApi } from '../api.js'
+import { api, ErroDaApi, mudarAjustes } from '../api.js'
 import { botao, campo, chave, confirmacao, el, focar, fraseDoErro, recado } from '../componentes.js'
-import { EFEITO, fazerFila, lerCampo, mostrarValor, mudarAjustes, OPCOES, pergunta, SUGESTOES, textoDaOrigem } from './ajustes-lib.js'
+import { EFEITO, fazerFila, lerCampo, mostrarValor, OPCOES, pergunta, SUGESTOES, textoDaOrigem } from './ajustes-lib.js'
 
 // Toda gravação da tela passa por aqui, uma de cada vez: duas ao mesmo tempo chegariam trocadas ou uma desfaria a outra.
 export const fila = fazerFila()

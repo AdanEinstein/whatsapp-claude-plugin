@@ -1,6 +1,6 @@
 // Voz: qual voz os agentes usam nas respostas em áudio, como ela soa e por que não saiu.
 // Nos textos, "servidor de voz" é o programa que grava a fala (o VoiceStudio); "servidor" sozinho é o deste painel.
-import { api } from '../api.js'
+import { api, mudarAjustes } from '../api.js'
 import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, icone, opcao, recado, trocar } from '../componentes.js'
 import { quando } from '../lib.js'
 import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, pedeArquivo, perderiaArquivo, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
@@ -549,21 +549,33 @@ export const tela = {
         endereco.controle.focus()
       }
 
-      async function gravar(mudancas, confirmado = false) {
+      async function gravar(mudancas) {
         try {
-          guardarAjustes(await api(`/api/ajustes${confirmado ? '?confirma=1' : ''}`, { metodo: 'PATCH', corpo: mudancas }))
+          // Se afrouxa uma trava, o servidor pergunta: `perguntar` abre a pergunta, e quem conclui é a confirmação.
+          const lista = await mudarAjustes(api, mudancas, perguntar)
+          if (lista) await concluir(lista)
         } catch (e) {
-          // 409: a mudança afrouxa uma trava, e a frase do servidor diz o que fica exposto.
-          if (e.status === 409 && !confirmado) return perguntar(e.message, () => gravar(mudancas, true))
-          if (confirmado) voltarAosCampos()
-          return respostaDoServidor.erro(frase(e))
+          respostaDoServidor.erro(frase(e))
         }
+      }
+      async function concluir(lista) {
+        guardarAjustes(lista)
         if (fechada) return
         sair()
         respostaDoServidor.certo('Salvo. Já está valendo.')
         await olhar()
       }
-      function perguntar(risco, aoConfirmar) {
+      function perguntar(risco, repetir) {
+        const aoConfirmar = async () => {
+          let lista
+          try {
+            lista = await repetir()
+          } catch (e) {
+            voltarAosCampos()
+            return respostaDoServidor.erro(frase(e))
+          }
+          await concluir(lista)
+        }
         const pergunta = confirmacao({ titulo: 'Trocar o servidor de voz?', texto: risco, confirmar: 'Trocar servidor', ocupado: 'Trocando…', aoConfirmar, aoCancelar: voltarAosCampos })
         acoes.hidden = true
         travar(true)

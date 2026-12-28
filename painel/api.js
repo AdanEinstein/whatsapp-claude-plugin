@@ -39,3 +39,19 @@ export async function api(caminho, { metodo, corpo, como = 'json', prazoMs = 30_
   // Erro sem frase do servidor vem de quem está no caminho (túnel, proxy): o servidor não respondeu.
   throw new ErroDaApi(resposta.status, typeof erro === 'string' && erro ? erro : SEM_CONTATO)
 }
+
+/**
+ * Muda ajustes: todo `PATCH /api/ajustes` do painel passa por aqui, para nenhuma trava se afrouxar sem o dono ler o risco.
+ * Vai primeiro sem confirmação; se o servidor responde 409 (afrouxa uma trava), chama `perguntar(frase, repetir)`:
+ * `repetir()` manda o mesmo corpo confirmado. Devolve o que `perguntar` devolver, ou a lista de ajustes. `chamar`: `api`,
+ * ou quem a chama em fila.
+ */
+export async function mudarAjustes(chamar, corpo, perguntar) {
+  const pedir = (busca = '') => chamar(`/api/ajustes${busca}`, { metodo: 'PATCH', corpo })
+  try {
+    return await pedir()
+  } catch (e) {
+    if (e?.status !== 409) throw e
+    return perguntar(e.message, () => pedir('?confirma=1'))
+  }
+}
