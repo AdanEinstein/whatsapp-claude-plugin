@@ -14,7 +14,7 @@
 <meta property="og:locale" content="pt_BR">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="WhatsApp + Claude: o Claude lê e responde o seu WhatsApp">
-<meta property="og:description" content="Plugin do Claude Code e servidor MCP, de código aberto. Responde com a sua aprovação ou atende sozinho, como um atendente que você configura conversando.">
+<meta property="og:description" content="Plugin do Claude Code e servidor MCP, de código aberto. Responde com a sua aprovação ou sozinho, e você configura conversando ou pelo painel.">
 <meta property="og:url" content="https://adaneinstein.github.io/whatsapp-claude-plugin/">
 <meta property="og:image" content="https://adaneinstein.github.io/whatsapp-claude-plugin/assets/og-pt.png">
 <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="assets/favicon.ico" sizes="any">
 <link rel="preload" href="assets/fonts/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 <script defer src="board.js?v=2"></script>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"WhatsApp + Claude","description":"Plugin do Claude Code e servidor MCP para WhatsApp: o Claude lê e responde mensagens, com atendente automático, áudio e imagens.","url":"https://adaneinstein.github.io/whatsapp-claude-plugin/","codeRepository":"https://github.com/AdanEinstein/whatsapp-claude-plugin","programmingLanguage":"TypeScript","license":"https://opensource.org/licenses/MIT","inLanguage":"pt-BR","isAccessibleForFree":true,"keywords":"plugin Claude Code, servidor MCP, WhatsApp, atendente automático, chatbot com IA","author":{"@type":"Person","name":"AdanEinstein","url":"https://github.com/AdanEinstein"}}
@@ -51,7 +51,7 @@
     <div class="board">
       <div class="board-in">
         <h1 class="headline" data-headline>O Claude lê e responde o seu WhatsApp.</h1>
-        <p class="lede">Plugin do Claude Code e servidor MCP, de código aberto. Ele responde com a sua aprovação a cada mensagem, ou sozinho, como um atendente que você configura conversando.</p>
+        <p class="lede">Plugin do Claude Code e servidor MCP, de código aberto. Ele responde com a sua aprovação a cada mensagem, ou sozinho, como um atendente que você configura conversando ou por um painel no navegador.</p>
         <table style="--s:22;--l:47">
           <caption>Exemplo com conversas fictícias</caption>
           <thead>
@@ -86,7 +86,7 @@
         <div><dt>Lê e responde por você</dt><dd>Peça "vê o que chegou no meu WhatsApp": ele lista as conversas não lidas, escreve um rascunho e só envia depois que você aprovar.</dd></div>
         <div><dt>Atende sozinho</dt><dd>Crie um atendente com as suas instruções e ele responde os clientes na hora, dia e noite.</dd></div>
         <div><dt>Entende áudio</dt><dd>Áudios recebidos são transcritos na sua própria máquina, sem passar por terceiros, e respondidos como qualquer mensagem.</dd></div>
-        <div><dt>Responde com a sua voz</dt><dd>Aponte para a sua voz clonada no VoiceStudio e o atendente responde com mensagem de voz.</dd></div>
+        <div><dt>Responde com a sua voz</dt><dd>Clone a sua voz no VoiceStudio, um programa à parte, e o atendente responde com mensagem de voz.</dd></div>
         <div><dt>Manda imagens</dt><dd>Cardápio, tabela de preços, foto da fachada: você guarda no catálogo e ele envia a certa quando o cliente pede.</dd></div>
         <div><dt>Chama você</dt><dd>Avisa no seu número ou num grupo quando algo pede a sua atenção. O grupo você diz pelo nome.</dd></div>
         <div><dt>Escreve primeiro</dt><dd>"Agente, avisa o João que o pedido dele chegou": o atendente daquele contato redige no tom dele e envia.</dd></div>
@@ -99,8 +99,8 @@
   <section class="band" id="configurar">
     <div class="wrap split">
       <div>
-        <h2>Você configura pelo próprio WhatsApp</h2>
-        <p>Mande uma mensagem para você mesmo, em texto ou em áudio, começando com "agente". Não tem painel para aprender nem arquivo para editar.</p>
+        <h2>Você configura pelo WhatsApp ou pelo painel</h2>
+        <p>Mande uma mensagem para você mesmo, em texto ou em áudio, começando com "agente" (o modo autônomo precisa estar ligado). Prefere uma tela? O painel local faz o mesmo, no navegador: escreva "agente, painel" e abra o link no computador onde o plugin roda. Nos dois, a mudança vale na hora.</p>
       </div>
       <figure class="well">
         <ol class="talk">
@@ -123,7 +123,7 @@
       <div class="board">
         <div class="board-in">
           <table style="--s:21;--l:42">
-            <caption>Atendentes de exemplo.</caption>
+            <caption>Atendentes de exemplo</caption>
             <thead>
               <tr><th style="--n:9">Atendente</th><th class="drop" style="--n:7">Horário</th><th class="drop" style="--n:12">Público</th><th style="--n:11">Situação</th></tr>
             </thead>
@@ -136,7 +136,7 @@
           </table>
         </div>
       </div>
-      <p class="note">Não é da área técnica? A configuração é por conversa, mas a instalação pede alguém que use o Claude Code ou o Docker.</p>
+      <p class="note">Atender todos, inclusive desconhecidos, aumenta o risco de banimento. Não é da área técnica? A configuração é por conversa ou pelo painel, mas a instalação pede alguém que use o Claude Code ou o Docker.</p>
     </div>
   </section>
 
@@ -149,7 +149,7 @@
       </div>
       <dl class="sched">
         <div><dt>O atendente pode errar</dt><dd>Ele é um modelo de linguagem: pode entender mal ou ser levado a dizer bobagem. Escreva nas instruções o que ele não pode prometer.</dd></div>
-        <div><dt>Tem custo</dt><dd>O atendente automático usa a Claude API, cobrada por uso, ou o limite do seu plano do Claude.</dd></div>
+        <div><dt>Tem custo</dt><dd>O atendente automático usa a Claude API, cobrada por uso, ou o limite do seu plano do Claude. A assinatura é para uso individual: para atender clientes o dia todo, prefira a API.</dd></div>
         <div><dt>As conversas ficam com você</dt><dd>Mensagens e sessão ficam na sua máquina ou no seu servidor. O texto das conversas é enviado ao Claude para ele escrever as respostas.</dd></div>
         <div><dt>Projeto pessoal</dt><dd>Sem garantia nem suporte, e sem vínculo com o WhatsApp, a Meta ou a Anthropic. Código aberto, sob a licença MIT.</dd></div>
       </dl>
@@ -163,17 +163,17 @@
       <div class="tracks">
         <div>
           <h3>No seu computador</h3>
-          <p>Funciona enquanto o Claude está aberto. Precisa do Claude Code ou do Claude Desktop, e do Node.js 23.6 ou mais novo.</p>
+          <p>Funciona enquanto o computador está ligado, mesmo com o Claude fechado. Precisa do Claude Code ou do Claude Desktop, e do Node.js 23.6 ou mais novo.</p>
           <ol class="steps">
             <li><div><p>Instale o plugin, direto do GitHub. As dependências vêm junto.</p>
               <div class="box"><pre class="cmd" id="cmd-step" tabindex="0"><code>claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin</code><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre><button class="btn" type="button" data-copy="#cmd-step" data-done="Copiado" data-fail="Ctrl+C">Copiar</button></div></div></li>
-            <li><p>Responda o que a instalação pergunta: para quais números ele pode enviar e se o modo autônomo fica ligado.</p></li>
-            <li><p>Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code em WhatsApp, Dispositivos conectados. É uma vez só.</p></li>
+            <li><p>Responda o que a instalação pergunta: os números para os quais o Claude pode enviar, com DDI, e se o modo autônomo fica ligado. Sem números, o Claude só lê, mas um atendente ligado responde a qualquer contato que ele atenda. Dá para mudar depois.</p></li>
+            <li><p>Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code em WhatsApp, Dispositivos conectados. É uma vez só. Para testar, peça "vê o que chegou no meu WhatsApp": aparece o que chegar depois da conexão.</p></li>
           </ol>
         </div>
         <div>
           <h3>Ligado 24 horas</h3>
-          <p>Um atendente respondendo o dia todo, numa máquina com Docker que fique ligada. A imagem pronta:</p>
+          <p>Um atendente respondendo o dia todo, numa máquina com Docker que fique ligada. Pede uma senha, o arquivo do Docker Compose e um endereço HTTPS. A imagem pronta:</p>
           <div class="box"><pre class="cmd" id="cmd-docker" tabindex="0"><code>ghcr.io/adaneinstein/whatsapp-claude-plugin</code></pre><button class="btn btn-2" type="button" data-copy="#cmd-docker" data-done="Copiado" data-fail="Ctrl+C">Copiar</button></div>
           <a class="more" href="https://github.com/AdanEinstein/whatsapp-claude-plugin#ligado-24-horas">Passo a passo no README</a>
         </div>
