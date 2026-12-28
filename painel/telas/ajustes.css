@@ -10,7 +10,8 @@
 .ajustes .ajuste { display: grid; padding-block: var(--e5); border-block-start: 1px solid var(--rule); }
 .ajustes .ajuste:first-child { padding-block-start: 0; border-block-start: 0; }
 .ajustes :is(.ajuste, .grupo) > *, .ajustes .campo > * { min-inline-size: 0; }
-.ajustes .ajuste-texto { display: grid; gap: var(--e1); }
+.ajustes .ajuste-texto { display: grid; gap: var(--e1); overflow-wrap: anywhere; }
+.ajustes .ajuste-texto > * { min-inline-size: 0; }
 .ajustes .ajuste-texto label, .ajustes .ajuste-nome { font: 400 var(--t-linha)/1.3 var(--text); letter-spacing: 0; text-transform: none; }
 .ajustes .ajuste .campo-ajuda { max-inline-size: 62ch; line-height: 1.4; }
 .ajustes .ajuste .campo-erro:not(:empty) { margin-block-start: var(--e2); }

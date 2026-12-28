@@ -19,7 +19,9 @@ function comLugar(rotulo, faz, opcoes) {
 
 /** Campo com botão que procura. `buscar(texto)` devolve os nós do resultado, ou `{ erro }`. `aoComecar`: apaga a resposta da vez anterior. */
 function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
-  const resultado = el('div', { 'aria-live': 'polite' })
+  const resultado = el('div')
+  // Só a contagem é anunciada: a pergunta de uma linha abre aqui dentro e já leva o foco.
+  const contagem = el('span', { className: 'so-leitor', role: 'status' })
   const c = campo({ rotulo, ajuda, controle: el('input', { type: 'text', autocomplete: 'off', spellcheck: false, enterKeyHint: 'search' }) })
   const enviar = botao(acao, () => ir(), { ocupado: 'Um instante…' })
   const linha = el('div', { className: 'ajuste-linha' })
@@ -28,14 +30,20 @@ function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
   const no = el('form', { className: 'procura', onsubmit: (e) => {
     e.preventDefault()
     enviar.click()
-  } }, c.no, resultado)
+  } }, c.no, contagem, resultado)
   async function ir() {
     c.erro('')
     await aoComecar()
     resultado.replaceChildren()
+    contagem.textContent = ''
     try {
       const achado = await buscar(c.controle.value.trim())
-      if (!achado.erro) return resultado.replaceChildren(...achado)
+      if (!achado.erro) {
+        resultado.replaceChildren(...achado)
+        const n = resultado.querySelectorAll('.item').length
+        contagem.textContent = n ? plural(n, 'resultado', 'resultados') : resultado.textContent
+        return
+      }
       c.erro(achado.erro)
     } catch (e) {
       c.erro(fraseDoErro(e))
@@ -104,7 +112,8 @@ function destinatario(n, mudar) {
   const texto = el('span', { className: 'linha-texto' })
   const nome = () => nomes.get(n) || numero
   const ir = async (paraDentro) => {
-    if (await mudar(paraDentro, li)) (paraDentro ? tirar : desfazer).focus()
+    // Só leva o foco de quem ainda está nesta linha: o outro botão tomou o lugar do que foi tocado.
+    if ((await mudar(paraDentro, li)) && (document.activeElement === document.body || li.contains(document.activeElement))) (paraDentro ? tirar : desfazer).focus()
   }
   const tirar = botao('Tirar', () => ir(false), { discreto: true })
   const desfazer = botao('Desfazer', () => ir(true))
@@ -153,19 +162,24 @@ export function destinatarios(ajuste, { aoSalvar }) {
     await lugar.cancelar()
     resposta.limpar()
   }
+  const erros = new Map([[daBusca, resposta]]) // cada linha tem a sua resposta: duas mudanças seguidas não se confundem
 
-  /** `onde`: a pergunta e a resposta aparecem ali, junto do que o dono tocou. */
-  async function mudar(faz, onde, dizer) {
+  /** `onde`: a pergunta e o erro aparecem ali, junto do que o dono tocou. */
+  async function mudar(faz, onde, dizer = () => ({})) {
+    if (!erros.has(onde)) {
+      erros.set(onde, recado())
+      onde.append(erros.get(onde).no)
+    }
+    erros.get(onde).limpar()
     await aoComecar()
-    onde.append(lugar.no, resposta.no)
     try {
-      const ajustes = await gravarLista('allowlist', faz, lugar, dizer)
+      const ajustes = await gravarLista('allowlist', faz, lugar, (tinha) => ({ ...dizer(tinha), onde }))
       if (!ajustes) return false
       receber(ajustes.find((a) => a.chave === 'allowlist'))
       aoSalvar(ajustes)
       return true
     } catch (e) {
-      resposta.erro(e)
+      erros.get(onde).erro(e)
       return false
     }
   }
@@ -329,9 +343,12 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     tem,
     async aoEscolher(n, nome, li) {
       await aoComecar(li)
-      const valeu = await agir(async () => (await mudarLista((tinha) => [...tinha.filter((v) => !mesmoNumero(v, n)), n], { titulo: `Liberar ${nome}?`, confirmar: 'Liberar', texto: `${nomeDoNumero(n)}. Aqui não há mensagem de teste: confira o número.` })) && `Salvo. ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`)
+      const valeu = await agir(async () => {
+        const feito = await mudarLista((tinha) => [...tinha.filter((v) => !mesmoNumero(v, n)), n], { titulo: `Liberar ${nome}?`, confirmar: 'Liberar', texto: `${nomeDoNumero(n)}. Aqui não há mensagem de teste: confira o número.` })
+        levar(numero.no)
+        return feito && `Salvo. ${nome} está liberado. Agora escolha esse destino no agente que vai avisar.`
+      })
       if (!valeu) return
-      levar(numero.no)
       numero.limpar()
       numero.focar()
     },
