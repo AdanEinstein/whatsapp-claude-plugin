@@ -55,7 +55,11 @@ test('número digitado: sem DDI é do Brasil; com "+" vale como veio; a busca us
   assert.equal(numeroDigitado('+55 (11) 98000-0000').jid, '5511980000000@s.whatsapp.net')
   assert.equal(numeroDigitado('+1 415 555 0100').jid, '14155550100@s.whatsapp.net')
   assert.equal(numeroDigitado('1130000001').jid, '551130000001@s.whatsapp.net')
-  for (const nao of ['Ana', '98000-0000', 'Ana 11 98000-0000', '1'.repeat(16), '']) assert.equal(numeroDigitado(nao), undefined, nao)
+  for (const mesmo of ['011 98000-0000', '5511980000000', '0055 11 98000-0000', '(011) 98000-0000']) assert.equal(numeroDigitado(mesmo).jid, '5511980000000@s.whatsapp.net', mesmo)
+  for (const semPais of ['015 11 98000-0000', '351 900 000 001', '001198000', '1'.repeat(16), '+0 11 98000-0000', '0011 98000-0000']) assert.ok(!numeroDigitado(semPais)?.jid?.startsWith('0'), semPais)
+  assert.deepEqual(numeroDigitado('351 900 000 001'), { jid: undefined, busca: '00000001' }, 'de fora do Brasil só com "+"')
+  assert.equal(numeroDigitado('015 11 98000-0000').jid, undefined, 'com código de operadora')
+  for (const nao of ['Ana', '98000-0000', 'Ana 11 98000-0000', '']) assert.equal(numeroDigitado(nao), undefined, nao)
 })
 
 test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {

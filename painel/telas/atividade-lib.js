@@ -84,14 +84,20 @@ export function quemE(nome, enderecos) {
 export const pausadaAte = (enderecos, pausas, agora = Date.now()) => Math.max(0, ...pausas.filter((p) => p.ate > agora && enderecos.includes(p.chat)).map((p) => p.ate))
 
 /**
- * O número que o dono digitou, com DDI: sem ele e sem "+", 10 ou 11 dígitos são do Brasil. `undefined`: não é um número inteiro.
- * `busca`: o final, que acha o contato na agenda com ou sem DDI e com ou sem o nono dígito.
+ * O número que o dono digitou. `undefined`: não é um número inteiro. `busca`: o final, que acha o contato na agenda com ou
+ * sem DDI e com ou sem o nono dígito. `jid`: o endereço, já com DDI; `undefined` quando não dá para saber o país, porque
+ * pausar um endereço que não existe pareceria ter dado certo.
+ * Com "+" (ou 00) vale o que veio; sem ele é do Brasil: DDD e número, com ou sem o 0 na frente, ou já com o 55.
  */
 export function numeroDigitado(texto) {
-  const digitos = String(texto).replace(/\D/g, '')
-  if (!/^\s*\+?[\d\s().-]+$/.test(texto) || digitos.length < 10 || digitos.length > 15) return undefined
-  const semDdi = digitos.length <= 11 && !texto.trim().startsWith('+')
-  return { jid: `${semDdi ? '55' : ''}${digitos}@s.whatsapp.net`, busca: digitos.slice(-8) }
+  let digitos = String(texto).replace(/\D/g, '')
+  if (!/^\s*\+?[\d\s().-]+$/.test(texto) || digitos.length < 10) return undefined
+  const busca = digitos.slice(-8)
+  const comPais = /^\s*(\+|00)/.test(texto)
+  digitos = digitos.replace(comPais ? /^00/ : /^0/, '')
+  if (!comPais && /^\d{10,11}$/.test(digitos)) digitos = `55${digitos}`
+  const vale = comPais ? /^[1-9]\d{7,14}$/.test(digitos) : /^55\d{10,11}$/.test(digitos)
+  return { jid: vale && !/^550/.test(digitos) ? `${digitos}@s.whatsapp.net` : undefined, busca }
 }
 
 /** Por que uma conversa em que nenhum agente decidiu nada espera o dono. */

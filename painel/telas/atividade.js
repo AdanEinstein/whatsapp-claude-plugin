@@ -314,8 +314,9 @@ export const tela = {
           if (este !== pedido) return
           const quens = contatos.slice(0, 8).map((c) => comNumero(c.nome ?? c.apelido, c.jids))
           // Número inteiro: primeiro quem já está na agenda; fora dela, diz isso antes de o dono escolher.
-          const digitado = numero && !quens.some((q) => q.enderecos.includes(numero.jid)) && comNumero(null, [numero.jid])
+          const digitado = numero?.jid && !quens.some((q) => q.enderecos.includes(numero.jid)) && comNumero(null, [numero.jid])
           if (digitado && !quens.length) opcoes('Este número não está na sua agenda. Confira antes de escolher.', [digitado])
+          else if (numero && !numero.jid && !quens.length) achados.replaceChildren(el('p', { className: 'nota' }, 'Não dá para saber de que país é este número. Comece com + e o código do país, como +55 11 90000-0000.'))
           else if (digitado) opcoes('Com final parecido na sua agenda, e o número que você digitou:', [...quens, digitado])
           else if (quens.length) opcoes(contatos.length > 8 ? 'Os 8 primeiros. Digite mais para achar outro.' : plural(quens.length, 'contato', 'contatos'), quens)
           else achados.replaceChildren(el('p', { className: 'nota' }, 'Ninguém na agenda com esse nome. Você também pode digitar o número com DDD, como 11 90000-0000.'))
