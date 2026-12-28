@@ -1,0 +1,56 @@
+.voz-situacao { justify-items: start; }
+.voz-situacao h2 { display: flex; align-items: center; gap: var(--e2); }
+.voz-situacao .acoes { margin-block-start: var(--e2); }
+.voz-situacao :is(div, p):empty { display: none; }
+.voz-motivo { display: grid; gap: var(--e1); }
+.nota + .voz-motivo { margin-block-start: var(--e2); }
+.voz-motivo summary { inline-size: fit-content; padding-block: calc((var(--toque) - 1.5em) / 2); color: var(--ink-2); font-size: var(--t-nota); cursor: pointer; }
+.voz-motivo summary:hover { color: var(--ink); }
+
+.voz-partes { display: grid; gap: var(--e7); margin-block-start: var(--e6); }
+.voz-fim { display: grid; gap: var(--e7); margin-block-start: var(--e7); }
+.voz-parte { min-inline-size: 0; }
+.voz-parte > h2 { margin-block-end: var(--e3); }
+.voz-parte > p + .nota { margin-block-start: var(--e2); }
+.voz-parte > .acoes { margin-block-start: var(--e4); }
+
+/* A lista de vozes: tabela de horários, uma escolha só */
+.voz-opcoes { border-block-end: 1px solid var(--rule); }
+.voz-opcao { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--e4); align-items: center; min-height: 3.5rem; padding-block: var(--e2); border-block-start: 1px solid var(--rule); cursor: pointer; }
+@media (hover: hover) { .voz-opcao:hover { background: var(--teal-deep); } }
+.voz-opcao input { appearance: none; display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 50%; background: var(--rail); cursor: pointer; }
+.voz-opcao input::before { content: ""; inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: var(--ink); transform: scale(0); transition: transform 0.18s var(--ease); }
+.voz-opcao input:checked { border-color: var(--ink); }
+.voz-opcao input:checked::before { transform: none; }
+/* Com o texto ampliado, "Salvo" desce para baixo do nome em vez de espremê-lo. */
+.voz-linha { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--e4); min-inline-size: 0; }
+.voz-nome { flex: 1 1 6rem; min-inline-size: 0; font-size: var(--t-linha); line-height: 1.3; overflow-wrap: anywhere; }
+.voz-detalhe { display: block; font-size: var(--t-nota); color: var(--ink-2); }
+.voz-marca:not(:empty) { min-inline-size: 5rem; }
+.voz-marca { font-size: var(--t-nota); color: var(--ink-2); }
+.voz-escolher .campo { margin-block-end: var(--e4); }
+.voz-escolher > .nota:not(:empty) { margin-block-start: var(--e3); }
+
+/* A espera longa ocupa o lugar do áudio que vem */
+.voz-espera { display: grid; gap: var(--e2); margin-block-start: var(--e5); }
+.voz-espera .botao { justify-self: start; }
+.voz-espera-linha { display: flex; justify-content: space-between; gap: var(--e4); }
+.voz-tempo { font-variant-numeric: tabular-nums; }
+.voz-espera .esqueleto span { block-size: 3.375rem; border-radius: 3px; }
+.voz-depois { margin-block-start: var(--e4); }
+.voz-som { display: grid; gap: var(--e2); margin: var(--e5) 0 0; }
+.voz-som audio { display: block; inline-size: 100%; block-size: 3.375rem; }
+
+.voz-formulario { display: grid; gap: var(--e5); max-inline-size: 34rem; }
+.voz-marcar { display: flex; align-items: center; gap: var(--e3); min-height: var(--toque); cursor: pointer; }
+.voz-marcar input { appearance: none; flex: none; display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
+.voz-marcar input:checked { border-color: var(--ink); }
+.voz-marcar input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-end: 0.2rem; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.voz-formulario :is(.acoes, .confirmacao) { margin-block-start: 0; }
+
+@media (min-width: 72rem) {
+  .voz-partes { grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--e7); align-items: start; }
+  .voz-amostra { grid-column: 2; grid-row: 1 / span 2; }
+}
+@media (prefers-reduced-motion: reduce) { .voz-opcao input::before { transition: none; } }
+@media (forced-colors: active) { .voz-opcao input::before { background: ButtonText; forced-color-adjust: none; } }

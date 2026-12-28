@@ -190,6 +190,7 @@ div.linha.pede { background: none; color: var(--ink); }
 .campo label { font-size: var(--t-texto); }
 .campo-ajuda { font-size: var(--t-nota); color: var(--ink-2); }
 .campo :is(input, select, textarea) { inline-size: 100%; min-height: 3rem; padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
+.campo ::placeholder { color: var(--label); opacity: 1; }
 .campo [aria-invalid] { border: 2px solid var(--ink); }
 .campo-erro { display: flex; gap: var(--e2); font-size: var(--t-nota); }
 .campo-erro .icone { inline-size: 1.25rem; block-size: 1.25rem; }
