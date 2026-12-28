@@ -122,7 +122,7 @@ function origem(voltar) {
       const mudado = ajuste.origem !== 'padrao'
       if (ajuste.segredo || ajuste.caminho) return no.replaceChildren(`${mostrarValor(ajuste)}${ajuste.definido && ajuste.origem === 'ambiente' ? ', pelo ambiente' : ''}`)
       const padrao = mostrarValor(ajuste, ajuste.padrao)
-      const dito = mudado ? `${textoDaOrigem(ajuste)}. Padrão: ${padrao}.` : `${textoDaOrigem(ajuste)}${ajuste.valor === '' ? `: ${padrao}` : ''}.`
+      const dito = mudado ? `${textoDaOrigem(ajuste)}. Padrão: ${padrao}.` : `${textoDaOrigem(ajuste)}${ajuste.valor === '' && !OPCOES[ajuste.chave] ? `: ${padrao}` : ''}.`
       no.replaceChildren(el('span', {}, dito), ...(mudado ? [voltar] : []))
     },
   }
