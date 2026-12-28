@@ -24,7 +24,7 @@ const NOMES = [
   // Atividade e pausas (100 a 199)
 
   // Avisos (200 a 299)
-
+  'avisos',
   // Agentes (300 a 399)
 
   // Voz (400 a 499)
