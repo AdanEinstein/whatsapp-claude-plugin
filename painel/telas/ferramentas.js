@@ -1,7 +1,7 @@
 // Ferramentas: os servidores MCP do dono e o que cada um oferece. Uma ferramenta só funciona num agente se estiver
 // liberada aqui e escolhida nele. As travas são do servidor do painel (src/bridge.ts); esta tela as mostra e as aciona.
 import { api } from '../api.js'
-import { aviso, botao, campo, chave, confirmacao, el, esqueleto, falha, focar, fraseDoErro, linha, recado, trocar, vazio } from '../componentes.js'
+import { arrumar, aviso, botao, campo, chave, confirmacao, el, esqueleto, falha, focar, fraseDoErro, linha, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { campoDaRecusa, emOrdem, entreAspas, expostos, filtrar, fraseDoRisco, mostrarTexto, validarServidor } from './ferramentas-lib.js'
 import { linhaDaFerramenta } from './ferramentas-pecas.js'
@@ -394,10 +394,6 @@ export const tela = {
     }
 
     /** Põe as partes na ordem sem tirar da página as que já estão nela: quem escreve numa delas não perde o foco. */
-    function arrumar() {
-      for (const velha of [...lista.children]) if (!partes.some((p) => p.no === velha)) velha.remove()
-      partes.forEach((p, i) => lista.children[i] === p.no || lista.insertBefore(p.no, lista.children[i] ?? null))
-    }
     /** Onde o foco estava dentro de uma parte, para achar o mesmo lugar na que a substitui. */
     function lugarDoFoco() {
       const atual = document.activeElement
@@ -425,7 +421,7 @@ export const tela = {
         return mesmosAgentes && s.nome !== refazer && antes && JSON.stringify(antes.servidor) === JSON.stringify(s) ? antes : parteDoServidor(s)
       })
       servidores = partes.map((p) => p.servidor) // as linhas mexem no objeto delas
-      arrumar()
+      arrumar(lista, partes.map((p) => p.no))
       desenharTopo()
       if (!preenchendo && oferecido !== !!servidores.length) oferecer()
       if (!corpo.contains(lista)) trocar(corpo, topo, geral.no, lista, lugarDoNovo, fim)

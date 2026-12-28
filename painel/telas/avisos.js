@@ -57,7 +57,7 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     achados.replaceChildren(
       ...novos.slice(0, MOSTRAR).map((contato) => {
         const { titulo, detalhe } = pessoa(contato)
-        const no = el('button', { type: 'button', className: 'aviso-achado', onclick: () => escolher(contato) }, el('span', {}, titulo), detalhe && el('span', { className: 'nota' }, detalhe))
+        const no = el('button', { type: 'button', className: 'achado', onclick: () => escolher(contato) }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe))
         return el('li', {}, no)
       }),
     )
@@ -352,7 +352,7 @@ export const tela = {
               ;(escolhidos.querySelectorAll('button')[Math.min(i, pessoas.length - 2)] ?? busca.entrada).focus()
             }, { discreto: true })
             tirar.setAttribute('aria-label', `Tirar ${titulo} deste aviso`)
-            return el('li', { className: 'aviso-escolhido' }, el('span', {}, titulo, detalhe && el('span', { className: 'nota' }, detalhe)), tirar)
+            return el('li', { className: 'achado' }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe), tirar)
           }),
         )
         dizerEscopo()
@@ -737,7 +737,7 @@ export const tela = {
     const semNada = vazio({
       titulo: 'Nenhum aviso guardado',
       texto: 'O que você guardar aparece aqui, e os agentes usam nas respostas. Toque num exemplo para começar por ele:',
-      acao: el('ul', { className: 'lista aviso-exemplos' }, EXEMPLOS.map(([oQue, exemplo]) => el('li', {}, el('button', { type: 'button', className: 'aviso-achado', onclick: () => comecarPor(exemplo(agora())) }, el('span', {}, `“${exemplo(agora()).texto}”`), el('span', { className: 'nota' }, oQue))))),
+      acao: el('ul', { className: 'lista aviso-exemplos' }, EXEMPLOS.map(([oQue, exemplo]) => el('li', {}, el('button', { type: 'button', className: 'achado', onclick: () => comecarPor(exemplo(agora())) }, el('span', { className: 'linha-titulo' }, `“${exemplo(agora()).texto}”`), el('span', { className: 'linha-texto' }, oQue))))),
     })
     /** O exemplo só enche o formulário vazio: o que o dono já escreveu não se perde. */
     function comecarPor({ texto, expira }) {

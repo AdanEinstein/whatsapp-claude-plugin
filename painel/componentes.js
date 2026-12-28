@@ -215,3 +215,14 @@ export function focar(raiz) {
   titulo.tabIndex = -1
   titulo.focus({ preventScroll: true })
 }
+
+/** Deixa em `pai` exatamente `querem`, nesta ordem, sem tirar do lugar quem já está certo (o foco e a rolagem ficam). */
+export function arrumar(pai, querem) {
+  const ficam = new Set(querem)
+  for (const no of [...pai.children]) if (!ficam.has(no)) no.remove()
+  let vez = pai.firstChild
+  for (const no of querem) {
+    if (no === vez) vez = vez.nextSibling
+    else pai.insertBefore(no, vez)
+  }
+}

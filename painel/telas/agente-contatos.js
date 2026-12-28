@@ -9,7 +9,7 @@ const DE_CADA_VEZ = 4
 export const POUCOS = 5 // com mais escolhidos que isto, a lista começa recolhida
 const LIMITE = 20 // quantos `GET /api/contatos` devolve
 
-const quem = (nome, numero) => el('span', { className: 'quem' }, nome, numero && el('span', { className: 'linha-texto' }, numero))
+const quem = (nome, numero) => [el('span', { className: 'linha-titulo' }, nome), numero && el('span', { className: 'linha-texto' }, numero)]
 const buscar = (texto) => api(`/api/contatos?${new URLSearchParams({ busca: texto })}`)
 
 /** Quem é cada endereço. Só guarda o que a agenda do servidor respondeu nesta visita. */
@@ -43,7 +43,7 @@ export function agendaDaTela() {
 /** `contatos()`: os escolhidos, como estão no agente. `aoMudar(lista)`: a lista nova. Devolve `{ no, desenhar(), focar(), procurando(), pendente() }`. */
 export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
   const escolhidos = el('div')
-  const achados = el('ul', { className: 'lista achados', hidden: true })
+  const achados = el('ul', { className: 'lista', hidden: true })
   const dito = el('p', { className: 'nota', role: 'status' })
   const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search', oninput: agendar, onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), procurar()) })
   const busca = campo({ rotulo: 'Procurar na agenda', ajuda: 'Nome ou número. Quem não está na agenda entra pelo número, com o código do país (55 no Brasil).', controle: entrada })
@@ -85,7 +85,7 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     agenda.guardar(pessoa)
     const { nome, numero } = agenda.descrever(pessoa.jids[0])
     const ja = temAlgum(pessoa.jids)
-    const miolo = [quem(nome, numero), el('span', { className: 'achado-acao' }, ja ? 'Já está na lista' : 'Acrescentar')]
+    const miolo = [...quem(nome, numero), el('span', { className: 'achado-acao' }, ja ? 'Já está na lista' : 'Acrescentar')]
     return el('li', {}, ja ? el('div', { className: 'achado' }, miolo) : el('button', { type: 'button', className: 'achado', onclick: () => acrescentar(pessoa.jids, nome) }, miolo))
   }
 
@@ -134,11 +134,11 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     const noTitulo = document.activeElement?.closest('.recolhe') && escolhidos.contains(document.activeElement)
     const lista = contatos()
     if (!lista.length) return escolhidos.replaceChildren()
-    const ul = el('ul', { className: 'lista escolhidos' }, lista.map((contato, i) => {
+    const ul = el('ul', { className: 'lista' }, lista.map((contato, i) => {
       const { nome, numero } = agenda.descrever(contato)
       const sai = botao('Tirar', () => tirar(i), { discreto: true })
       sai.setAttribute('aria-label', `Tirar ${nome}`)
-      return el('li', {}, quem(nome, numero), sai)
+      return el('li', { className: 'achado' }, quem(nome, numero), sai)
     }))
     const quantos = plural(lista.length, 'contato escolhido', 'contatos escolhidos')
     escolhidos.replaceChildren(

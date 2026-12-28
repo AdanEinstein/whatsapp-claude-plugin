@@ -22,10 +22,6 @@
 .tela-atividade .tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
 .tela-atividade .quadro .recado[data-tom="erro"] { padding: 0; }
 .tela-atividade .contatos { margin-block-start: var(--e2); }
-.tela-atividade .contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.tela-atividade .contato .linha-texto { grid-column: 1; grid-row: 2; }
-.tela-atividade .contato .icone { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); }
-@media (hover: hover) { .tela-atividade .contato:hover { background: var(--teal-deep); } }
 
 /* ---- Filtro: um trilho que rola no celular e quebra a linha no computador ---- */
 

@@ -159,6 +159,17 @@ div.linha.pede { background: none; color: var(--ink); }
   .linha > .icone { grid-column: 3; grid-row: 1; }
 }
 
+/* ---- Quem a busca achou, e quem já foi escolhido: nome, número e, à direita, o que dá para fazer ---- */
+
+.achado { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; align-content: center; inline-size: 100%; min-block-size: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+button.achado { cursor: pointer; }
+@media (hover: hover) { button.achado:hover { background: var(--teal-deep); } }
+.achado > .linha-texto { grid-column: 1; grid-row: 2; }
+.achado > :not(.linha-titulo, .linha-texto) { grid-column: 2; grid-row: 1; justify-content: end; color: var(--ink-2); }
+.achado:has(> .linha-texto) > :not(.linha-titulo, .linha-texto) { grid-row: 1 / span 2; }
+.achado-acao { font-size: var(--t-nota); }
+button.achado > .achado-acao { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+
 /* ---- Botões ---- */
 
 .botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) min(var(--e5), 7vw); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); text-decoration: none; hyphens: auto; cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }

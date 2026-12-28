@@ -1,7 +1,7 @@
 // Atividade: o que os agentes fizeram com cada conversa, e por quê; e as conversas de que eles estão fora.
 // Nenhum texto de conversa passa por aqui: só nome, hora, agente, situação e motivo.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
+import { arrumar, botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
 import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
@@ -280,7 +280,7 @@ export const tela = {
       const opcoes = (titulo, quens) =>
         achados.replaceChildren(
           el('p', { className: 'nota' }, titulo),
-          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'contato', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), subtitulo(q) && el('span', { className: 'linha-texto' }, subtitulo(q)), icone('seta'))))),
+          el('ul', { className: 'lista contatos' }, quens.map((q) => el('li', {}, el('button', { type: 'button', className: 'achado', onclick: () => escolher(q) }, el('span', { className: 'linha-titulo' }, q.nome), subtitulo(q) && el('span', { className: 'linha-texto' }, subtitulo(q)), icone('seta'))))),
         )
       const comNumero = (nome, enderecos) => {
         const numero = enderecos.find((e) => e.endsWith('@s.whatsapp.net'))
@@ -689,15 +689,4 @@ export const tela = {
       fechar: () => void (fechada = true),
     }
   },
-}
-
-/** Deixa em `pai` exatamente `querem`, nesta ordem, sem tirar do lugar quem já está certo (o foco e a rolagem ficam). */
-function arrumar(pai, querem) {
-  const ficam = new Set(querem)
-  for (const no of [...pai.children]) if (!ficam.has(no)) no.remove()
-  let vez = pai.firstChild
-  for (const no of querem) {
-    if (no === vez) vez = vez.nextSibling
-    else pai.insertBefore(no, vez)
-  }
 }
