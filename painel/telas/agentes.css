@@ -1,27 +1,27 @@
-/* Agentes: a lista, e as peças que a tela de um agente também usa. */
+/* Agentes: a lista, e as peças que a tela de um agente também usa. Tudo começa por `.tela-agentes`, que as duas põem na raiz. */
 a.botao { text-decoration: none; }
 
-.aviso { display: flex; align-items: start; gap: var(--e2); font-size: var(--t-nota); }
-.aviso > span { min-inline-size: 0; }
-.aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
+.tela-agentes .aviso { display: flex; align-items: start; gap: var(--e2); font-size: var(--t-nota); }
+.tela-agentes .aviso > span { min-inline-size: 0; }
+.tela-agentes .aviso .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.1rem; }
 
-.agente { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e2); }
-.agente > .linha { margin-inline-end: 0; column-gap: var(--e2); padding-inline-end: var(--e2); }
-.agente .chave { border: 0; }
+.tela-agentes .agente { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e2); }
+.tela-agentes .agente > .linha { margin-inline-end: 0; column-gap: var(--e2); padding-inline-end: var(--e2); }
+.tela-agentes .agente .chave { border: 0; }
 /* O nome do agente já está na linha ao lado; o rótulo da chave fica para o leitor de tela. */
-.agente .chave-rotulo { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.agente .chave-controle { flex-flow: column; align-items: center; gap: var(--e1); min-inline-size: 5rem; }
-.agente-avisos, .agente-lugar { grid-column: 1 / -1; }
-.agente-avisos { display: grid; gap: var(--e2); }
-.agente-avisos:not(:empty) { padding-block-end: var(--e3); }
-.agente-lugar:has(.confirmacao, .recado:not(:empty)) { padding-block-end: var(--e4); }
-.agente-lugar .recado, .agente-lugar .confirmacao { margin-block-start: 0; }
-.agentes + .acoes { margin-block-start: var(--e5); }
+.tela-agentes .agente .chave-rotulo { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tela-agentes .agente .chave-controle { flex-flow: column; align-items: center; gap: var(--e1); min-inline-size: 5rem; }
+.tela-agentes .agente-avisos, .tela-agentes .agente-lugar { grid-column: 1 / -1; }
+.tela-agentes .agente-avisos { display: grid; gap: var(--e2); }
+.tela-agentes .agente-avisos:not(:empty) { padding-block-end: var(--e3); }
+.tela-agentes .agente-lugar:has(.confirmacao, .recado:not(:empty)) { padding-block-end: var(--e4); }
+.tela-agentes .agente-lugar .recado, .tela-agentes .agente-lugar .confirmacao { margin-block-start: 0; }
+.tela-agentes .agentes + .acoes { margin-block-start: var(--e5); }
 
 @media (min-width: 56rem) {
-  .agente { column-gap: var(--e5); }
-  .agente .chave-controle { flex-flow: row; justify-content: end; gap: var(--e3); min-inline-size: 9.5rem; }
+  .tela-agentes .agente { column-gap: var(--e5); }
+  .tela-agentes .agente .chave-controle { flex-flow: row; justify-content: end; gap: var(--e3); min-inline-size: 9.5rem; }
 }
 
-.agentes-comuns { display: grid; gap: var(--e2); margin-block-end: var(--e4); }
-.agentes-comuns:empty { display: none; }
+.tela-agentes .agentes-comuns { display: grid; gap: var(--e2); margin-block-end: var(--e4); }
+.tela-agentes .agentes-comuns:empty { display: none; }

@@ -45,6 +45,7 @@ export const tela = {
   semTitulo: true,
   folha: true,
   abrir(raiz, { estado, parametros, ouvir }) {
+    raiz.classList.add('tela-agentes', 'tela-agente') // o estilo desta tela só vale aqui dentro
     const pedido = parametros.get('nome') ?? undefined
     let atual = estado
     let agentes = []

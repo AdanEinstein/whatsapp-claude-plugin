@@ -16,6 +16,7 @@ export const tela = {
     { ordem: 310, titulo: 'Editar um agente', texto: 'Toque no nome dele: o que faz, quem atende e quando.', href: '#/agentes' },
   ],
   abrir(raiz, { estado, parametros, ouvir }) {
+    raiz.classList.add('tela-agentes') // o estilo desta tela só vale aqui dentro
     let atual = estado
     let agentes
     const agenda = agendaDaTela()
