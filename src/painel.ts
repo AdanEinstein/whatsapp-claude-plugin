@@ -360,7 +360,12 @@ function waitingView(store: PainelDados['store']) {
     return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null }
   })
 }
-const pausesView = (store: PainelDados['store'], at: number) => listPauses(store, at).map((p) => ({ ...p, nome: store.contactOf(p.chat).nome }))
+/** As pausas em curso. `enderecos`: os endereços do contato (número e LID), que podem estar em pausa cada um por si. */
+const pausesView = (store: PainelDados['store'], at: number) =>
+  listPauses(store, at).map((p) => {
+    const { nome, jids } = store.contactOf(p.chat)
+    return { ...p, enderecos: jids, nome }
+  })
 
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {
   const settings = () => {

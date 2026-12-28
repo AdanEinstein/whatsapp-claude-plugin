@@ -104,6 +104,12 @@ export const cenarios: Cenarios = {
     agora(m, '777@lid', 'em_pausa', 'pausa', 'até 14:32')
     setChatPause(m.store, numero(0), true, 20 * 60)
   },
+  // Em pausa pelos dois endereços, com tempos diferentes, e sem nenhuma decisão que ligue um ao outro.
+  'pausa-dois-enderecos': (m) => {
+    m.store.saveContact({ id: numero(0), lid: '777@lid', name: 'Ana Souza' })
+    setChatPause(m.store, '777@lid', true, 30)
+    setChatPause(m.store, numero(0), true, 20 * 60)
+  },
   'pausas-muitas': (m) => {
     cenarios.pausas!(m)
     for (let i = 1; i < 12; i++) setChatPause(m.store, numero(i), true, 10 + i * 7)

@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -211,21 +211,9 @@ export const tela = {
     let todasAsPausas = false
     secaoPausas.append(el('div', { className: 'pausas-topo' }, tituloDasPausas, pausarOutra), semPausas, lugarDaNova, listaDePausas, verTodas, dizerDasPausas.no)
 
-    const nosDasPausas = new Map() // conversa → { no, mostrar }
-    /** A mesma conversa pode estar em pausa pelos dois endereços: uma linha só, com a volta mais tardia. */
-    function conversasEmPausa() {
-      const juntas = []
-      for (const p of pausas ?? []) {
-        const conhecida = (linhas ?? []).find((l) => l.enderecos.includes(p.chat))
-        const enderecos = conhecida?.enderecos ?? [p.chat]
-        const mesma = juntas.find((j) => j.enderecos.includes(p.chat))
-        if (mesma) mesma.ate = Math.max(mesma.ate, p.ate)
-        else juntas.push({ chat: p.chat, ate: p.ate, enderecos: [p.chat, ...enderecos.filter((e) => e !== p.chat)], nome: quemE(p.nome ?? conhecida?.nome, enderecos) })
-      }
-      return juntas.sort((a, b) => a.ate - b.ate)
-    }
+    const nosDasPausas = new Map() // contato → { no, mostrar }
     function desenharPausas() {
-      const todas = conversasEmPausa().filter((p) => p.ate > Date.now())
+      const todas = conversasEmPausa(pausas ?? [], linhas).filter((p) => p.ate > Date.now())
       // No celular a lista de decisões não pode sair da primeira tela: só a pausa que acaba antes fica à vista.
       const aVista = estreita.matches ? (todas.length > 2 ? 1 : 2) : 3
       const visiveis = todasAsPausas ? todas : todas.slice(0, aVista)
@@ -235,14 +223,14 @@ export const tela = {
       pausarOutra.textContent = todas.length ? 'Pausar outra' : 'Pausar uma conversa'
       const tinhaFoco = listaDePausas.contains(document.activeElement) || document.activeElement === verTodas
       const querem = visiveis.map((p) => {
-        if (!nosDasPausas.has(p.chat)) nosDasPausas.set(p.chat, linhaDePausa(p))
-        nosDasPausas.get(p.chat).mostrar(p)
-        return nosDasPausas.get(p.chat).no
+        if (!nosDasPausas.has(p.chave)) nosDasPausas.set(p.chave, linhaDePausa(p))
+        nosDasPausas.get(p.chave).mostrar(p)
+        return nosDasPausas.get(p.chave).no
       })
-      for (const [chat, { no }] of nosDasPausas)
+      for (const [chave, { no }] of nosDasPausas)
         if (!querem.includes(no)) {
           if (quadro && no.contains(quadro.lugar)) quadro.fechar()
-          nosDasPausas.delete(chat)
+          nosDasPausas.delete(chave)
         }
       arrumar(listaDePausas, querem)
       listaDePausas.hidden = !visiveis.length

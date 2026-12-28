@@ -112,6 +112,22 @@ export function ondePausar(enderecos, pausas, agora = Date.now()) {
   return emPausa.length ? emPausa : enderecos.slice(0, 1)
 }
 
+/**
+ * As conversas em pausa, uma por contato, da que volta antes para a que volta depois. O mesmo contato pode estar em pausa
+ * pelo número e pelo LID: vale a volta mais tardia, que é a que o agente obedece. `linhas`: as decisões na tela, de onde
+ * sai o nome quando a agenda não o tem. `chave`: a mesma enquanto o contato estiver em pausa, qualquer que seja o endereço.
+ */
+export function conversasEmPausa(pausas, linhas = []) {
+  const juntas = new Map()
+  for (const { chat, ate, nome, enderecos } of pausas) {
+    const chave = [...enderecos].sort()[0]
+    const mesma = juntas.get(chave)
+    if (mesma) mesma.ate = Math.max(mesma.ate, ate)
+    else juntas.set(chave, { chave, ate, enderecos: [chat, ...enderecos.filter((e) => e !== chat)], nome: quemE(nome ?? linhas.find((l) => l.enderecos.includes(chat))?.nome, enderecos) })
+  }
+  return [...juntas.values()].sort((a, b) => a.ate - b.ate)
+}
+
 // Um formatador por fuso, guardado: criar um a cada linha de uma lista longa trava a página.
 const formatos = new Map()
 const formato = (idioma, fuso, partes) => {

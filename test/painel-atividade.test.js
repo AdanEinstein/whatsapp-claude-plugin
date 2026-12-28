@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -73,6 +73,23 @@ test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {
 test('pausa: vale em qualquer endereço do contato, e a vencida não conta', () => {
   const pausas = [{ chat: '77@lid', ate: 200 }, { chat: 'outro', ate: 900 }]
   assert.deepEqual([pausadaAte(['5511@s.whatsapp.net', '77@lid'], pausas, 100), pausadaAte(['77@lid'], pausas, 200), pausadaAte(['x'], pausas, 100)], [200, 0, 0])
+})
+
+test('pausa: o contato em pausa pelo número e pelo LID é uma conversa só, com a volta mais tardia', () => {
+  const [numero, lid, outro] = ['5511900000001@s.whatsapp.net', '77@lid', '5511900000002@s.whatsapp.net']
+  const pausas = [
+    { chat: lid, ate: 200, nome: 'Ana', enderecos: [lid, numero] },
+    { chat: outro, ate: 500, nome: null, enderecos: [outro] },
+    { chat: numero, ate: 900, nome: 'Ana', enderecos: [numero, lid] },
+  ]
+  const juntas = conversasEmPausa(pausas)
+  assert.deepEqual(juntas.map((c) => [c.nome, c.ate]), [['+55 11 90000-0002', 500], ['Ana', 900]])
+  // "Mudar o tempo" e "Retomar" recebem estes endereços: o tempo novo tem de valer nos dois.
+  assert.deepEqual(ondePausar(juntas[1].enderecos, pausas, 100), [lid, numero])
+  // No meio de "Mudar o tempo" um endereço já mudou e o outro não: a linha é a mesma, e o quadro dela não fecha.
+  assert.equal(conversasEmPausa([pausas[2], { ...pausas[0], ate: 9_000 }])[0].chave, juntas[1].chave)
+  assert.equal(conversasEmPausa([pausas[1]], [{ enderecos: [outro], nome: 'Beto' }])[0].nome, 'Beto', 'sem nome na agenda, vale o da decisão')
+  assert.deepEqual(conversasEmPausa([]), [])
 })
 
 test('pausa: mudar o tempo grava em todo endereço do contato que já está em pausa', () => {
