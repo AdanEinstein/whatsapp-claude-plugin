@@ -274,6 +274,7 @@ const activityQuery = z.strictObject({
 })
 // ponytail: a rota ordena por horário em memória, porque o store ordena por id; ORDER BY ts lá se passar disto.
 const MAX_ACTIVITY_ROWS = 20_000
+const MAX_SUGGESTED_GROUPS = 8 // o mesmo teto de `matchGroups`
 const RECENT_ACTIVITY = 1_000 // onde se procura a última decisão de quem espera
 const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a cada passada
 
@@ -399,6 +400,7 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
     })
   const query = (req: IncomingMessage, name: string) => new URLSearchParams(req.url!.split('?')[1]).get(name) ?? ''
   const search = (req: IncomingMessage) => query(req, 'busca')
+  const suggesting = (req: IncomingMessage) => query(req, 'sugestoes') === '1'
   const assistant = () => ({ nome: assistantName(store), padrao: config.agentWakeWord })
   const param = (params: string[]): string => {
     try {
@@ -520,10 +522,16 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
     {
       method: 'GET',
       path: /^\/api\/contatos$/,
+      // `sugestoes=1`: o campo ainda está vazio, e a tela mostra as conversas recentes para o dono só tocar.
       run: ({ req, res }) =>
-        sendJson(res, 200, store.findContacts(search(req)).map(({ jid, nome, apelido, alt }) => ({ nome, apelido, jids: alt ? [jid, alt] : [jid] }))),
+        sendJson(res, 200, (suggesting(req) ? store.recentContacts() : store.findContacts(search(req))).map(({ jid, nome, apelido, alt }) => ({ nome, apelido, jids: alt ? [jid, alt] : [jid] }))),
     },
-    { method: 'GET', path: /^\/api\/grupos$/, run: async ({ req, res }) => sendJson(res, 200, matchGroups(await groups(), search(req))) },
+    {
+      method: 'GET',
+      path: /^\/api\/grupos$/,
+      run: async ({ req, res }) =>
+        sendJson(res, 200, suggesting(req) ? [...(await groups())].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).slice(0, MAX_SUGGESTED_GROUPS) : matchGroups(await groups(), search(req))),
+    },
 
     {
       method: 'GET',

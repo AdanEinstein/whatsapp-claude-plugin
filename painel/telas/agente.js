@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, focar, icone, opcao, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
+import { SUGESTOES } from './ajustes-lib.js'
 import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
@@ -407,6 +408,10 @@ export const tela = {
         ajuda: `O nome completo, como claude-haiku-5-5. Vazio, vale o padrão do servidor${modeloPadrao ? `: ${modeloPadrao}` : ''}.`,
         controle: el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, value: f.modelo, oninput: (e) => mudar({ modelo: e.target.value }, 'modelo') }),
       })
+      // As mesmas sugestões do ajuste "Modelo dos agentes"; o campo continua aceitando qualquer nome.
+      const modelos = el('datalist', { id: 'modelos-do-agente' }, SUGESTOES.agentModel.map((value) => el('option', { value })))
+      modelo.controle.setAttribute('list', modelos.id)
+      modelo.no.append(modelos)
       const esforco = campo({
         rotulo: 'Esforço',
         ajuda: 'Quanto ele pensa antes de responder. Mais esforço é mais lento e mais caro.',

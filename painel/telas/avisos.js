@@ -52,14 +52,24 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     achados.replaceChildren()
     dizer('')
   }
+  function linhaDe(contato) {
+    const { titulo, detalhe } = pessoa(contato)
+    const no = el('button', { type: 'button', className: 'achado', onclick: () => escolher(contato) }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe))
+    return el('li', {}, no)
+  }
+  /** Campo vazio: as conversas recentes, para o dono só tocar. `calado`: não troca o recado que está na tela. */
+  async function sugerir(calado = false) {
+    const esta = ++vez
+    const contatos = await api('/api/contatos?sugestoes=1').catch(() => [])
+    if (esta !== vez || entrada.value.trim()) return
+    const novos = contatos.filter((contato) => !jaEscolhido(contato)).slice(0, MOSTRAR)
+    achados.replaceChildren(...novos.map(linhaDe))
+    if (!calado) dizer(novos.length ? 'Sugestões das conversas recentes e da agenda. Escreva para procurar.' : '')
+  }
   function mostrar(contatos, dito) {
     const novos = contatos.filter((contato) => !jaEscolhido(contato))
     achados.replaceChildren(
-      ...novos.slice(0, MOSTRAR).map((contato) => {
-        const { titulo, detalhe } = pessoa(contato)
-        const no = el('button', { type: 'button', className: 'achado', onclick: () => escolher(contato) }, el('span', { className: 'linha-titulo' }, titulo), detalhe && el('span', { className: 'linha-texto' }, detalhe))
-        return el('li', {}, no)
-      }),
+      ...novos.slice(0, MOSTRAR).map(linhaDe),
     )
     if (novos.length > MOSTRAR) dizer(`Mostrando ${MOSTRAR}. Escreva mais do nome para achar os outros.`)
     else if (novos.length) dizer(novos.length === 1 ? '1 contato achado.' : `${novos.length} contatos achados.`)
@@ -72,6 +82,7 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     limpar()
     dizer(dito)
     entrada.focus()
+    void sugerir(true)
   }
   async function procurar(dito) {
     const esta = ++vez
@@ -92,6 +103,7 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     aoDigitar()
     clearTimeout(espera)
     vez++
+    if (!dito) return limpar(), void sugerir()
     if (dito.length < 2) return limpar()
     espera = setTimeout(() => procurar(dito), ESPERA_BUSCA_MS)
   })
@@ -104,6 +116,7 @@ function buscaDeContato({ aoEscolher, aoDigitar, jaEscolhido }) {
     const dito = entrada.value.trim()
     if (dito.length >= 2) void procurar(dito)
   })
+  entrada.addEventListener('focus', () => !entrada.value.trim() && !achados.firstChild && void sugerir())
   const no = el('div', { className: 'aviso-busca' }, c.no, situacao, achados)
   // Setas andam entre o campo e os achados, como em toda busca.
   no.addEventListener('keydown', (e) => {

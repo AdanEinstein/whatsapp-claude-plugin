@@ -205,6 +205,9 @@ export function openStore(path: string) {
   )
   const allContacts = db.prepare('SELECT jid, name AS nome, notify AS apelido, alt FROM contacts ORDER BY name IS NULL, name, notify')
   const agenda = db.prepare('SELECT jid FROM contacts WHERE name IS NOT NULL')
+  const recentChats = db.prepare(
+    "SELECT chat FROM messages WHERE chat LIKE '%@s.whatsapp.net' OR chat LIKE '%@lid' GROUP BY chat ORDER BY MAX(ts) DESC LIMIT ?",
+  )
   const contactRows = db.prepare('SELECT jid, name AS nome, alt FROM contacts WHERE jid = ?1 OR alt = ?1')
   const pruneOld = db.prepare('DELETE FROM messages WHERE ts < ?')
   const dropAgent = db.prepare('DELETE FROM agents WHERE name = ?')
@@ -350,6 +353,27 @@ export function openStore(path: string) {
         if (c.alt) byJid.set(c.alt, c)
       }
       return out.slice(0, limit)
+    },
+    /**
+     * Para uma busca ainda vazia: as pessoas das conversas mais recentes que estão no banco e, se sobrar lugar,
+     * o começo da agenda. Cada pessoa uma vez só, mesmo com dois endereços.
+     */
+    recentContacts(limit = 8): StoredContact[] {
+      const all = allContacts.all().map((r) => ({ ...r }) as StoredContact)
+      const out: StoredContact[] = []
+      const seen = new Set<string>()
+      const add = (jid: string): void => {
+        if (seen.has(jid) || out.length >= limit) return
+        const rows = all.filter((c) => c.jid === jid || c.alt === jid)
+        const jids = [...new Set([jid, ...rows.flatMap((r) => [r.jid, ...(r.alt ? [r.alt] : [])])])]
+        if (jids.some((j) => seen.has(j))) return
+        for (const j of jids) seen.add(j)
+        const main = jids.find((j) => j.endsWith('@s.whatsapp.net')) ?? jid
+        out.push({ jid: main, nome: rows.find((r) => r.nome)?.nome ?? null, apelido: rows.find((r) => r.apelido)?.apelido ?? null, alt: jids.find((j) => j !== main) ?? null })
+      }
+      for (const row of recentChats.all(limit * 4)) add(String(row.chat))
+      for (const c of all) if (c.nome) add(c.jid)
+      return out
     },
     /**
      * O contato dono deste endereço: o nome que o dono salvou na agenda e os endereços dele (número e LID).

@@ -5,6 +5,8 @@ import { plural, quando } from '../lib.js'
 import { estaAqui, fila, gravarLista, lugarDaPergunta } from './ajustes-campos.js'
 import { descreverGrupo, lerNumero, mesmoNumero, nomeDoAparelho, nomeDoNumero, numeroDoContato } from './ajustes-lib.js'
 
+const ESPERA_MS = 250 // entre a última tecla e a busca
+
 /** Linha com um botão no fim. O botão diz a mesma palavra em todas: `sobre` completa para o leitor de tela. */
 function item(titulo, texto, acao, sobre = titulo) {
   if (acao) acao.setAttribute('aria-label', `${acao.textContent}: ${sobre}`)
@@ -17,7 +19,10 @@ function comLugar(rotulo, faz, opcoes) {
   return no
 }
 
-/** Campo com botão que procura. `buscar(texto)` devolve os nós do resultado, ou `{ erro }`. `aoComecar`: apaga a resposta da vez anterior. */
+/**
+ * Campo que procura enquanto o dono escreve, e também pelo botão. `buscar(texto)` devolve os nós do resultado, ou
+ * `{ erro }`; com texto vazio, devolve sugestões (ou nada). `aoComecar`: apaga a resposta da vez anterior.
+ */
 function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
   const resultado = el('div')
   // Só a contagem é anunciada: a pergunta de uma linha abre aqui dentro e já leva o foco.
@@ -31,25 +36,58 @@ function procura({ rotulo, ajuda, acao, buscar, aoComecar }) {
     e.preventDefault()
     enviar.click()
   } }, c.no, contagem, resultado)
-  async function ir() {
+  let espera
+  let vez = 0 // uma resposta que chega depois de outro pedido não entra na tela
+  /** `aoVivo`: o dono ainda está escrevendo. O resultado anterior fica até o novo chegar, e erro de formato não aparece. */
+  async function ir(aoVivo = false) {
+    const esta = ++vez
+    clearTimeout(espera)
     c.erro('')
     await aoComecar()
-    resultado.replaceChildren()
-    contagem.textContent = ''
+    if (!aoVivo) {
+      resultado.replaceChildren()
+      contagem.textContent = ''
+    }
     try {
       const achado = await buscar(c.controle.value.trim())
+      if (esta !== vez) return
       if (!achado.erro) {
         resultado.replaceChildren(...achado)
         const n = resultado.querySelectorAll('.item').length
         contagem.textContent = n ? plural(n, 'resultado', 'resultados') : resultado.textContent
         return
       }
+      if (aoVivo) return void resultado.replaceChildren()
       c.erro(achado.erro)
     } catch (e) {
+      if (esta !== vez || aoVivo) return
       c.erro(fraseDoErro(e))
     }
     if (estaAqui(no)) c.controle.focus()
   }
+  /** Campo vazio: o que `buscar('')` sugere, para o dono só tocar. Não apaga a resposta de uma ação que acabou de terminar. */
+  async function sugerir() {
+    const esta = ++vez
+    clearTimeout(espera)
+    const achado = await buscar('').catch(() => [])
+    if (esta !== vez || c.controle.value.trim() || achado.erro) return
+    resultado.replaceChildren(...achado)
+    contagem.textContent = ''
+  }
+  c.controle.addEventListener('input', () => {
+    clearTimeout(espera)
+    const texto = c.controle.value.trim()
+    if (!texto) return c.erro(''), void sugerir()
+    if (texto.length >= 2) espera = setTimeout(() => ir(true), ESPERA_MS)
+  })
+  c.controle.addEventListener('focus', () => !c.controle.value.trim() && !resultado.firstChild && void sugerir())
+  // Seta para baixo leva do campo ao primeiro resultado.
+  no.addEventListener('keydown', (e) => {
+    const primeiro = e.key === 'ArrowDown' && document.activeElement === c.controle && resultado.querySelector('button')
+    if (!primeiro) return
+    e.preventDefault()
+    primeiro.focus()
+  })
   return {
     no,
     /** Chame no começo da ação; a função devolvida, no fim: limpa a busca, se o dono já não começou outra. */
@@ -75,22 +113,28 @@ const procuraDeNumero = ({ rotulo, tem, aoEscolher, aoTirar, aoComecar }) =>
     ajuda: 'O nome, como está na agenda, ou o número com o código do país.',
     acao: 'Procurar',
     async buscar(texto) {
-      if (texto.length < 2) return { erro: 'Escreva um nome ou um número.' }
-      const { numero, erro } = lerNumero(texto)
-      if (erro) return { erro }
       const escolher = (n, nome, detalhe) => {
         if (!tem(n)) return item(nome, detalhe, comLugar('Adicionar', (onde) => aoEscolher(n, nome, onde)))
         return item(nome, detalhe, aoTirar && botao('Tirar', () => aoTirar(n, nome)))
       }
-      if (numero) return [lista(escolher(numero, nomeDoNumero(numero), tem(numero) ? 'Já está na lista.' : 'Confira o número antes de adicionar.'))]
-      const contatos = await api(`/api/contatos?busca=${encodeURIComponent(texto)}`)
-      if (!contatos.length) return [el('p', { className: 'nota' }, `Ninguém na agenda com “${texto}”. Você também pode digitar o número, começando por + e o código do país.`)]
-      return [
+      const linhas = (contatos) =>
         lista(...contatos.map((c) => {
           const n = numeroDoContato(c)
           const nome = c.nome ?? c.apelido ?? nomeDoNumero(n)
           return escolher(n, nome, [n.includes('@') ? 'Sem número conhecido' : nomeDoNumero(n), tem(n) && 'já está na lista'].filter(Boolean).join(', '))
-        })),
+        }))
+      if (!texto) {
+        const recentes = (await api('/api/contatos?sugestoes=1')).filter((c) => !tem(numeroDoContato(c)))
+        return recentes.length ? [el('p', { className: 'nota' }, 'Sugestões das conversas recentes e da agenda. Escreva para procurar.'), linhas(recentes)] : []
+      }
+      if (texto.length < 2) return { erro: 'Escreva um nome ou um número.' }
+      const { numero, erro } = lerNumero(texto)
+      if (erro) return { erro }
+      if (numero) return [lista(escolher(numero, nomeDoNumero(numero), tem(numero) ? 'Já está na lista.' : 'Confira o número antes de adicionar.'))]
+      const contatos = await api(`/api/contatos?busca=${encodeURIComponent(texto)}`)
+      if (!contatos.length) return [el('p', { className: 'nota' }, `Ninguém na agenda com “${texto}”. Você também pode digitar o número, começando por + e o código do país.`)]
+      return [
+        linhas(contatos),
         contatos.length >= 20 && el('p', { className: 'nota' }, 'Só os 20 primeiros aparecem. Escreva mais do nome para achar os outros.'),
       ].filter(Boolean)
     },
@@ -329,10 +373,11 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     ajuda: 'Só um grupo de que você participa.',
     acao: 'Procurar',
     async buscar(texto) {
-      if (texto.length < 2) return { erro: 'Escreva pelo menos duas letras do nome do grupo.' }
-      const grupos = await api(`/api/grupos?busca=${encodeURIComponent(texto)}`)
-      if (!grupos.length) return [el('p', { className: 'nota' }, `Nenhum grupo seu tem “${texto}” no nome.`)]
+      if (texto.length === 1) return { erro: 'Escreva pelo menos duas letras do nome do grupo.' }
+      const grupos = await api(texto ? `/api/grupos?busca=${encodeURIComponent(texto)}` : '/api/grupos?sugestoes=1')
+      if (!grupos.length) return texto ? [el('p', { className: 'nota' }, `Nenhum grupo seu tem “${texto}” no nome.`)] : []
       return [
+        !texto && el('p', { className: 'nota' }, 'Os seus grupos, por ordem de nome. Escreva para procurar.'),
         el('p', { className: 'nota' }, 'Qualquer pessoa pode criar um grupo com o mesmo nome e pôr você nele. Confira os detalhes.'),
         lista(...grupos.map((g) => item(g.nome, `${descreverGrupo(g)}${tem(g.jid) ? '. Já está liberado' : ''}.`, tem(g.jid) ? undefined : comLugar('Liberar', async (li) => {
           const terminar = grupo.marcar()

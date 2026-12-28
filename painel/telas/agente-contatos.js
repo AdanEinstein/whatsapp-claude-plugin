@@ -11,6 +11,7 @@ const LIMITE = 20 // quantos `GET /api/contatos` devolve
 
 const quem = (nome, numero) => [el('span', { className: 'linha-titulo' }, nome), numero && el('span', { className: 'linha-texto' }, numero)]
 const buscar = (texto) => api(`/api/contatos?${new URLSearchParams({ busca: texto })}`)
+const sugerir = () => api('/api/contatos?sugestoes=1')
 
 /** Quem é cada endereço. Só guarda o que a agenda do servidor respondeu nesta visita. */
 export function agendaDaTela() {
@@ -45,7 +46,7 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
   const escolhidos = el('div')
   const achados = el('ul', { className: 'lista', hidden: true })
   const dito = el('p', { className: 'nota', role: 'status' })
-  const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search', oninput: agendar, onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), procurar()) })
+  const entrada = el('input', { type: 'search', autocomplete: 'off', enterKeyHint: 'search', oninput: agendar, onfocus: () => !entrada.value.trim() && achados.hidden && void mostrarSugestoes(), onkeydown: (e) => e.key === 'Enter' && (e.preventDefault(), procurar()) })
   const busca = campo({ rotulo: 'Procurar na agenda', ajuda: 'Nome ou número. Quem não está na agenda entra pelo número, com o código do país (55 no Brasil).', controle: entrada })
   let relogio
   let abertos = false // a lista recolhida foi aberta
@@ -69,6 +70,18 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     aoDigitar()
     dito.textContent = ''
     if (entrada.value.trim()) relogio = setTimeout(procurar, ESPERA_MS)
+    else void mostrarSugestoes()
+  }
+
+  /** Campo vazio: as conversas recentes, para o dono só tocar. `calado`: não troca o recado que está na tela. */
+  async function mostrarSugestoes(calado = false) {
+    const este = ++pedido
+    const pessoas = await sugerir().catch(() => [])
+    if (este !== pedido || entrada.value.trim()) return
+    const novas = pessoas.filter((p) => !temAlgum(p.jids))
+    achados.replaceChildren(...novas.map(linhaDeAchado))
+    achados.hidden = !achados.firstChild
+    if (!calado) dito.textContent = novas.length ? 'Sugestões das conversas recentes e da agenda. Escreva para procurar.' : ''
   }
 
   function acrescentar(jids, nome) {
@@ -79,6 +92,7 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     desenhar()
     dito.textContent = `${nome} entrou na lista.`
     entrada.focus()
+    void mostrarSugestoes(true)
   }
 
   function linhaDeAchado(pessoa) {
@@ -152,5 +166,15 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     if (noTitulo) escolhidos.querySelector('.recolhe')?.focus()
   }
   desenhar()
-  return { no: el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos), desenhar, focar: () => entrada.focus(), procurando: () => entrada.value.trim(), pendente }
+  const no = el('div', { className: 'seletor' }, busca.no, dito, achados, escolhidos)
+  // Setas andam entre o campo e os achados, como em toda busca.
+  no.addEventListener('keydown', (e) => {
+    const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    const paradas = [entrada, ...achados.querySelectorAll('button')]
+    const proxima = passo && paradas.includes(document.activeElement) && paradas[paradas.indexOf(document.activeElement) + passo]
+    if (!proxima) return
+    e.preventDefault()
+    proxima.focus()
+  })
+  return { no, desenhar, focar: () => entrada.focus(), procurando: () => entrada.value.trim(), pendente }
 }

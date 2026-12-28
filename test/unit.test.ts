@@ -4605,6 +4605,23 @@ test('painel dados: contatos e grupos vão como dado; sem conexão, os grupos di
   assert.deepEqual(await api('GET', '/api/contatos?busca=ana'), [200, [{ nome: 'Ana', apelido: '<img src=x>', jids: ['5511900000001@s.whatsapp.net'] }]])
   assert.deepEqual(await api('GET', `/api/grupos?busca=${encodeURIComponent('família')}`), [200, [FAMILIA]])
   assert.deepEqual(await api('GET', '/api/grupos'), [200, []])
+  // Campo ainda vazio: as conversas recentes primeiro, depois a agenda; cada pessoa uma vez, sem texto de mensagem.
+  store.saveContact({ id: '5511900000002@s.whatsapp.net', lid: '88@lid', name: 'Bia' })
+  store.saveContact({ id: '5511900000003@s.whatsapp.net', notify: 'sem nome na agenda' })
+  const fala = (chat: string, ts: number) => store.save(msg(`m${ts}`, ts, 'SEGREDO da conversa', false, chat), true)
+  fala('88@lid', 30)
+  fala('5511900000002@s.whatsapp.net', 20)
+  fala('5511977776666@s.whatsapp.net', 10)
+  fala('120363000000000001@g.us', 40)
+  const [, sugeridos] = await api('GET', '/api/contatos?sugestoes=1')
+  assert.deepEqual(sugeridos, [
+    { nome: 'Bia', apelido: 'Fulano', jids: ['5511900000002@s.whatsapp.net', '88@lid'] }, // "Fulano" é o nome que a mensagem de teste traz
+    { nome: null, apelido: 'Fulano', jids: ['5511977776666@s.whatsapp.net'] },
+    { nome: 'Ana', apelido: '<img src=x>', jids: ['5511900000001@s.whatsapp.net'] },
+  ])
+  assert.ok(!JSON.stringify(sugeridos).includes('SEGREDO'))
+  assert.deepEqual(await api('GET', '/api/contatos?sugestoes=0'), [200, []])
+  assert.deepEqual(await api('GET', '/api/grupos?sugestoes=1'), [200, [FAMILIA]])
   wire.online = false
   const [status, { erro }] = await api('GET', '/api/grupos?busca=avisos')
   assert.equal(status, 503)
