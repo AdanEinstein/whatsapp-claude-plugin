@@ -114,6 +114,7 @@ function mundo(m: Mundo, depois: (f: Falso) => void | Promise<void> = () => {}, 
     await f.bridge.view()
     await depois(f)
   })()
+  f.preparo.catch(() => {}) // trocar de cenário no meio fecha o banco; quem espera por ela é `view`
   return f
 }
 

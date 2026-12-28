@@ -32,7 +32,9 @@ export const tela = {
     const topo = el('div', { className: 'ferramentas-topo' })
     const lista = el('div', { className: 'ferramentas-servidores' })
     const fim = el('div')
-    const corpo = el('div', {}, el('p', { className: 'nota' }, 'Perguntando aos servidores o que eles oferecem…'), esqueleto(4))
+    const espera = el('p', { className: 'nota', role: 'status' }, 'Perguntando aos servidores o que eles oferecem…')
+    const demora = setTimeout(() => (espera.textContent = 'Um dos servidores está demorando. Pode levar até um minuto.'), 5_000)
+    const corpo = el('div', { className: 'ferramentas-corpo' }, espera, esqueleto(4))
     raiz.append(el('p', { className: 'ferramentas-intro' }, 'Um agente só usa uma ferramenta liberada aqui e escolhida nele. Nada vem liberado.'), corpo)
 
     // ---- O que vale para a tela inteira ----
@@ -374,6 +376,7 @@ export const tela = {
     return {
       fechar() {
         fechada = true
+        clearTimeout(demora)
         document.removeEventListener('visibilitychange', conferir)
       },
     }

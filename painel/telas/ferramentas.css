@@ -1,5 +1,6 @@
 /* Ferramentas. As folhas de todas as telas valem no painel inteiro: aqui tudo começa por uma classe que é só desta tela. */
-.ferramentas-intro { margin-block-end: var(--e5); }
+.ferramentas-intro { margin-block-end: var(--e5); text-wrap: balance; }
+.ferramentas-corpo > .esqueleto { margin-block-start: var(--e3); }
 .ferramentas-topo { display: grid; gap: var(--e3); }
 .ferramentas-topo:not(:empty) { margin-block-end: var(--e6); }
 .tela-ferramentas a.botao { text-decoration: none; }
@@ -61,10 +62,11 @@
 .ferramentas-pergunta { display: grid; gap: var(--e3); }
 
 .ferramentas-painel .lista { margin-block-start: var(--e2); }
-.ferramentas-parametro { padding-block: var(--e3); }
+.ferramentas-parametro { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: start; padding-block: var(--e3); }
+.ferramentas-parametro > form { grid-column: 1 / -1; }
 .ferramentas-sobre { display: grid; gap: var(--e1); }
-.ferramentas-acoes { display: flex; flex-wrap: wrap; gap: 0 var(--e5); }
-.ferramentas-acoes .botao { min-inline-size: var(--toque); justify-content: start; }
+.ferramentas-acoes { display: grid; justify-items: end; margin-block: -0.6rem; }
+.ferramentas-acoes .botao { min-inline-size: var(--toque); justify-content: end; }
 .ferramentas-fixo { display: flex; align-items: start; gap: var(--e2); }
 .ferramentas-fixo .icone { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.15rem; }
 .ferramentas-fixo > span { min-inline-size: 0; }
@@ -91,4 +93,9 @@
   .ferramentas-servidor { grid-template: auto 1fr / 17rem minmax(0, 1fr); column-gap: var(--e7); }
   .ferramentas-oferta { grid-area: 1 / 2 / span 2; }
 }
-@media (prefers-reduced-motion: reduce) { .ferramentas-abre > .icone, .ferramentas-esquema summary .icone { transition: none; } }
+/* O que se abre aparece onde o dono tocou; nada mais se mexe. */
+.ferramentas-painel, .ferramentas-painel .confirmacao, .ferramentas-servidor > div > div > .confirmacao, .ferramentas-novo { animation: surgir 0.18s var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  .ferramentas-abre > .icone, .ferramentas-esquema summary .icone { transition: none; }
+  .ferramentas-painel, .ferramentas-painel .confirmacao, .ferramentas-servidor > div > div > .confirmacao, .ferramentas-novo { animation: none; }
+}
