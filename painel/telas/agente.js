@@ -1,13 +1,12 @@
 // Um agente: criar, editar, ligar, apagar. Salvar manda só o que mudou, e os avisos do servidor aparecem no bloco
 // a que se referem. A chave do alto vale na hora; as caixas de marcar entram no Salvar.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, opcao, recado, trocar, vazio } from '../componentes.js'
+import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, focar, icone, opcao, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
-import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
+import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
-import { avisoDeRisco } from './ferramentas-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
 const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens', ferramentas: 'ferramentas', entregas: 'entrega de arquivos' }

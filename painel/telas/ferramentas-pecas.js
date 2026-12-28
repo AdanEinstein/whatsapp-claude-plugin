@@ -1,13 +1,8 @@
 // A linha de uma ferramenta: fechada, diz a situação; aberta, mostra tudo o que o servidor escreve sobre ela, e só então
 // a chave que libera. Nome, descrição e parâmetro são texto de terceiros: passam por `mostrarTexto` e entram como texto.
 import { api } from '../api.js'
-import { botao, campo, chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
+import { aviso, avisoDeRisco, botao, campo, chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
 import { alcance, entreAspas, expostos, fixosPerdidos, fraseDoRisco, leDados, lerFixo, mostrarFixos, mostrarTexto, mostrarValor, oQueMudou, parametros, pista, riscoCurto, semOcultos, semPerdidos, situacao, temMais } from './ferramentas-lib.js'
-
-/** Algo que o dono precisa saber sobre o que está logo acima. */
-export const aviso = (...filhos) => el('p', { className: 'ferramentas-aviso' }, icone('atencao'), el('span', {}, ...filhos))
-/** O risco de verdade: vermelho, sobre o preto. `filhos`: o que fazer. */
-export const avisoDeRisco = (frase, ...filhos) => el('div', { className: 'quadro de-risco ferramentas-risco' }, el('p', { className: 'risco' }, icone('atencao'), el('span', {}, frase)), ...filhos)
 
 const linkDoAgente = (nome) => el('a', { href: `#/agente?${new URLSearchParams({ nome })}` }, nome)
 const ligados = (nomes, fim = ' e ') => nomes.flatMap((n, i) => [i ? (i === nomes.length - 1 ? fim : ', ') : '', linkDoAgente(n)])
@@ -161,11 +156,11 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
     }
     function montarFormulario(escrito, focarCampo = true) {
       const atual = p.fixo ? p.valor : undefined
-      const opcao = (valor, rotulo, marcada) => el('option', { value: valor, selected: marcada }, rotulo)
+      const alternativa = (valor, rotulo, marcada) => el('option', { value: valor, selected: marcada }, rotulo)
       const controle = p.opcoes
-        ? el('select', {}, opcao('', 'Escolha', !p.fixo), p.opcoes.map((o, i) => opcao(String(i), typeof o === 'string' ? mostrarTexto(o) : JSON.stringify(o), JSON.stringify(o) === JSON.stringify(atual))))
+        ? el('select', {}, alternativa('', 'Escolha', !p.fixo), p.opcoes.map((o, i) => alternativa(String(i), typeof o === 'string' ? mostrarTexto(o) : JSON.stringify(o), JSON.stringify(o) === JSON.stringify(atual))))
         : p.tipo === 'boolean'
-          ? el('select', {}, opcao('', 'Escolha', !p.fixo), opcao('true', 'Sim', atual === true), opcao('false', 'Não', atual === false))
+          ? el('select', {}, alternativa('', 'Escolha', !p.fixo), alternativa('true', 'Sim', atual === true), alternativa('false', 'Não', atual === false))
           : ['string', 'integer', 'number'].includes(p.tipo)
             ? el('input', { type: 'text', inputMode: p.tipo === 'string' ? undefined : 'decimal', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, value: atual === undefined ? '' : String(atual) })
             : el('textarea', { rows: 3, autocapitalize: 'none', spellcheck: false, value: atual === undefined ? '' : JSON.stringify(atual) })

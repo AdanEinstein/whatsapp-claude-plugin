@@ -1,9 +1,9 @@
 // Agentes: a lista, com a chave de cada um. Tocar no nome abre a tela dele (agente.js).
 import { api } from '../api.js'
-import { el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
+import { aviso, el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
 import { agendaDaTela } from './agente-contatos.js'
 import { avisoCurto, calados, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, resumo, sobreposicoes } from './agentes-lib.js'
-import { aviso, chaveDoAgente, enderecoDoAgente, horaDoServidor } from './agentes-pecas.js'
+import { chaveDoAgente, enderecoDoAgente, horaDoServidor } from './agentes-pecas.js'
 
 const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
 

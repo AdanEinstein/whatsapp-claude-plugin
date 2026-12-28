@@ -1,10 +1,10 @@
 // Ferramentas: os servidores MCP do dono e o que cada um oferece. Uma ferramenta só funciona num agente se estiver
 // liberada aqui e escolhida nele. As travas são do servidor do painel (src/bridge.ts); esta tela as mostra e as aciona.
 import { api } from '../api.js'
-import { botao, campo, chave, confirmacao, el, esqueleto, falha, focar, fraseDoErro, linha, recado, trocar, vazio } from '../componentes.js'
+import { aviso, botao, campo, chave, confirmacao, el, esqueleto, falha, focar, fraseDoErro, linha, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { campoDaRecusa, emOrdem, entreAspas, expostos, filtrar, fraseDoRisco, mostrarTexto, validarServidor } from './ferramentas-lib.js'
-import { aviso, linhaDaFerramenta } from './ferramentas-pecas.js'
+import { linhaDaFerramenta } from './ferramentas-pecas.js'
 
 // Ler a tela pergunta a cada servidor MCP ligado o que ele oferece: subir um programa pode levar 30 s, e responder, 60 s.
 const PRAZO_MS = 130_000
