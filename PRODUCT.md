@@ -41,7 +41,7 @@ A configuração acontece onde o dono está: no próprio WhatsApp, mandando mens
 
 ## Capabilities and Constraints
 
-Confirmado no README e no código (versão 0.3.1):
+Confirmado no README e no código (versão 0.3.2):
 
 - Lê conversas não lidas e responde com aprovação do dono.
 - Agentes autônomos com instruções, horário, contatos, modelo e limites próprios.
