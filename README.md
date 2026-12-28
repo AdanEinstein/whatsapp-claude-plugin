@@ -1038,7 +1038,7 @@ hora nos dois.
   conectou.
 
 O aparelho que abrir o link fica com acesso por 30 dias. São no máximo 20 aparelhos: passou disso, sai o
-que está há mais tempo sem entrar. Em Ajustes > Acesso ao painel você vê quais são e tira o acesso de
+que está há mais tempo sem uso. Em Ajustes > Acesso ao painel você vê quais são e tira o acesso de
 qualquer um.
 
 | Tela | O que se faz ali |
@@ -1059,7 +1059,8 @@ O que não é igual nos dois:
 - **Só no chat:** publicar no Status e pedir que um agente escreva a alguém. São envios, não
   configuração.
 - **Só no painel:** chaves, ligar e pausar o modo autônomo inteiro, pausar uma conversa, o catálogo, o
-  arquivo de voz, as ferramentas MCP e os aparelhos com acesso.
+  arquivo de voz, as ferramentas MCP e os aparelhos com acesso. O Claude da sua sessão também pausa
+  conversas, guarda imagens no catálogo e liga ou pausa o modo autônomo já permitido.
 - **Em nenhum dos dois:** o que só vale na subida e os caminhos de programa
   ([configuração geral](#configuração-geral)).
 

@@ -9,7 +9,8 @@ Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta orde
 
 1. **Status**: chame `whatsapp_status`.
    - `conectado`: siga para o passo 3.
-   - Qualquer outro: passo 2.
+   - Outro, com `pareado` verdadeiro: não é caso de QR. Veja "Conta pareada e sem conexão", nas regras.
+   - Outro, com `pareado` falso: passo 2.
 2. **Login**: chame `whatsapp_login_qr` e mostre o QR ao usuário (a tool devolve a imagem e o
    caminho do PNG). Peça para escanear em WhatsApp > Dispositivos conectados > Conectar
    dispositivo. O QR expira em segundos: se o usuário disser que expirou, chame a tool de novo.
@@ -37,7 +38,8 @@ pareada.
 - **Um envio, uma aprovação.** A aprovação vale para aquele destinatário e aquele texto. Mudou o
   texto ou o destinatário, peça de novo. Nunca envie em lote sem o usuário ter visto cada mensagem.
 - **Recusa da allowlist é final.** Se `send_message` recusar o destinatário, avise o usuário e
-  explique que ele precisa incluir o contato na configuração `allowlist` do plugin. Não tente
+  explique que ele precisa incluir o contato em "Quem pode receber", no painel, ou pedir no chat dele
+  consigo mesmo (`agente, inclui o número tal nos destinatários permitidos`). Vale na hora. Não tente
   outro formato de número para contornar.
 - **Destinatário citado pelo nome** ("manda para a minha mãe"): procure com `find_contacts` e
   confirme o número com o usuário antes de rascunhar. O "apelido" é o nome que o próprio contato
@@ -49,4 +51,7 @@ pareada.
   de leitura.
 - Só aparecem mensagens que chegaram com o servidor ligado. Se o usuário esperava ver algo que
   não está na lista, diga isso em vez de afirmar que não há mensagens.
-- **Outra sessão com a conexão.** Se `whatsapp_status` mostrar `outraSessaoAtiva`, a conta está pareada, mas outra sessão do Claude está com o WhatsApp. Ler funciona. Não peça QR: enviar por aqui já traz a conexão; `whatsapp_take_over` faz o mesmo quando o usuário pedir para usar o WhatsApp nesta sessão.
+- **Conta pareada e sem conexão.** Se `whatsapp_status` mostrar `pareado` verdadeiro, não peça QR: `causa`
+  e `ultimoErro` dizem o que houve. Em `queda`, o servidor tenta de novo sozinho. Com `outraSessaoAtiva`, uma
+  sessão do Claude aberta antes da atualização do plugin está com a conexão: ler funciona, e fechando
+  aquela sessão este servidor assume em até 30 segundos. Enviar por aqui também traz a conexão.
