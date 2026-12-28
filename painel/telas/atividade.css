@@ -1,0 +1,96 @@
+/* Toda regra começa por .tela-atividade: as folhas de todas as telas carregam juntas. */
+
+/* ---- Conversas em pausa ---- */
+
+.tela-atividade .sem-pausas:not(:empty) { display: grid; justify-items: start; gap: var(--e3); margin-block-start: var(--e3); }
+.tela-atividade .pausas .linha-titulo { overflow-wrap: anywhere; }
+/* Sem pausas, o botão sobe para a linha do título e a lista começa antes. Em `em`: com o texto ampliado, ele fica embaixo. */
+@media (min-width: 22em) {
+  .tela-atividade .sem-nenhuma .pausas-topo { justify-content: end; margin-block-start: -3.9625rem; }
+}
+.tela-atividade .pausas-topo .botao { padding-inline: var(--e4); }
+.tela-atividade .pausas-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); }
+.tela-atividade .lista-pausas { margin-block-start: var(--e3); }
+.tela-atividade .pausa { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: center; padding-block: var(--e2); }
+.tela-atividade .pausa .linha-titulo { align-self: end; }
+.tela-atividade .pausa .linha-texto { grid-column: 1; grid-row: 2; align-self: start; }
+.tela-atividade .pausa .botao { grid-column: 2; grid-row: 1 / span 2; }
+.tela-atividade .quadro-da-linha { grid-column: 1 / -1; }
+.tela-atividade .quadro-da-linha .confirmacao { margin-block: var(--e2); }
+.tela-atividade .pausa-tempo { display: grid; gap: var(--e4); }
+.tela-atividade .pausa-tempo .campo, .tela-atividade .pausas .campo { max-inline-size: 24rem; }
+.tela-atividade .tempo-e-unidade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e2); }
+.tela-atividade .quadro .recado[data-tom="erro"] { padding: 0; }
+.tela-atividade .contatos { margin-block-start: var(--e2); }
+.tela-atividade .contato { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--e4); inline-size: 100%; min-height: 3.5rem; padding: var(--e2) 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; hyphens: manual; cursor: pointer; }
+.tela-atividade .contato .linha-texto { grid-column: 1; grid-row: 2; }
+.tela-atividade .contato .icone { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); }
+@media (hover: hover) { .tela-atividade .contato:hover { background: var(--teal-deep); } }
+
+/* ---- Filtro: um trilho que rola no celular e quebra a linha no computador ---- */
+
+.tela-atividade .filtro { min-inline-size: 0; margin: var(--e5) 0 0; padding: 0; border: 0; }
+.tela-atividade .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) 3rem var(--e1) var(--margem-i); mask-image: linear-gradient(to right, var(--ink) calc(100% - 3rem), transparent); overflow-x: auto; scrollbar-width: none; }
+.tela-atividade .filtro label { position: relative; flex: none; cursor: pointer; }
+.tela-atividade .filtro input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.tela-atividade .filtro span { display: flex; align-items: center; min-height: var(--toque); padding-inline: var(--e3); border: 1px solid var(--rule); border-radius: 3px; }
+.tela-atividade .filtro input:checked + span { border-color: var(--ink); background: var(--ink); color: var(--rail); }
+.tela-atividade .filtro input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 2px; }
+@media (hover: hover) { .tela-atividade .filtro label:hover input:not(:checked) + span { background: var(--teal-deep); } }
+/* Com mouse não há como arrastar o trilho: ali as opções também quebram a linha. */
+@media (min-width: 56rem), (hover: hover) and (pointer: fine) { .tela-atividade .filtro-opcoes { flex-wrap: wrap; margin-inline: 0; padding-inline: 0; mask-image: none; } }
+.tela-atividade .filtro + div > h2 { margin-block-start: var(--e5); }
+.tela-atividade .filtro + div > .nota { margin-block-start: var(--e3); }
+.tela-atividade .filtro + div > h2 + .nota { margin-block-start: var(--e1); }
+.tela-atividade .filtro + div > .decisoes { margin-block-start: var(--e3); }
+.tela-atividade .filtro + div .lista { margin-block-start: 0; }
+
+/* ---- As decisões: tabela de horários, com a situação em palhetas ---- */
+
+.tela-atividade .novas { position: sticky; inset-block-start: var(--e2); z-index: 1; display: grid; justify-items: center; block-size: 0; overflow: visible; }
+.tela-atividade .novas .botao { animation: surgir 0.2s var(--ease); }
+.tela-atividade .decisoes { container-type: inline-size; margin-block-start: var(--e5); scroll-margin-block-start: var(--e4); outline: none; }
+.tela-atividade .dia + .dia { margin-block-start: var(--e6); }
+.tela-atividade .dia .lista { margin-block-start: var(--e2); }
+.tela-atividade .decisao { --cw: min(0.875rem, calc((100cqi - 4rem) / 14 - 2px)); --letreiro: calc(14 * (var(--cw) + 2px) - 2px); display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; column-gap: var(--e3); align-items: baseline; padding-block: var(--e3); content-visibility: auto; contain-intrinsic-block-size: auto 7rem; }
+.tela-atividade .decisao time { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.tela-atividade .quem { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1.125rem; min-inline-size: 0; overflow-x: clip; }
+.tela-atividade .quem > * { min-inline-size: 0; }
+/* O ponto separa nome e agente na mesma linha; quando o agente desce, ele cai fora da borda e some. */
+.tela-atividade .agente { position: relative; }
+.tela-atividade .agente::before { content: "·"; position: absolute; inset-inline-start: -0.6875rem; }
+.tela-atividade .decisao > .botao { margin-block: -0.75rem; }
+.tela-atividade .situacao, .tela-atividade .motivo { grid-column: 2 / -1; }
+.tela-atividade .situacao { margin-block-start: var(--e1); }
+.tela-atividade .motivo { margin-block-start: var(--e1); line-height: 1.4; }
+.tela-atividade .decisao > .recado { grid-column: 1 / -1; }
+.tela-atividade .decisao:focus-within { content-visibility: visible; } /* senão o anel de foco sai cortado */
+.tela-atividade .decisoes a.botao { text-decoration: none; }
+.tela-atividade .fim { margin-block-start: var(--e5); }
+
+@container (min-width: 34rem) {
+  .tela-atividade .decisao { grid-template-columns: 3.25rem var(--letreiro) minmax(0, 1fr) auto; }
+  .tela-atividade .quem { grid-column: 2 / span 2; }
+  .tela-atividade .situacao { grid-column: 2; grid-row: 2; }
+  .tela-atividade .motivo { grid-column: 3 / -1; grid-row: 2; margin-block-start: 0; }
+}
+@container (min-width: 50rem) {
+  .tela-atividade .decisao { grid-template-columns: 3.25rem minmax(0, 5fr) var(--letreiro) minmax(0, 7fr) 4rem; column-gap: var(--e4); }
+  .tela-atividade .quem { grid-column: 2; display: grid; }
+  .tela-atividade .quem .linha-texto { grid-column: 1; grid-row: 2; }
+  .tela-atividade .agente::before { content: none; }
+  .tela-atividade .situacao { grid-column: 3; grid-row: 1; margin: 0; }
+  .tela-atividade .motivo { grid-column: 4; grid-row: 1; }
+  .tela-atividade .decisao > .botao { grid-column: 5; grid-row: 1; justify-content: end; }
+}
+/* Texto muito ampliado: a palheta teria de encolher, então a situação sai em texto comum, como na faixa. */
+@container (max-width: 15rem) {
+  .tela-atividade .decisao { grid-template-columns: minmax(0, 1fr) auto; }
+  .tela-atividade .quem, .tela-atividade .situacao, .tela-atividade .motivo { grid-column: 1 / -1; }
+  .tela-atividade .situacao .celulas { display: none; }
+  .tela-atividade .situacao .so-leitor { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) { .tela-atividade .novas .botao { animation: none; } }
+@media (forced-colors: active) {
+  .tela-atividade .filtro input:checked + span { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+}
