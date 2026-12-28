@@ -35,6 +35,7 @@ const NOMES = [
   // Ferramentas (600 a 699)
 
   // Ajustes (700 a 799)
+  'ajustes',
 ]
 
 // Uma tela que não carregou some da lista, e o resto do painel continua. Sem o Início não há painel (ver partida.js).
