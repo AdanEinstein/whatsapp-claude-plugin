@@ -14,7 +14,7 @@
 <meta property="og:locale" content="pt_BR">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="WhatsApp + Claude: o Claude lê e responde o seu WhatsApp">
-<meta property="og:description" content="Plugin do Claude Code e servidor MCP, de código aberto. Responde com a sua aprovação ou atende sozinho, como um atendente que você configura conversando.">
+<meta property="og:description" content="Plugin do Claude Code e servidor MCP, de código aberto. Responde com a sua aprovação ou sozinho, e você configura conversando ou pelo painel.">
 <meta property="og:url" content="https://adaneinstein.github.io/whatsapp-claude-plugin/">
 <meta property="og:image" content="https://adaneinstein.github.io/whatsapp-claude-plugin/assets/og-pt.png">
 <meta property="og:image:width" content="1200">
@@ -51,7 +51,7 @@
     <div class="board">
       <div class="board-in">
         <h1 class="headline" data-headline>O Claude lê e responde o seu WhatsApp.</h1>
-        <p class="lede">Plugin do Claude Code e servidor MCP, de código aberto. Ele responde com a sua aprovação a cada mensagem, ou sozinho, como um atendente que você configura conversando.</p>
+        <p class="lede">Plugin do Claude Code e servidor MCP, de código aberto. Ele responde com a sua aprovação a cada mensagem, ou sozinho, como um atendente que você configura conversando ou pelo painel.</p>
         <table style="--s:22;--l:47">
           <caption>Exemplo com conversas fictícias</caption>
           <thead>
@@ -99,8 +99,8 @@
   <section class="band" id="configurar">
     <div class="wrap split">
       <div>
-        <h2>Você configura pelo próprio WhatsApp</h2>
-        <p>Mande uma mensagem para você mesmo, em texto ou em áudio, começando com "agente". Não tem painel para aprender nem arquivo para editar.</p>
+        <h2>Você configura pelo WhatsApp ou pelo painel</h2>
+        <p>Mande uma mensagem para você mesmo, em texto ou em áudio, começando com "agente". Prefere uma tela? O painel local faz o mesmo, no navegador: escreva "agente, painel" e abra o link que chegar. Nos dois, a mudança vale na hora.</p>
       </div>
       <figure class="well">
         <ol class="talk">
@@ -136,7 +136,7 @@
           </table>
         </div>
       </div>
-      <p class="note">Não é da área técnica? A configuração é por conversa, mas a instalação pede alguém que use o Claude Code ou o Docker.</p>
+      <p class="note">Não é da área técnica? A configuração é por conversa ou pelo painel, mas a instalação pede alguém que use o Claude Code ou o Docker.</p>
     </div>
   </section>
 
@@ -163,11 +163,11 @@
       <div class="tracks">
         <div>
           <h3>No seu computador</h3>
-          <p>Funciona enquanto o Claude está aberto. Precisa do Claude Code ou do Claude Desktop, e do Node.js 23.6 ou mais novo.</p>
+          <p>Funciona enquanto o computador está ligado, mesmo com o Claude fechado. Precisa do Claude Code ou do Claude Desktop, e do Node.js 23.6 ou mais novo.</p>
           <ol class="steps">
             <li><div><p>Instale o plugin, direto do GitHub. As dependências vêm junto.</p>
               <div class="box"><pre class="cmd" id="cmd-step" tabindex="0"><code>claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin</code><code>claude plugin install whatsapp@whatsapp-claude-plugin</code></pre><button class="btn" type="button" data-copy="#cmd-step" data-done="Copiado" data-fail="Ctrl+C">Copiar</button></div></div></li>
-            <li><p>Responda o que a instalação pergunta: para quais números ele pode enviar e se o modo autônomo fica ligado.</p></li>
+            <li><p>Responda o que a instalação pergunta: para quais números ele pode enviar e se o modo autônomo fica ligado, necessário para configurar pelo WhatsApp. Dá para mudar depois.</p></li>
             <li><p>Peça ao Claude "conecta meu WhatsApp" e escaneie o QR code em WhatsApp, Dispositivos conectados. É uma vez só.</p></li>
           </ol>
         </div>
