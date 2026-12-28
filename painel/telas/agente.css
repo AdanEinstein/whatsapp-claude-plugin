@@ -48,8 +48,9 @@
 /* A barra fica à vista enquanto o formulário rola, por cima da navegação do celular. */
 .tela-agente .barra-salvar { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--margem)); margin-block-end: calc(-1 * var(--e6)); padding: var(--e3) var(--margem); padding-block-end: max(var(--e3), env(safe-area-inset-bottom)); background: var(--rail); }
 body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: calc(3.5rem + env(safe-area-inset-bottom)); padding-block-end: var(--e3); }
-.tela-agente .barra-acoes { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); }
-.tela-agente .barra-acoes > div { min-inline-size: 0; overflow-wrap: anywhere; }
+/* Com o texto ampliado, o botão desce em vez de espremer o recado até virar uma letra por linha. */
+.tela-agente .barra-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); }
+.tela-agente .barra-acoes > div { flex: 1 1 10rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .tela-agente .barra-acoes > .botao { flex: none; }
 .tela-agente .barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
 .tela-agente .barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }

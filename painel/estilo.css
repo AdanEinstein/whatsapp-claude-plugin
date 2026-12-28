@@ -170,6 +170,13 @@ button.achado { cursor: pointer; }
 .achado-acao { font-size: var(--t-nota); }
 button.achado > .achado-acao { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 
+/* Texto muito ampliado: a ação desce para o nome não virar uma letra por linha. */
+.lista:has(.achado) { container-type: inline-size; }
+@container (max-width: 14rem) {
+  .achado { grid-template-columns: minmax(0, 1fr); }
+  .achado > :not(.linha-titulo, .linha-texto), .achado:has(> .linha-texto) > :not(.linha-titulo, .linha-texto) { grid-column: 1; grid-row: 3; justify-self: start; }
+}
+
 /* ---- Botões ---- */
 
 .botao { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: var(--e2) min(var(--e5), 7vw); border: 1px solid var(--borda); border-radius: 3px; background: var(--botao); color: var(--ink); font: 400 var(--t-texto)/1.25 var(--text); text-decoration: none; hyphens: auto; cursor: pointer; transition: background-color 0.18s var(--ease), transform 0.12s var(--ease); }
