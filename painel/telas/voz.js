@@ -1,7 +1,7 @@
 // Voz: qual voz os agentes usam nas respostas em áudio, como ela soa e por que não saiu.
 // Nos textos, "servidor de voz" é o programa que grava a fala (o VoiceStudio); "servidor" sozinho é o deste painel.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar } from '../componentes.js'
+import { botao, campo, confirmacao, dados, el, esqueleto, falha, focar, fraseDoErro, icone, opcao, recado, trocar } from '../componentes.js'
 import { quando } from '../lib.js'
 import { cronometro, explicarFalha, FRASE, linhasDeVoz, MAX_TEXTO, mudancasDoServidor, pedeArquivo, perderiaArquivo, recusaDoArquivo, semCrases, situacaoDaVoz, vozEmUso } from './voz-lib.js'
 
@@ -277,18 +277,17 @@ export const tela = {
       if (agora !== linhasAntes) {
         linhasAntes = agora
         const comFoco = opcoes.contains(document.activeElement) && document.activeElement.value
-        opcoes.replaceChildren(...linhas.map(opcao))
+        opcoes.replaceChildren(...linhas.map(linhaDaVoz))
         if (comFoco !== false) (radios().find((r) => r.value === comFoco) ?? radios()[0])?.focus()
       }
       if (!gravando) for (const r of radios()) r.checked = r.value === (voz.ligada ? valor : '')
     }
-    const opcao = (v) =>
-      el(
-        'label',
-        { className: 'voz-opcao' },
-        el('input', { type: 'radio', name: 'voz', value: v.id, onchange: () => void escolherVoz(v) }),
-        el('span', { className: 'voz-linha' }, el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)), el('span', { className: 'voz-marca', 'aria-hidden': 'true' })),
-      )
+    function linhaDaVoz(v) {
+      const rotulo = el('span', { className: 'voz-linha' }, el('span', { className: 'voz-nome' }, v.nome, v.detalhe && el('span', { className: 'voz-detalhe' }, v.detalhe)), el('span', { className: 'voz-marca', 'aria-hidden': 'true' }))
+      const { no, controle } = opcao({ tipo: 'radio', nome: 'voz', rotulo, aoMudar: () => void escolherVoz(v) })
+      controle.value = v.id
+      return no
+    }
     /** "Salvando…" e "Salvo" na própria linha: em lista longa, o recado de baixo fica fora da tela. */
     const marcar = (id, texto) => {
       for (const r of radios()) r.closest('label').querySelector('.voz-marca').textContent = r.value === id ? texto : ''
@@ -518,7 +517,7 @@ export const tela = {
         ajuda: temChave ? 'Já há uma chave definida, que não aparece aqui. Vazio, ela continua.' : 'Só se o servidor de voz pedir. Depois de salva, ela não aparece mais.',
         controle: el('input', { type: 'password', autocomplete: 'off', maxLength: 500 }),
       })
-      const apagar = el('input', { type: 'checkbox' })
+      const apagar = opcao({ rotulo: 'Apagar a chave guardada' })
       const lugar = el('div')
       const sair = () => {
         mostrarServidor()
@@ -528,7 +527,7 @@ export const tela = {
         endereco.erro('')
         chave.erro('')
         respostaDoServidor.limpar()
-        const { mudancas, campo: errado, erro } = mudancasDoServidor({ atual: url, urlPadrao, padrao, digitado: endereco.controle.value, chave: chave.controle.value, apagarChave: apagar.checked, temChave, arquivo: voz.arquivo })
+        const { mudancas, campo: errado, erro } = mudancasDoServidor({ atual: url, urlPadrao, padrao, digitado: endereco.controle.value, chave: chave.controle.value, apagarChave: apagar.controle.checked, temChave, arquivo: voz.arquivo })
         if (erro) {
           const onde = errado === 'chave' ? chave : endereco
           onde.erro(erro)
@@ -541,7 +540,7 @@ export const tela = {
       const acoes = el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))
       /** Durante a pergunta os campos não mudam: o que se confirma é o que foi mandado. */
       const travar = (sim) => {
-        endereco.controle.readOnly = chave.controle.readOnly = apagar.disabled = sim
+        endereco.controle.readOnly = chave.controle.readOnly = apagar.controle.disabled = sim
       }
       const voltarAosCampos = () => {
         travar(false)
@@ -579,7 +578,7 @@ export const tela = {
           { className: 'voz-formulario', noValidate: true, onsubmit: (e) => e.preventDefault() },
           endereco.no,
           chave.no,
-          temChave && el('label', { className: 'voz-marcar' }, apagar, el('span', {}, 'Apagar a chave guardada')),
+          temChave && apagar.no,
           acoes,
           lugar,
         ),

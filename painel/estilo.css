@@ -197,6 +197,21 @@ div.linha.pede { background: none; color: var(--ink); }
 .campo-erro:empty { position: absolute; }
 .campo-erro .icone { inline-size: 1.25rem; block-size: 1.25rem; }
 
+/* ---- Caixa de marcar e bolinha de escolha ---- */
+
+.opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
+/* Marcado é tinta, como a chave: o âmbar é só do botão que age. */
+.opcao input { appearance: none; display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
+.opcao input:checked { border-color: var(--ink); background: var(--ink); }
+.opcao input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-start: -0.2rem; border: solid var(--rail); border-width: 0 3px 3px 0; rotate: 45deg; }
+.opcao input[type="radio"] { border-radius: 50%; background: var(--rail); }
+.opcao input[type="radio"]:checked::before { inline-size: 0.75rem; block-size: 0.75rem; margin: 0; border: 0; border-radius: 50%; background: var(--ink); rotate: none; }
+.opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
+.opcao:has(:disabled), .opcao :disabled { cursor: default; }
+.opcao:has(:disabled) { color: var(--ink-2); }
+.opcao :disabled { border-style: dashed; }
+
 /* ---- Quadro, confirmação e recado ---- */
 
 .quadro { display: grid; gap: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--rail); }
@@ -241,6 +256,8 @@ div.linha.pede { background: none; color: var(--ink); }
 }
 
 @media (forced-colors: active) {
+  .opcao input { appearance: auto; }
+  .opcao input:checked::before { content: none; }
   .chave input::before { background: ButtonText; forced-color-adjust: none; }
   .chave input:checked { border-width: 4px; }
   .chave input:checked::before { background: Highlight; }

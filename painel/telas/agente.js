@@ -1,11 +1,11 @@
 // Um agente: criar, editar, ligar, apagar. Salvar manda só o que mudou, e os avisos do servidor aparecem no bloco
 // a que se referem. A chave do alto vale na hora; as caixas de marcar entram no Salvar.
 import { api } from '../api.js'
-import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, opcao, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
-import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
+import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 import { avisoDeRisco } from './ferramentas-pecas.js'
 
@@ -170,12 +170,12 @@ export const tela = {
         filhos: [
           el('div', {}, c.no, conta),
           el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
-            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }),
-            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e avisa nos lugares marcados em "Para onde ele avisa". Enquanto ele observa uma pessoa, nenhum agente responde a ela.', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }),
+            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }).no,
+            opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e avisa nos lugares marcados em "Para onde ele avisa". Enquanto ele observa uma pessoa, nenhum agente responde a ela.', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }).no,
           ),
           lugar,
           semLugar,
-          opcao({ rotulo: 'Pode enviar imagens do catálogo', texto: 'Ele escolhe a imagem pela descrição que você deu.', marcada: f.imagens, aoMudar: (imagens) => mudar({ imagens }) }),
+          opcao({ rotulo: 'Pode enviar imagens do catálogo', texto: 'Ele escolhe a imagem pela descrição que você deu.', marcada: f.imagens, aoMudar: (imagens) => mudar({ imagens }) }).no,
         ],
       })
       blocos.instrucoes = { erro: b.erroDe(c.erro), focar: () => c.controle.focus() }
@@ -196,8 +196,8 @@ export const tela = {
         campos: ['contatos'],
         resumo: () => (f.todos ? 'Todos' : !f.contatos.length ? 'Ninguém ainda' : f.contatos.length > 2 ? plural(f.contatos.length, 'contato', 'contatos') : nomes(f.contatos).join(' e ')),
         filhos: [
-          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }),
-          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }),
+          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }).no,
+          opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }).no,
           seletor.no,
           lugar,
         ],
@@ -237,8 +237,8 @@ export const tela = {
         },
         ajuda: `Vale o relógio do servidor, que agora marca ${relogio(atual.fuso)}. Fora do horário ele fica calado.`,
         filhos: [
-          opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Sempre', marcada: f.sempre, aoMudar: () => escolher(true) }),
-          opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Só em um horário', marcada: !f.sempre, aoMudar: () => escolher(false) }),
+          opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Sempre', marcada: f.sempre, aoMudar: () => escolher(true) }).no,
+          opcao({ tipo: 'radio', nome: 'quando', rotulo: 'Só em um horário', marcada: !f.sempre, aoMudar: () => escolher(false) }).no,
           faixa,
           nota,
         ],
@@ -302,7 +302,7 @@ export const tela = {
                 d.marcado = marcar
                 mudar({ destinos: lista.filter((x) => x.marcado).map((x) => x.valor) }, 'destinos')
               },
-            }),
+            }).no,
           ),
           onde,
           lugar,
@@ -344,7 +344,7 @@ export const tela = {
             texto: [o.servidor && `Do servidor ${mostrarTexto(o.servidor)}`, o.falta || o.pista.replace(/^O servidor/, 'que')].filter(Boolean).join(o.falta ? ': ' : ', '),
             marcada: f.ferramentas.includes(o.valor),
             aoMudar: (sim) => marcar(o.valor, sim),
-          })
+          }).no
           no.querySelector('input').value = o.valor
           return no
         })
@@ -375,7 +375,7 @@ export const tela = {
           el('div', { className: 'entregas', role: 'group', 'aria-labelledby': 'entregas-titulo' },
             el('h3', { id: 'entregas-titulo' }, 'Arquivos que ele pode entregar'),
             el('p', { className: 'nota' }, 'Quando uma ferramenta devolve um arquivo, ele pode mandá-lo a quem escreveu, e só a essa pessoa. Ele não vê o que há dentro do arquivo.'),
-            ENTREGAS.map((e) => opcao({ rotulo: ENTREGA[e][0], texto: ENTREGA[e][1], marcada: f.entregas.includes(e), aoMudar: (sim) => mudar({ entregas: sim ? [...f.entregas, e] : f.entregas.filter((x) => x !== e) }, 'entregas') })),
+            ENTREGAS.map((e) => opcao({ rotulo: ENTREGA[e][0], texto: ENTREGA[e][1], marcada: f.entregas.includes(e), aoMudar: (sim) => mudar({ entregas: sim ? [...f.entregas, e] : f.entregas.filter((x) => x !== e) }, 'entregas') }).no),
           ),
           semUso,
         ],

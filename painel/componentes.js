@@ -116,6 +116,15 @@ export function campo({ rotulo, ajuda, controle }) {
   }
 }
 
+/**
+ * Caixa de marcar ou bolinha de escolha, com texto. `tipo`: "checkbox" ou "radio" (este com `nome`, que junta o grupo).
+ * `texto`: uma linha de apoio. `rotulo`: frase ou nó. `aoMudar(marcada)`. Devolve `{ no, controle }`.
+ */
+export function opcao({ tipo = 'checkbox', nome, rotulo, texto, marcada, aoMudar }) {
+  const controle = el('input', { type: tipo, name: nome, checked: marcada, onchange: () => aoMudar?.(controle.checked) })
+  return { controle, no: el('label', { className: 'opcao' }, controle, el('span', {}, rotulo, texto && el('span', { className: 'opcao-texto' }, texto))) }
+}
+
 /** A frase de um erro qualquer: a da API vem pronta; o resto é falha nossa. */
 export const fraseDoErro = (e) => {
   if (e instanceof ErroDaApi) return e.message

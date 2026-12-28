@@ -25,15 +25,6 @@
 .tela-agente .campo textarea { display: block; min-block-size: 9rem; max-block-size: min(20rem, 60dvh); field-sizing: content; resize: vertical; line-height: 1.5; }
 .tela-agente .contador { max-inline-size: none; margin-block-start: var(--e1); text-align: end; font-variant-numeric: tabular-nums; }
 
-.tela-agente .opcao { display: flex; align-items: start; gap: var(--e3); min-block-size: var(--toque); padding-block: 0.6rem; cursor: pointer; }
-/* Marcado é tinta, como a chave: o âmbar é só do botão de salvar. */
-.tela-agente .opcao input { appearance: none; display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; margin: 0; border: 2px solid var(--ink-2); border-radius: 3px; background: var(--rail); cursor: pointer; }
-.tela-agente .opcao input[type="radio"] { border-radius: 50%; }
-.tela-agente .opcao input:checked { border-color: var(--ink); background: var(--ink); }
-.tela-agente .opcao input:checked::before { content: ""; inline-size: 0.4rem; block-size: 0.75rem; margin-block-start: -0.2rem; border: solid var(--rail); border-width: 0 3px 3px 0; rotate: 45deg; }
-.tela-agente .opcao input[type="radio"]:checked::before { inline-size: 0.625rem; block-size: 0.625rem; margin: 0; border: 0; border-radius: 50%; background: var(--rail); rotate: none; }
-.tela-agente .opcao > span { min-inline-size: 0; overflow-wrap: anywhere; }
-.tela-agente .opcao-texto { display: block; max-inline-size: 62ch; font-size: var(--t-nota); line-height: 1.4; color: var(--ink-2); }
 .tela-agente .bloco-corpo > .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
 
 /* Com uma pergunta aberta embaixo, o formulário espera. */
@@ -88,9 +79,5 @@ html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
   .tela-agente .barra-salvar { margin-block-end: calc(-1 * var(--e7)); }
   body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: 0; }
   .tela-agente .campo textarea { max-block-size: min(32rem, 60dvh); }
-}
-@media (forced-colors: active) {
-  .tela-agente .opcao input:checked { border-width: 4px; }
-  .tela-agente .opcao input:checked::before { background: Highlight; forced-color-adjust: none; }
 }
 @media (prefers-reduced-motion: reduce) { .tela-agente :is(summary, .bloco-abrir) .icone { transition: none; } }
