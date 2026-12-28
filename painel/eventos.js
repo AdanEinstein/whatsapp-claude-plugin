@@ -143,5 +143,9 @@ if (globalThis.document) {
     else void tentarContato()
   })
   addEventListener('online', () => document.hidden || void tentarContato())
+  // Ao sair, o navegador pode guardar a página inteira para o botão de voltar, com a conexão aberta. Ele só abre seis por
+  // servidor: cinco páginas guardadas assim travavam a seguinte.
+  addEventListener('pagehide', dormir)
+  addEventListener('pageshow', (e) => e.persisted && void tentarContato())
   setInterval(conferir, CONFERIR_MS)
 }
