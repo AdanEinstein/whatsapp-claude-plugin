@@ -30,7 +30,7 @@
     "agente": {
       "type": "string",
       "title": "Modo autônomo",
-      "description": "Escreva on para os agentes responderem sozinhos enquanto o Claude estiver aberto. Vazio = desligado."
+      "description": "Escreva on para os agentes responderem sozinhos, mesmo com o Claude fechado: o servidor continua ligado. Vazio = desligado."
     },
     "anthropic_api_key": {
       "type": "string",
