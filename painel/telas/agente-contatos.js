@@ -2,7 +2,7 @@
 import { api } from '../api.js'
 import { botao, campo, el, fraseDoErro, icone } from '../componentes.js'
 import { plural } from '../lib.js'
-import { mostrarEndereco, numerosDigitados, paraJid } from './agentes-lib.js'
+import { mostrarEndereco, numerosDigitados, paraJid, porPessoa } from './agentes-lib.js'
 
 const ESPERA_MS = 250
 const DE_CADA_VEZ = 4
@@ -112,9 +112,10 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     }
   }
 
-  function tirar(i) {
-    const { nome } = agenda.descrever(contatos()[i])
-    aoMudar(contatos().filter((_, j) => j !== i))
+  /** Tira a pessoa inteira: todos os endereços dela que estão na lista. */
+  function tirar(dela, i) {
+    const { nome } = agenda.descrever(dela[0])
+    aoMudar(contatos().filter((c) => !dela.includes(c)))
     desenhar()
     dito.textContent = `${nome} saiu da lista.`
     const botoes = escolhidos.querySelectorAll('button')
@@ -134,15 +135,17 @@ export function seletorDeContatos({ contatos, agenda, aoMudar, aoDigitar }) {
     const noTitulo = document.activeElement?.closest('.recolhe') && escolhidos.contains(document.activeElement)
     const lista = contatos()
     if (!lista.length) return escolhidos.replaceChildren()
-    const ul = el('ul', { className: 'lista' }, lista.map((contato, i) => {
-      const { nome, numero } = agenda.descrever(contato)
-      const sai = botao('Tirar', () => tirar(i), { discreto: true })
+    // Uma linha por pessoa: o número e o LID do mesmo contato estão os dois na lista, e são um só para quem lê.
+    const pessoas = porPessoa(lista, agenda.gemeos)
+    const ul = el('ul', { className: 'lista' }, pessoas.map((dela, i) => {
+      const { nome, numero } = agenda.descrever(dela[0])
+      const sai = botao('Tirar', () => tirar(dela, i), { discreto: true })
       sai.setAttribute('aria-label', `Tirar ${nome}`)
       return el('li', { className: 'achado' }, quem(nome, numero), sai)
     }))
-    const quantos = plural(lista.length, 'contato escolhido', 'contatos escolhidos')
+    const quantos = plural(pessoas.length, 'contato escolhido', 'contatos escolhidos')
     escolhidos.replaceChildren(
-      ...(lista.length > POUCOS
+      ...(pessoas.length > POUCOS
         ? [el('details', { open: abertos, ontoggle }, el('summary', { className: 'recolhe' }, quantos, icone('seta')), ul)]
         : [el('p', { className: 'nota' }, quantos), ul]),
     )

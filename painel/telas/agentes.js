@@ -2,7 +2,7 @@
 import { api } from '../api.js'
 import { aviso, el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
 import { agendaDaTela } from './agente-contatos.js'
-import { avisoCurto, calados, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, resumo, sobreposicoes } from './agentes-lib.js'
+import { avisoCurto, calados, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, porPessoa, resumo, sobreposicoes } from './agentes-lib.js'
 import { chaveDoAgente, enderecoDoAgente, horaDoServidor } from './agentes-pecas.js'
 
 const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
@@ -51,13 +51,17 @@ export const tela = {
     }
 
     /** Com quem ele disputa os mesmos contatos, se estiver ligado. */
-    const nomes = (contatos) => contatos.map((c) => agenda.descrever(c).nome)
+    /** Um nome por pessoa: dois endereços do mesmo contato não viram dois nomes. */
+    const nomes = (contatos) => porPessoa(contatos, agenda.gemeos).map((dela) => agenda.descrever(dela[0]).nome)
     const disputasDe = (nome, lista = agentes) => [
       ...sobreposicoes(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDaSobreposicao(d, nomes(d.contatos), true)),
       ...calados(lista, agenda.gemeos).filter((d) => d.nome === nome).map((d) => fraseDoCalado(d, nomes(d.contatos))),
     ]
     /** Um ou dois contatos aparecem pelo nome. */
-    const dizer = (a) => resumo(a, { nomes: itens(a.contatos).length <= 2 ? nomes(itens(a.contatos)) : [], hora: horaDoServidor(atual.fuso) })
+    const dizer = (a) => {
+      const quem = nomes(itens(a.contatos))
+      return resumo(a, { nomes: quem.length <= 2 ? quem : [], pessoas: quem.length, hora: horaDoServidor(atual.fuso) })
+    }
 
     function desenharLinha(nome, avisos) {
       const agente = () => agentes.find((a) => a.nome === nome)
@@ -146,7 +150,8 @@ export const tela = {
       const doLid = agentes.filter((a) => a.ativo).flatMap((a) => itens(a.contatos)).filter((c) => c.endsWith('@lid'))
       await agenda.conhecer(doLid)
       await agenda.conhecer(sobreposicoes(agentes, agenda.gemeos).flatMap((d) => (d.contatos.length > 2 ? [] : d.contatos)))
-      await agenda.conhecer(agentes.map((a) => itens(a.contatos)).filter((c) => c.length <= 2).flat())
+      // Até quatro endereços podem ser duas pessoas (número e LID de cada uma), que a linha chama pelo nome.
+      await agenda.conhecer(agentes.map((a) => itens(a.contatos)).filter((c) => c.length <= 4).flat())
       if (!fechada) mostrarAvisos()
     }
 

@@ -20,6 +20,21 @@ export function mostrarEndereco(contato) {
   return formatarConta(jid)
 }
 
+/**
+ * Os contatos de uma lista, juntos por pessoa: o número e o LID do mesmo contato são dois endereços, não duas pessoas.
+ * `gemeos(jid)`: os outros endereços dela, quando se sabe. Devolve um grupo por pessoa, na ordem da lista.
+ */
+export function porPessoa(contatos, gemeos = () => []) {
+  const grupos = []
+  for (const contato of contatos) {
+    const jid = paraJid(contato)
+    const dela = grupos.find((g) => g.jids.has(jid))
+    if (dela) dela.contatos.push(contato)
+    else grupos.push({ contatos: [contato], jids: new Set([jid, ...gemeos(jid)]) })
+  }
+  return grupos.map((g) => g.contatos)
+}
+
 // ---- Horário ----
 
 /** "8-18" vira [8, 18]; vazio (sempre) vira undefined. */
@@ -54,8 +69,8 @@ export function notaDoHorario(horario) {
  * "Responde a todos, 8h às 18h", "Só observa 3 contatos, sempre". `nomes`: como chamar os contatos, quando são poucos e se
  * sabe. `hora`: a de agora no servidor; com ela, um agente ligado e fora do horário diz isso.
  */
-export function resumo({ contatos, horario, silencioso, ativo }, { nomes = [], hora } = {}) {
-  const n = itens(contatos).length
+export function resumo({ contatos, horario, silencioso, ativo }, { nomes = [], hora, pessoas } = {}) {
+  const n = pessoas ?? itens(contatos).length // `pessoas`: quantas são, quando se sabe que dois endereços são da mesma
   const quem = contatos ? (n && nomes.length === n ? nomes.join(' e ') : n ? plural(n, 'contato', 'contatos') : 'nenhum contato') : silencioso ? 'todos' : 'a todos'
   const fora = ativo && hora !== undefined && estaFora(horario, hora)
   return `${silencioso ? 'Só observa' : contatos ? 'Atende' : 'Responde'} ${quem}, ${horarioPorExtenso(horario)}${fora ? ', fora do horário agora' : ''}`
@@ -187,7 +202,7 @@ export function calados(agentes, gemeos) {
   })
 }
 
-const chamar = (contatos, nomes) => (!contatos.length ? 'todos' : nomes.length > 2 ? `${contatos.length} contatos` : nomes.join(' e '))
+const chamar = (contatos, nomes) => (!contatos.length ? 'todos' : nomes.length > 2 ? `${nomes.length} contatos` : nomes.join(' e '))
 
 /** A sobreposição em uma frase. `nomes`: como chamar cada contato, quando se sabe. `curta`: para a lista. */
 export function fraseDaSobreposicao({ vale, contatos, observa }, nomes = contatos.map(mostrarEndereco), curta = false) {

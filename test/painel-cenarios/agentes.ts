@@ -50,6 +50,12 @@ export const cenarios: Cenarios = {
     criar(m, { nome: 'fornecedores', instrucoes: 'Trata de entregas.', contatos: `${BRUNO_LID},${ANA}` })
     criar(m, { nome: 'recepção', instrucoes: 'Dá boas-vindas.' })
   },
+  // Como o chat de configuração grava: o número e o LID da mesma pessoa, os dois na lista.
+  'agentes-dois-enderecos': (m) => {
+    mundo(m)
+    criar(m, { nome: 'bruno', instrucoes: 'Diga que respondo à noite.', contatos: `${BRUNO},${BRUNO_LID}` })
+    criar(m, { nome: 'casa', instrucoes: 'Recados de casa.', contatos: `${BRUNO_LID},${ANA},${BRUNO}` })
+  },
   'agentes-muitos': (m) => {
     mundo(m)
     criar(m, { nome: 'Atendimento da loja do centro, encomendas, trocas e dúvidas'.padEnd(60, '!').slice(0, 60), instrucoes: `${LOJA}\n\n`.repeat(40).slice(0, 8_000), contatos: Array.from({ length: 25 }, (_, i) => `55119000001${String(i).padStart(2, '0')}`).join(','), horario: '8-18' })

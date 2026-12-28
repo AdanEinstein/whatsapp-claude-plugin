@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, focar, icone, opcao, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
-import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 
@@ -106,7 +106,8 @@ export const tela = {
       if (tinhaFoco) (pergunta.voltarPara?.isConnected ? pergunta.voltarPara : salva).focus()
     }
 
-    const nomes = (contatos) => contatos.map((c) => agenda.descrever(c).nome)
+    /** Um nome por pessoa: dois endereços do mesmo contato não viram dois nomes. */
+    const nomes = (contatos) => porPessoa(contatos, agenda.gemeos).map((dela) => agenda.descrever(dela[0]).nome)
     /** Com quem este agente disputa contatos, e quem ele cala, se estiver ligado. */
     function disputas(como) {
       const este = { ...como, ativo: true }
@@ -193,7 +194,7 @@ export const tela = {
       const b = montar({
         titulo: 'Quem ele atende',
         campos: ['contatos'],
-        resumo: () => (f.todos ? 'Todos' : !f.contatos.length ? 'Ninguém ainda' : f.contatos.length > 2 ? plural(f.contatos.length, 'contato', 'contatos') : nomes(f.contatos).join(' e ')),
+        resumo: () => (f.todos ? 'Todos' : !f.contatos.length ? 'Ninguém ainda' : nomes(f.contatos).length > 2 ? plural(nomes(f.contatos).length, 'contato', 'contatos') : nomes(f.contatos).join(' e ')),
         filhos: [
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Todos', texto: 'Qualquer pessoa que escrever e não esteja na lista de outro agente.', marcada: f.todos, aoMudar: () => escolher(true) }).no,
           opcao({ tipo: 'radio', nome: 'quem', rotulo: 'Só estes contatos', texto: 'Um agente com lista ganha do agente que atende todos.', marcada: !f.todos, aoMudar: () => escolher(false) }).no,

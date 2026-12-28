@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -138,4 +138,19 @@ test('contatos: o endereço é o do servidor, e o número digitado sem o país t
   assert.deepEqual(numerosDigitados('+1 415 555 0000'), ['14155550000'])
   assert.deepEqual(numerosDigitados('5511900000001'), ['5511900000001'])
   for (const nada of ['ana', '12345', 'rua 1190000-0001', '1'.repeat(16)]) assert.deepEqual(numerosDigitados(nada), [])
+})
+
+test('uma linha por pessoa: o número e o LID do mesmo contato não viram dois', () => {
+  const NUMERO = '5511900000012@s.whatsapp.net'
+  const LID = '100000000000012@lid'
+  const gemeos = (jid) => ([NUMERO, LID].includes(jid) ? [NUMERO, LID] : [])
+  assert.deepEqual(porPessoa([NUMERO, LID], gemeos), [[NUMERO, LID]])
+  assert.deepEqual(porPessoa([LID, '5511900000011', NUMERO], gemeos), [[LID, NUMERO], ['5511900000011']]) // a ordem é a da lista
+  assert.deepEqual(porPessoa(['5511900000012', LID], gemeos), [['5511900000012', LID]]) // número sem o @ é o mesmo endereço
+  assert.deepEqual(porPessoa([NUMERO, LID]), [[NUMERO], [LID]]) // sem saber quem é quem, não junta
+  assert.deepEqual(porPessoa([], gemeos), [])
+  // O resumo conta pessoas, e as frases de disputa também.
+  assert.equal(resumo(agente({ contatos: `${NUMERO},${LID}` }), { nomes: ['Bruno Lima'], pessoas: 1 }), 'Atende Bruno Lima, sempre')
+  assert.equal(fraseDoCalado({ cala: 'loja', contatos: [NUMERO, LID] }, ['Bruno Lima']), 'Enquanto ele observa, "loja" não responde a Bruno Lima.')
+  assert.match(fraseDoCalado({ cala: 'loja', contatos: ['1', '2', '3', '4'] }, ['A', 'B', 'C']), /a 3 contatos\./)
 })
