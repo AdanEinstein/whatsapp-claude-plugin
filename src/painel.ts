@@ -16,7 +16,7 @@ import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import type { Causa } from './reconnect.ts'
 import { checkSetting, describeSettings, saveSettings, SETTING_KEYS, SETTINGS, voiceServerRefusal, type Setting, type SettingKey } from './settings.ts'
-import type { Agent, openStore, PanelSession } from './store.ts'
+import type { Agent, openStore, Outcome, PanelSession, StoredActivity } from './store.ts'
 import { isVoiceFile, MAX_VOICE_BYTES, shownTtsUrl } from './voice.ts'
 
 const CODE_MS = 10 * 60_000
@@ -124,7 +124,8 @@ export type PainelDeps = {
 }
 
 export type PainelDados = {
-  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'>
+  // De `unreadChats` só a conversa: a última mensagem, que vem junto, não é para esta porta.
+  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'> & { unreadChats: () => { chat: string }[] }
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */
   targets: TargetWire
   catalog: CatalogDeps
@@ -264,6 +265,37 @@ const targetBody = z.strictObject({ destino: z.string().min(1).max(100), agente:
 const imageBody = z.strictObject({ nome: imageShape.nome, descricao: imageShape.descricao, base64: z.string().min(1) })
 const settingsBody = z.record(z.string(), z.unknown())
 const assistantBody = z.strictObject({ nome: z.preprocess((v) => (v === '' ? null : v), assistantNameShape.nullable()) })
+const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const activityQuery = z.strictObject({
+  situacao: z.enum(OUTCOMES).optional(),
+  limite: z.coerce.number().int().min(1).max(200).default(50),
+  /** O `proximo` da página anterior: horário e id da última linha dela. */
+  antes: z.string().regex(/^\d{1,15}\.\d{1,15}$/).optional(),
+})
+// ponytail: a rota ordena por horário em memória, porque o store ordena por id; ORDER BY ts lá se passar disto.
+const MAX_ACTIVITY_ROWS = 20_000
+const RECENT_ACTIVITY = 1_000 // onde se procura a última decisão de quem espera
+const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a cada passada
+
+/**
+ * Uma decisão do agente como o navegador a recebe: lista fechada de campos, sem texto de mensagem.
+ * `enderecos`: os endereços do contato (número e LID), porque a pausa pode estar em qualquer um.
+ */
+export function activityView(store: Pick<PainelDados['store'], 'contactOf'>, a: StoredActivity) {
+  const { nome, jids } = store.contactOf(a.chat)
+  return {
+    id: a.id,
+    ts: a.ts,
+    chat: a.chat,
+    enderecos: jids,
+    nome,
+    agente: a.agent,
+    situacao: a.outcome,
+    motivo: a.reason,
+    // O erro que ninguém reconheceu vem cru do motor ou do WhatsApp: pode repetir o que foi enviado, e fica no servidor.
+    detalhe: a.detail.replace(/(; )?Erro do motor:[^]*$/, ''),
+  }
+}
 
 const setting = (chave: SettingKey): Setting<unknown> => SETTINGS[chave]
 const ORIGINS = { padrão: 'padrao', ambiente: 'ambiente', alterado: 'painel' } as const
@@ -318,6 +350,18 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
   return undefined
 }
 
+/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do que foi escrito. */
+function waitingView(store: PainelDados['store']) {
+  const last = new Map<string, StoredActivity>()
+  for (const a of store.activity(RECENT_ACTIVITY)) if (a.ts > (last.get(a.chat)?.ts ?? -1)) last.set(a.chat, a)
+  return store.unreadChats().map(({ chat }) => {
+    const { nome, jids } = store.contactOf(chat)
+    const found = jids.flatMap((jid) => last.get(jid) ?? []).sort((a, b) => b.ts - a.ts)[0]
+    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null }
+  })
+}
+const pausesView = (store: PainelDados['store'], at: number) => listPauses(store, at).map((p) => ({ ...p, nome: store.contactOf(p.chat).nome }))
+
 function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number): Route[] {
   const settings = () => {
     const all = describeSettings(store)
@@ -337,7 +381,6 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
     if (!agent) throw new HttpError(404, 'Não existe agente com esse nome.')
     return agent
   }
-  const pauses = () => listPauses(store, now()).map((p) => ({ ...p, nome: store.contactOf(p.chat).nome }))
   const images = () => store.images().map(({ nome, descricao }) => ({ nome, descricao }))
   const imageNamed = (nome: string) => {
     const image = store.images().find((i) => i.nome === nome)
@@ -434,7 +477,26 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       },
     },
 
-    { method: 'GET', path: /^\/api\/pausas$/, run: ({ res }) => sendJson(res, 200, pauses()) },
+    {
+      method: 'GET',
+      path: /^\/api\/atividade$/,
+      run({ req, res }) {
+        const { situacao, limite, antes } = valid(() => activityQuery.parse(Object.fromEntries(['situacao', 'limite', 'antes'].map((name) => [name, query(req, name) || undefined]))))
+        const [ts, id] = antes ? (antes.split('.').map(Number) as [number, number]) : [Infinity, Infinity]
+        // Linha repetida ganha horário novo e fica com o id antigo: a ordem que o dono espera é a do horário.
+        const all = store.activity(MAX_ACTIVITY_ROWS).sort((a, b) => b.ts - a.ts || b.id - a.id)
+        const rest = all.filter((a) => (!situacao || a.outcome === situacao) && (a.ts < ts || (a.ts === ts && a.id < id)))
+        const page = rest.slice(0, limite)
+        const last = page.at(-1)
+        sendJson(res, 200, {
+          linhas: page.map((a) => activityView(store, a)),
+          proximo: last && rest.length > page.length ? `${last.ts}.${last.id}` : null,
+          esperam: waitingView(store),
+        })
+      },
+    },
+
+    { method: 'GET', path: /^\/api\/pausas$/, run: ({ res }) => sendJson(res, 200, pausesView(store, now())) },
     {
       method: 'PUT',
       path: /^\/api\/pausas$/,
@@ -446,7 +508,7 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
         // O agente olha os dois endereços do contato (número e LID): retomar um só deixaria a conversa em pausa pelo outro.
         const twins = new Set(store.contactOf(jid).jids)
         if (!pausado) for (const p of listPauses(store, now())) if (twins.has(p.chat)) setChatPause(store, p.chat, false)
-        sendJson(res, 200, pauses())
+        sendJson(res, 200, pausesView(store, now()))
       },
     },
 
@@ -735,6 +797,19 @@ export function makePainel(d: PainelDeps) {
     let lastQr: string | undefined
     let ticks = 0
     let busy = false
+    let seen: Map<number, number> | undefined // id → horário das últimas decisões; a primeira passada só anota
+    let lastLists: string[] | undefined
+    /** Decisão nova, ou repetida com horário novo: um evento por linha, da mais antiga para a mais nova. E as pausas e quem espera o dono, quando mudam. */
+    const tickData = ({ store }: PainelDados) => {
+      const rows = store.activity(WATCHED_ACTIVITY)
+      const news = seen ? rows.filter((a) => seen!.get(a.id) !== a.ts && (seen!.has(a.id) || a.id > Math.max(0, ...seen!.keys()))) : []
+      seen = new Map(rows.map((a) => [a.id, a.ts]))
+      for (const a of news.sort((x, y) => x.ts - y.ts)) res.write(event('atividade', activityView(store, a)))
+      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.unreadChats().map((c) => c.chat).sort())]
+      if (lastLists && lists[0] !== lastLists[0]) res.write(event('pausas', pausesView(store, now())))
+      if (lastLists && lists[1] !== lastLists[1]) res.write(event('esperam', waitingView(store)))
+      lastLists = lists
+    }
     const tick = async () => {
       if (busy) return
       busy = true
@@ -751,6 +826,7 @@ export function makePainel(d: PainelDeps) {
           if (!res.writableEnded) res.write(event('qr', { svg }))
           lastQr = qr
         }
+        if (d.dados && !res.writableEnded) tickData(d.dados)
         if (++ticks % PING_TICKS === 0 && !res.writableEnded) res.write(': ping\n\n')
       } catch (e) {
         logger.error(e)
