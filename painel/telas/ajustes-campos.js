@@ -178,7 +178,8 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
 
   const fazer = ajuste.caminho ? soLeitura : ajuste.segredo ? segredo : ajuste.tipo === 'booleano' ? ligaDesliga : texto
   const peca = fazer()
-  const no = el('div', { className: 'ajuste' }, peca.no, dona.no, lugar.no)
+  if (peca.lado) peca.lado.append(dona.no)
+  const no = el('div', { className: 'ajuste' }, peca.no, !peca.lado && dona.no, lugar.no)
 
   function receber(novo, forcar = false) {
     if (!novo) return
@@ -194,7 +195,8 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
   function soLeitura() {
     const efeito = EFEITO[ajuste.chave]
     const texto = el('div', { className: 'ajuste-texto' }, el('h2', { className: 'ajuste-nome' }, ajuste.rotulo), el('span', { className: 'campo-ajuda' }, `${efeito ? `${efeito} ` : ''}É um caminho de arquivo, então só muda no ambiente ou pelo comando “ajuste”.`))
-    return { no: el('div', { className: 'campo' }, texto), mostrar() {} }
+    const lado = el('div')
+    return { no: el('div', { className: 'campo' }, texto, lado), lado, mostrar() {} }
   }
 
   function ligaDesliga() {
@@ -243,9 +245,12 @@ export function desenharAjuste(ajuste, { aoSalvar, salvar } = {}) {
     const linha = el('div', { className: 'ajuste-linha' })
     controle.replaceWith(linha)
     linha.append(controle, ...ao_lado.filter(Boolean), resposta.no)
-    c.no.prepend(el('div', { className: 'ajuste-texto' }, [...c.no.children].slice(0, ajuda ? 2 : 1)))
+    const partes = [...c.no.children]
+    const lado = el('div', {}, partes.splice(ajuda ? 2 : 1))
+    c.no.replaceChildren(el('div', { className: 'ajuste-texto' }, partes), lado)
     return {
       no: c.no,
+      lado,
       linha,
       controle,
       certo: () => resposta.certo(),
