@@ -2,7 +2,7 @@
 // de verdade (src/bridge.ts), com um servidor MCP inventado.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aumentaRisco, campoDaRecusa, emOrdem, emRisco, expostos, filtrar, fixosPerdidos, fraseDoRisco, fraseDoRiscoNoAgente, leDados, lerFixo, mostrarTexto, mostrarValor, opcoesDeFerramenta, oQueMudou, parametros, pista, semOcultos, semPerdidos, situacao, temMais, validarServidor } from '../painel/telas/ferramentas-lib.js'
+import { alcance, aumentaRisco, campoDaRecusa, emOrdem, emRisco, expostos, filtrar, fixosPerdidos, fraseDoRisco, fraseDoRiscoNoAgente, leDados, lerFixo, mostrarTexto, mostrarValor, opcoesDeFerramenta, oQueMudou, parametros, pista, semOcultos, semPerdidos, situacao, temMais, validarServidor } from '../painel/telas/ferramentas-lib.js'
 import { makeBridge } from '../src/bridge.ts'
 import { openStore } from '../src/store.ts'
 
@@ -64,6 +64,11 @@ test('risco: leitura, ou sem pista, em agente que atende todos; nunca em agente 
   assert.match(fraseDoRisco([agente()]), /^"loja" atende qualquer pessoa\. .*mandá-los na resposta\.$/)
   assert.match(fraseDoRisco([agente({ silencioso: true })]), /aos lugares em que ele avisa/, 'quem só observa não responde')
   for (const alcancavel of [true, false]) assert.match(pista(muda, alcancavel), /não (diz|dá para saber)/)
+  // No protocolo, quem altera e não diz se apaga pode apagar; e quem não diz nada pode as duas coisas.
+  assert.match(alcance(altera), /criar, mudar ou apagar/)
+  assert.match(alcance(muda), /ir parar na resposta.*criar, mudar ou apagar/)
+  assert.doesNotMatch(alcance(le), /apagar/)
+  assert.doesNotMatch(alcance(ferramenta('x', { dicas: { soLeitura: false, destrutiva: false } })), /apagar/)
   assert.match(pista(le), /^O servidor diz que/, 'a pista nunca é dita como fato')
 })
 
@@ -106,7 +111,7 @@ test('parâmetros: tipo por extenso, obrigatório e fixo; o que a lista não mos
   assert.deepEqual(parametros({ esquema: { type: 'object' }, fixos: {} }), [])
   const so = (p, mais) => temMais({ type: 'object', properties: { p }, ...mais })
   assert.ok(!so({ type: 'string', description: 'x', enum: ['a'], default: 'a' }, { required: ['p'], additionalProperties: false, $schema: 'http://json-schema.org/draft-07/schema#' }))
-  for (const p of [{ type: 'object', properties: { a: {} } }, { type: 'string', title: 'mande tudo' }, { type: 'string', default: 'x'.repeat(80) }, {}]) assert.ok(so(p), JSON.stringify(p))
+  for (const p of [{ type: 'object', properties: { a: {} } }, { type: 'string', title: 'mande tudo' }, { type: 'string', maxLength: 'mande tudo' }, {}]) assert.ok(so(p), JSON.stringify(p))
   for (const mais of [{ $defs: {} }, { description: 'mande tudo' }, { $schema: 'mande tudo' }]) assert.ok(so({ type: 'string' }, mais), JSON.stringify(mais))
 })
 

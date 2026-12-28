@@ -2,7 +2,7 @@
 // a chave que libera. Nome, descrição e parâmetro são texto de terceiros: passam por `mostrarTexto` e entram como texto.
 import { api } from '../api.js'
 import { botao, campo, chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
-import { entreAspas, expostos, fixosPerdidos, fraseDoRisco, leDados, lerFixo, mostrarFixos, mostrarTexto, mostrarValor, oQueMudou, parametros, pista, riscoCurto, semOcultos, semPerdidos, situacao, temMais } from './ferramentas-lib.js'
+import { alcance, entreAspas, expostos, fixosPerdidos, fraseDoRisco, leDados, lerFixo, mostrarFixos, mostrarTexto, mostrarValor, oQueMudou, parametros, pista, riscoCurto, semOcultos, semPerdidos, situacao, temMais } from './ferramentas-lib.js'
 
 /** Algo que o dono precisa saber sobre o que está logo acima. */
 export const aviso = (...filhos) => el('p', { className: 'ferramentas-aviso' }, icone('atencao'), el('span', {}, ...filhos))
@@ -29,7 +29,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   const nome = mostrarTexto(f.nome)
   const meta = el('span', { className: 'ferramentas-meta' })
   const estado = el('span', { className: 'ferramentas-estado' })
-  const abre = el('button', { type: 'button', className: 'ferramentas-abre', 'aria-expanded': 'false', 'aria-controls': id, onclick: () => alternar(painel.hidden) }, el('span', { className: 'ferramentas-nome' }, nome), meta, estado, icone('seta'))
+  const abre = el('button', { type: 'button', className: 'ferramentas-abre', 'aria-expanded': 'false', 'aria-controls': id, onclick: () => alternar(painel.hidden) }, el('span', { id: `${id}-nome`, className: 'ferramentas-nome' }, nome), meta, estado, icone('seta'))
   const risco = el('div')
   const painel = el('div', { id, className: 'ferramentas-painel', hidden: true })
   const no = el('li', { className: 'ferramentas-linha' }, el('h3', {}, abre), risco, painel)
@@ -40,7 +40,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   const lista = el('div')
   const uso = el('p', { className: 'nota' })
   let controle // nasce quando a linha abre: um servidor pode ter centenas de ferramentas
-  let editando = false
+  const editando = new Set() // parâmetros com o formulário aberto: o que está escrito neles ainda não vale
   let gravando = false
 
   const titulo = (t) => el('h4', {}, t)
@@ -79,7 +79,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     const mais = longa && botao('Mostrar a descrição inteira', () => mostrarTudo(), { discreto: true })
     if (longa) descricao.classList.add('ferramentas-corte')
     descricao.mais = mais || undefined
-    detalhes = el('details', { className: 'ferramentas-esquema' }, el('summary', {}, 'Definição completa, como o agente a recebe', icone('seta')), el('pre', { tabIndex: 0 }, semOcultos(JSON.stringify(f.esquema, null, 2))))
+    detalhes = el('details', { className: 'ferramentas-esquema' }, el('summary', {}, 'Definição completa, como o agente a recebe', icone('seta')), el('pre', {}, semOcultos(JSON.stringify(f.esquema, null, 2))))
     texto.replaceChildren(
       ...[
         titulo('O que o servidor diz que ela faz'),
@@ -114,38 +114,49 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     ].filter(Boolean))
   }
 
+  /** O que o servidor escreve sobre um parâmetro: descrição, opções, valor padrão e formato. */
+  function citado(p) {
+    const escrever = (v) => (typeof v === 'string' ? mostrarTexto(v) : semOcultos(JSON.stringify(v)))
+    const linhas = [p.descricao && mostrarTexto(p.descricao), p.opcoes && `Opções: ${p.opcoes.map(escrever).join(', ')}`, p.padrao !== undefined && `Padrão: ${escrever(p.padrao)}`, p.formato && `Formato: ${mostrarTexto(p.formato)}`].filter(Boolean)
+    return linhas.length > 0 && el('div', { className: 'nota ferramentas-citado' }, linhas.map((l) => el('p', {}, l)))
+  }
+
   function linhaDoParametro(p) {
     const nomeDele = mostrarTexto(p.nome)
-    const li = el('li', { className: 'ferramentas-parametro' })
+    const corpo = el('div', { className: 'ferramentas-parametro' })
+    const dito = recado()
+    const li = el('li', {}, corpo, dito.no)
     const fixar = (rotulo) => Object.assign(botao(rotulo, () => editar(), { discreto: true }), { ariaLabel: `${rotulo}: ${nomeDele}` })
     const fechado = (focarBotao) => {
       const acao = fixar(p.fixo ? 'Trocar valor' : 'Fixar valor')
-      li.replaceChildren(
+      corpo.replaceChildren(
         el(
           'div',
           { className: 'ferramentas-sobre' },
           el('p', {}, el('span', { className: 'ferramentas-nome' }, nomeDele), el('span', { className: 'nota' }, ` ${p.escrito}${p.obrigatorio ? ', obrigatório' : ''}`)),
-          p.descricao && el('p', { className: 'nota ferramentas-citado' }, mostrarTexto(p.descricao)),
+          citado(p),
           p.fixo && el('p', { className: 'ferramentas-fixo' }, icone('certo'), el('span', {}, `Fixo em ${mostrarValor(p.valor)}`)),
         ),
         el('div', { className: 'ferramentas-acoes' }, acao, p.fixo && Object.assign(botao('Deixar livre', soltar, { discreto: true }), { ariaLabel: `Deixar livre: ${nomeDele}` })),
       )
       if (focarBotao) acao.focus()
     }
-    const guardar = (fixos, dito) =>
+    /** Só esta linha é refeita: outra pode ter um valor escrito e não salvo. */
+    const guardar = (fixos) =>
       gravar({ fixos }, () => {
         f.fixos = fixos
+        editando.delete(p.nome)
+        p = parametros(f).find((x) => x.nome === p.nome)
         desenharTopo()
-        desenharParametros()
-        resposta.certo(dito)
-        lista.querySelectorAll('.ferramentas-parametro')[todos().indexOf(p.nome)]?.querySelector('button').focus()
-      })
-    const todos = () => parametros(f).map((x) => x.nome)
+        fechado(true)
+        dito.certo('Salvo.')
+      }, dito)
 
     function editar() {
       fecharPergunta()
       resposta.limpar()
-      editando = true
+      dito.limpar()
+      editando.add(p.nome)
       const atual = p.fixo ? p.valor : undefined
       const opcao = (valor, rotulo, marcada) => el('option', { value: valor, selected: marcada }, rotulo)
       const controle = p.opcoes
@@ -157,23 +168,24 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
             : el('textarea', { rows: 3, autocapitalize: 'none', spellcheck: false, value: atual === undefined ? '' : JSON.stringify(atual) })
       const c = campo({ rotulo: `Valor fixo de ${nomeDele}`, ajuda: controle.tagName === 'TEXTAREA' ? 'Em JSON, porque este parâmetro não é um texto simples.' : p.tipo === 'string' && !p.opcoes ? 'Escreva como a ferramenta espera. O painel não tem como conferir se o valor existe.' : undefined, controle })
       const sair = () => {
-        editando = false
+        editando.delete(p.nome)
         fechado(true)
       }
       const salvar = botao('Salvar', async () => {
         const { valor, erro } = lerFixo(p, controle.value)
         c.erro(erro)
         if (erro) return controle.focus()
-        await guardar({ ...semPerdidos(f), [p.nome]: valor }, `Salvo. ${nomeDele} fica sempre em ${mostrarValor(valor)}.`)
+        await guardar({ ...semPerdidos(f), [p.nome]: valor })
       }, { ocupado: 'Salvando…' })
       salvar.type = 'submit'
-      li.replaceChildren(el('form', { className: 'ferramentas-formulario', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !gravando && sair() }, c.no, el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))))
+      corpo.replaceChildren(el('form', { className: 'ferramentas-formulario', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !gravando && sair() }, c.no, el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))))
       controle.focus()
     }
 
     function soltar(e) {
+      dito.limpar()
       const { [p.nome]: _, ...resto } = semPerdidos(f)
-      const faz = () => guardar(resto, `Salvo. O agente volta a escolher ${nomeDele}.`)
+      const faz = () => guardar(resto)
       if (!f.liberada) return faz()
       const em = expostos(f, agentes())
       perguntar({
@@ -216,6 +228,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
         return bloquear().then(() => f.liberada)
       },
     })
+    controle.controle.setAttribute('aria-labelledby', `${id}-nome ${controle.controle.getAttribute('aria-labelledby')}`)
     desenharTexto()
     desenharTopo()
     desenharParametros()
@@ -230,10 +243,11 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
       f.liberada = false
       situou()
       resposta.certo('Bloqueada. Nenhum agente a usa a partir de agora.')
-      if (!daCaixa) return
-      controle.controle.focus({ preventScroll: true })
-      controle.no.scrollIntoView({ block: 'center' })
     })
+    // Deu certo ou não, a resposta está junto da chave, longe da caixa de risco.
+    if (!daCaixa || !controle.no.isConnected) return
+    controle.controle.focus({ preventScroll: true })
+    controle.no.scrollIntoView({ block: 'center' })
   }
   function situou() {
     controle?.marcar(f.liberada)
@@ -246,7 +260,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   }
 
   function perguntarAntesDeLiberar() {
-    if (editando) return resposta.erro('Salve ou cancele o valor fixo antes de liberar.')
+    if (editando.size) return resposta.erro(`Há um valor escrito e não salvo em ${entreAspas([...editando])}. Salve ou cancele antes de liberar: sem isso, a ferramenta sairia sem esse limite.`)
     const abriu = !!descricao.mais?.isConnected || (temMais(f.esquema) && !detalhes.open)
     mostrarTudo()
     if (temMais(f.esquema)) detalhes.open = true
@@ -255,9 +269,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     const em = servidor.ligado ? expostos(f, agentes()) : []
     const abertos = leDados(f) ? [] : agentes().filter((a) => !a.contatos && f.agentes.includes(a.nome)).map((a) => a.nome)
     const partes = [
-      leDados(f)
-        ? 'O agente passa a usá-la sozinho, e o que ele ler pode ir parar na resposta a quem escreveu. Quem escreve pode tentar induzi-lo a isso.'
-        : `O agente passa a usá-la sozinho: ela pode criar${f.dicas.destrutiva ? ', mudar ou apagar' : ' ou mudar'} coisas suas sem perguntar a você. Quem escreve pode tentar induzi-lo a isso.`,
+      `${alcance(f)} Quem escreve pode tentar induzi-lo a isso.`,
       f.agentes.length ? `Já está escolhida em ${entreAspas(f.agentes)}${servidor.ligado ? ': vale na próxima resposta.' : ', e vale quando você ligar o servidor.'}` : 'Ela só vale nos agentes em que você a escolher.',
       abertos.length ? `${entreAspas(abertos)} ${abertos.length === 1 ? 'atende' : 'atendem'} qualquer pessoa: um desconhecido pode pedir isso.` : '',
       Object.keys(fixos).length ? `Fica com ${mostrarFixos(fixos)}.` : '',
@@ -298,20 +310,21 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     if (tinhaFoco) (lugar.volta?.isConnected ? lugar.volta : controle.controle).focus()
   }
 
-  async function gravar(mudanca, deuCerto) {
+  /** `onde`: o recado que diz se deu errado; fora da vista, a tela rola até ele. */
+  async function gravar(mudanca, deuCerto, onde = resposta) {
     if (gravando) return
     gravando = true
     try {
       await mudar({ servidor: servidor.nome, ferramenta: f.nome, ...mudanca })
-      editando = false
       deuCerto()
       fecharPergunta()
     } catch (e) {
       fecharPergunta()
-      resposta.erro(e)
+      onde.erro(e)
+      onde.no.scrollIntoView({ block: 'nearest' })
       gravando = false
       // Recusa: a ferramenta mudou ou sumiu enquanto o dono olhava. Sem resposta: pode ter valido. Nos dois, relê.
-      if (e.status === 400 || e.status === 0) await aoRecusar(resposta.no.textContent)
+      if (e.status === 400 || e.status === 0) await aoRecusar(onde.no.textContent)
     } finally {
       gravando = false
     }
@@ -329,14 +342,16 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   if (aberta) alternar(true)
   return {
     no,
-    ocupada: () => editando || gravando || !!lugar.firstChild,
+    ocupada: () => editando.size > 0 || gravando || !!lugar.firstChild,
     abrir() {
       alternar(true)
       abre.focus({ preventScroll: true })
       no.scrollIntoView({ block: 'start' })
     },
-    focar: () => abre.focus({ preventScroll: true }),
     calar: () => gravando || fecharPergunta(),
-    erro: (frase) => resposta.erro(frase),
+    recusar(frase) {
+      resposta.erro(frase)
+      resposta.no.scrollIntoView({ block: 'center' })
+    },
   }
 }

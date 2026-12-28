@@ -19,6 +19,7 @@
 .ferramentas-painel .chave-situacao { display: none; }
 .ferramentas-painel .chave-controle::before { content: "Não"; font-size: var(--t-nota); color: var(--ink-2); }
 .ferramentas-painel .chave-controle:has(:checked)::before { content: "Sim"; }
+.ferramentas-painel .chave-controle:has([aria-busy])::before { content: "Salvando…"; }
 .tela-ferramentas .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 
 /* ---- Servidor: quem ele é de um lado, o que oferece do outro ---- */
@@ -34,8 +35,8 @@
 .ferramentas-cabeca > .botao { justify-self: start; }
 .ferramentas-parado { display: grid; justify-items: start; gap: var(--e3); }
 .ferramentas-oferta { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--e3); }
-.ferramentas-oferta > :is(:empty, .lista) { margin: 0; }
-.ferramentas-oferta > .nota:empty { display: none; }
+.ferramentas-oferta > .lista { margin: 0; }
+.ferramentas-oferta > .nota:empty { margin-block-start: calc(-1 * var(--e3)); }
 .ferramentas-oferta > .botao { justify-self: start; }
 
 .ferramentas-saida { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; }
@@ -60,6 +61,7 @@
 .ferramentas-painel > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
 .ferramentas-painel > div:empty { display: none; }
 .ferramentas-painel > .recado { margin-block-start: calc(-1 * var(--e2)); }
+.ferramentas-painel > .recado:empty { margin-block-start: calc(-1 * var(--e5)); }
 .ferramentas-painel .confirmacao { margin: 0; }
 .ferramentas-painel .botao.discreto { justify-self: start; }
 .ferramentas-painel h4 { margin: 0; font: 700 var(--t-texto)/1.2 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
@@ -71,6 +73,7 @@
 
 .ferramentas-painel .lista { margin-block-start: var(--e2); }
 .ferramentas-parametro { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--e4); align-items: start; padding-block: var(--e3); }
+.ferramentas-parametro + .recado:not(:empty) { margin-block: 0 var(--e3); }
 .ferramentas-parametro > form { grid-column: 1 / -1; }
 .ferramentas-sobre { display: grid; gap: var(--e1); }
 .ferramentas-acoes { display: grid; justify-items: end; margin-block: -0.6rem; }
@@ -87,6 +90,17 @@
 .ferramentas-esquema summary .icone { rotate: 90deg; transition: rotate 0.18s var(--ease); }
 .ferramentas-esquema[open] summary .icone { rotate: -90deg; }
 .ferramentas-esquema pre { margin: 0; padding: var(--e3); border-radius: 3px; background: var(--rail); font: 0.875rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Texto muito ampliado: a situação desce para o nome não virar uma letra por linha. */
+.ferramentas-lista { container-type: inline-size; }
+@container (max-width: 16rem) {
+  .ferramentas-abre { grid-template-columns: minmax(0, 1fr) auto; }
+  .ferramentas-meta { grid-column: 1; }
+  .ferramentas-estado { grid-column: 1; grid-row: 3; }
+  .ferramentas-abre > .icone { grid-column: 2; }
+  .ferramentas-parametro { grid-template-columns: minmax(0, 1fr); }
+  .ferramentas-acoes { justify-items: start; margin-block: 0; }
+}
 
 /* ---- Servidor novo ---- */
 

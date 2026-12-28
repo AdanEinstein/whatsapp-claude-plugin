@@ -27,10 +27,20 @@ export const leDados = ({ dicas }) => dicas?.soLeitura !== false
 export function pista({ dicas = {} }, alcancavel = true, curta = false) {
   const { soLeitura, destrutiva } = dicas
   if (soLeitura === true) return curta ? 'O servidor diz que só lê' : 'O servidor diz que ela só lê, sem alterar nada. Quem afirma é ele.'
+  // Pelo protocolo, quem altera e não diz se apaga pode apagar.
+  if (soLeitura === false && destrutiva === undefined) return curta ? 'O servidor diz que altera dados' : 'O servidor diz que ela altera dados, e não diz se apaga. Conte com isso.'
   if (soLeitura === false && destrutiva) return curta ? 'O servidor diz que altera e pode apagar' : 'O servidor diz que ela altera dados e pode apagar.'
-  if (soLeitura === false) return curta ? 'O servidor diz que altera dados' : 'O servidor diz que ela altera dados.'
+  if (soLeitura === false) return curta ? 'O servidor diz que altera, sem apagar' : 'O servidor diz que ela altera dados, mas não apaga.'
   if (!alcancavel) return curta ? '' : 'Sem contato com o servidor, não dá para saber se ela só lê ou também altera dados.'
   return curta ? 'O servidor não diz se só lê' : 'O servidor não diz se ela só lê ou também altera dados. Conte com os dois.'
+}
+
+/** O que a ferramenta pode fazer num agente, no pior caso que a pista permite. */
+export function alcance({ dicas = {} }) {
+  const le = 'o que ele ler pode ir parar na resposta a quem escreveu'
+  if (dicas.soLeitura === true) return `O agente passa a usá-la sozinho, e ${le}.`
+  const altera = `ela pode criar${dicas.destrutiva === false ? ' ou mudar' : ', mudar ou apagar'} coisas suas sem perguntar a você`
+  return dicas.soLeitura === false ? `O agente passa a usá-la sozinho: ${altera}.` : `O agente passa a usá-la sozinho. O servidor não diz o que ela faz, então conte com os dois: ${le}, e ${altera}.`
 }
 
 /**
@@ -132,18 +142,21 @@ export function parametros({ esquema, fixos }) {
     obrigatorio: obrigatorios.has(nome),
     descricao: typeof p?.description === 'string' ? p.description : '',
     opcoes: Array.isArray(p?.enum) ? p.enum : undefined,
+    padrao: p?.default,
+    formato: typeof p?.format === 'string' ? p.format : '',
     fixo: Object.hasOwn(fixos, nome),
     valor: fixos[nome],
   }))
 }
 
-const SIMPLES = new Set(['type', 'description', 'enum', 'default', 'format', 'minimum', 'maximum', 'minLength', 'maxLength'])
+const SIMPLES = new Set(['type', 'description', 'enum', 'default', 'format'])
+const NUMERICOS = new Set(['minimum', 'maximum', 'minLength', 'maxLength'])
 const ESCALAR = new Set(['string', 'integer', 'number', 'boolean'])
-/** A lista de parâmetros deixa algo de fora? Campo aninhado, título, valor padrão em texto: o agente recebe tudo. */
+/** A lista de parâmetros deixa algo de fora? Campo aninhado, título, limite que não é número: o agente recebe tudo. */
 export function temMais({ properties = {}, $schema = '', type, required, additionalProperties = false, ...resto }) {
   if (Object.keys(resto).length || typeof additionalProperties !== 'boolean' || !/^(https?:\/\/json-schema\.org\/[\w/#.-]*)?$/.test($schema)) return true
   return Object.values(properties).some(
-    (p) => typeof p !== 'object' || !p || !ESCALAR.has(p.type) || Object.keys(p).some((k) => !SIMPLES.has(k)) || String(p.default ?? '').length > 60 || String(p.format ?? '').length > 30,
+    (p) => typeof p !== 'object' || !p || !ESCALAR.has(p.type) || Object.entries(p).some(([k, v]) => !SIMPLES.has(k) && !(NUMERICOS.has(k) && typeof v === 'number')) || (p.format !== undefined && typeof p.format !== 'string'),
   )
 }
 

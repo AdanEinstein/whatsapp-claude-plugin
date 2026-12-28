@@ -1,7 +1,7 @@
 // Ferramentas: os servidores MCP do dono e o que cada um oferece. Uma ferramenta só funciona num agente se estiver
 // liberada aqui e escolhida nele. As travas são do servidor do painel (src/bridge.ts); esta tela as mostra e as aciona.
 import { api } from '../api.js'
-import { botao, campo, chave, confirmacao, el, esqueleto, falha, focar, linha, recado, trocar, vazio } from '../componentes.js'
+import { botao, campo, chave, confirmacao, el, esqueleto, falha, focar, fraseDoErro, linha, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { campoDaRecusa, emOrdem, entreAspas, expostos, filtrar, fraseDoRisco, mostrarTexto, validarServidor } from './ferramentas-lib.js'
 import { aviso, linhaDaFerramenta } from './ferramentas-pecas.js'
@@ -26,6 +26,7 @@ export const tela = {
     let pedido = 0 // resposta de uma leitura anterior é velha
     let fechada = false
     let partes = [] // uma por servidor na tela
+    const vistas = new Map() // servidor → quantas linhas e que busca
     const abertas = new Set() // ferramentas que o dono abriu nesta visita
     const liberadas = new Map() // como cada ferramenta liberada era, para dizer o que mudou com a tela aberta
     const chaveDe = (servidor, ferramenta) => JSON.stringify([servidor.nome, ferramenta.nome])
@@ -40,6 +41,7 @@ export const tela = {
 
     // ---- O que vale para a tela inteira ----
 
+    let topoAntes = ''
     function desenharTopo() {
       const mudaram = servidores.flatMap((s) => s.ferramentas.filter((f) => f.mudou).map((f) => [s, f]))
       const pede =
@@ -53,16 +55,33 @@ export const tela = {
       if (pede)
         pede.addEventListener('click', (e) => {
           e.preventDefault()
-          const [s, f] = mudaram[0]
+          const [s, f] = servidores.flatMap((x) => x.ferramentas.filter((y) => y.mudou).map((y) => [x, y]))[0]
           partes.find((p) => p.nome === s.nome)?.mostrar(f)
         })
+      // Com o mesmo a dizer, o que está na tela fica: refazer tiraria o foco dele.
+      const agora = JSON.stringify([mudaram.map(([s, f]) => [s.nome, f.nome]), erroDoArquivo, motorApi])
+      if (agora === topoAntes) return
+      topoAntes = agora
       topo.replaceChildren(
         ...[
           pede,
-          erroDoArquivo && el('div', { className: 'ferramentas-parado' }, aviso(erroDoArquivo, erroDoArquivo.includes(ARQUIVO) ? '' : ` O arquivo é o que ${ARQUIVO} indica.`), botao('Ler de novo', () => carregar({ sempre: true }).catch((e) => geral.erro(e)), { ocupado: 'Lendo…' })),
+          erroDoArquivo && el('div', { className: 'ferramentas-parado' }, aviso(erroDoArquivo, erroDoArquivo.includes(ARQUIVO) ? '' : ` O arquivo é o que ${ARQUIVO} indica.`), botao('Ler de novo', lerArquivoDeNovo, { ocupado: 'Lendo…' })),
           motorApi && aviso('Os agentes estão no motor Claude API, que não usa ferramentas. O que você liberar aqui só passa a valer no motor claude -p.'),
         ].filter(Boolean),
       )
+    }
+
+    async function lerArquivoDeNovo() {
+      geral.limpar()
+      const antes = erroDoArquivo
+      try {
+        await carregar({ sempre: true })
+      } catch (e) {
+        return geral.erro(e)
+      }
+      if (erroDoArquivo === antes) geral.erro('O arquivo continua com o mesmo problema.')
+      else if (!erroDoArquivo) geral.certo('Arquivo lido.')
+      if (document.activeElement === document.body) focar(raiz)
     }
 
     /** Uma pergunta por vez na tela: duas abertas seriam dois botões âmbar e duas decisões. */
@@ -82,7 +101,8 @@ export const tela = {
       const achadas = el('p', { className: 'nota', role: 'status' })
       const ordem = emOrdem(servidor.ferramentas) // fixa nesta visita: liberar não faz a linha pular
       const linhas = new Map()
-      let limite = LINHAS
+      const vista = vistas.get(servidor.nome) ?? { limite: LINHAS, busca: '' } // sobrevive à parte ser refeita
+      vistas.set(servidor.nome, vista)
       const contar = () => {
         const n = servidor.ferramentas.filter((f) => f.liberada).length
         conta.textContent = servidor.ferramentas.length ? `${n ? plural(n, 'liberada', 'liberadas') : 'Nenhuma liberada'} de ${servidor.ferramentas.length.toLocaleString('pt-BR')}` : ''
@@ -104,28 +124,28 @@ export const tela = {
           aoPerguntar: calarTodas,
           async aoRecusar(frase) {
             await carregar({ sempre: true }).catch(() => {})
-            partes.find((p) => p.nome === servidor.nome)?.recusar(f, frase)
+            partes.find((p) => p.nome === servidor.nome)?.recusar(f.nome, frase)
           },
         })
       function desenharLista() {
-        const busca = procura.controle.value.trim()
+        const busca = (vista.busca = procura.controle.value.trim())
         const quais = filtrar(ordem, busca)
-        const vistas = quais.slice(0, limite)
+        const vistas = quais.slice(0, vista.limite)
         for (const f of vistas) if (!linhas.has(f.nome)) linhas.set(f.nome, fazerLinha(f))
         ul.replaceChildren(...vistas.map((f) => linhas.get(f.nome).no))
         ul.hidden = !vistas.length
         achadas.textContent = !busca ? '' : quais.length ? plural(quais.length, 'ferramenta encontrada', 'ferramentas encontradas') : 'Nenhuma ferramenta com esse nome.'
-        todas.hidden = quais.length <= limite
+        todas.hidden = quais.length <= vista.limite
         todas.textContent = `Mostrar todas as ${quais.length}`
       }
-      const procura = campo({ rotulo: 'Procurar pelo nome', controle: el('input', { type: 'search', autocomplete: 'off', oninput: desenharLista }) })
+      const procura = campo({ rotulo: 'Procurar pelo nome', controle: el('input', { type: 'search', autocomplete: 'off', value: vista.busca, oninput: () => desenharLista() }) })
       procura.no.hidden = ordem.length <= MUITAS
       const todas = el('button', {
         type: 'button',
         className: 'botao',
         onclick() {
-          const primeira = limite
-          limite = Infinity
+          const primeira = vista.limite
+          vista.limite = Infinity
           desenharLista()
           ul.children[primeira]?.querySelector('button').focus() // o botão some; o foco segue para a primeira linha nova
         },
@@ -156,20 +176,31 @@ export const tela = {
         try {
           await api('/api/ferramentas', { metodo: 'PATCH', corpo: { servidor: servidor.nome, ligado } })
         } catch (e) {
+          const tinhaFoco = lugar.contains(document.activeElement)
           lugar.replaceChildren()
+          if (tinhaFoco) controle.controle.focus()
           resposta.erro(e)
           return servidor.ligado
         }
-        await reler((s) => (!ligado ? 'Desligado. Nenhum agente usa as ferramentas dele.' : !s.alcancavel ? '' : s.ferramentas.some((f) => f.liberada) ? 'Ligado.' : 'Ligado. Agora libere o que os agentes podem usar.'))
+        // O que o servidor aceitou já vale, mesmo que a releitura falhe.
+        Object.assign(servidor, { ligado, alcancavel: false, erro: ligado ? 'Ele ainda não respondeu.' : null })
+        if (!ligado) {
+          desenhar({ refazer: servidor.nome })
+          partes.find((p) => p.nome === servidor.nome).dizer(() => 'Desligado. Nenhum agente usa as ferramentas dele.')
+          return false
+        }
+        await reler((s) => (!s.alcancavel ? { erro: 'Ligado, mas ele não respondeu.' } : s.ferramentas.some((f) => f.liberada) ? 'Ligado.' : 'Ligado. Agora libere o que os agentes podem usar.'))
         return ligado
       }
-      /** Lê tudo de novo e deixa o recado na parte nova deste servidor. */
+      /** Lê tudo de novo, refaz a parte deste servidor e deixa o recado nela. */
       async function reler(dizer) {
         try {
-          await carregar({ sempre: true })
+          await carregar({ sempre: true, refazer: servidor.nome })
           partes.find((p) => p.nome === servidor.nome)?.dizer(dizer)
         } catch (e) {
-          resposta.erro(e)
+          if (fechada) return
+          desenhar({ refazer: servidor.nome })
+          partes.find((p) => p.nome === servidor.nome)?.dizer(() => ({ erro: `Não deu para atualizar a tela. ${fraseDoErro(e)}` }))
         }
       }
 
@@ -203,7 +234,10 @@ export const tela = {
               resposta.no.scrollIntoView({ block: 'center' })
               return resposta.erro(e)
             }
-            await carregar({ sempre: true }).catch((e) => resposta.erro(e))
+            servidores = servidores.filter((s) => s.nome !== servidor.nome)
+            for (const f of servidor.ferramentas) abertas.delete(chaveDe(servidor, f)), liberadas.delete(chaveDe(servidor, f))
+            vistas.delete(servidor.nome)
+            desenhar()
             geral.certo(`O servidor ${nome} foi tirado.`)
             focar(raiz)
           },
@@ -249,14 +283,16 @@ export const tela = {
         },
         mostrar(f) {
           procura.controle.value = ''
-          if (ordem.indexOf(f) >= limite) limite = Infinity
+          if (ordem.indexOf(f) >= vista.limite) vista.limite = Infinity
           desenharLista()
           linhas.get(f.nome)?.abrir()
         },
-        recusar(f, frase) {
-          const l = linhas.get(f.nome)
-          l?.erro(frase)
-          l?.focar()
+        /** A ferramenta pode ter ido parar em outra posição, ou ter sumido do servidor. */
+        recusar(nomeDela, frase) {
+          const f = ordem.find((x) => x.nome === nomeDela)
+          if (!f) return resposta.erro(frase)
+          this.mostrar(f)
+          linhas.get(f.nome).recusar(frase)
         },
       }
     }
@@ -265,7 +301,9 @@ export const tela = {
 
     const geral = recado() // o que sobrevive à troca das partes
     const lugarDoNovo = el('div')
+    let oferecido // com ou sem servidores na tela
     function oferecer() {
+      oferecido = !!servidores.length
       trocar(lugarDoNovo, servidores.length ? el('div', { className: 'acoes' }, botao('Acrescentar servidor por HTTP', preencher)) : vazio({
         titulo: 'Nenhum servidor MCP ainda',
         texto: 'Um servidor MCP é um programa que dá ferramentas ao Claude: consultar uma agenda, procurar num arquivo, anotar um pedido. Acrescente aqui um que tenha endereço na internet ou na sua rede. Os que rodam por comando entram sozinhos quando estão no arquivo indicado em WHATSAPP_AGENT_MCP_CONFIG.',
@@ -275,6 +313,8 @@ export const tela = {
     let preenchendo = false
     function preencher() {
       preenchendo = true
+      oferecido = undefined // o formulário toma o lugar do botão
+      calarTodas()
       geral.limpar()
       const texto = (mais) => el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, ...mais })
       const campos = {
@@ -307,7 +347,8 @@ export const tela = {
         }
         campos.valor.controle.value = ''
         preenchendo = false
-        await carregar({ sempre: true }).catch((e) => geral.erro(e))
+        servidores = [...servidores, { nome: dado.nome, tipo: 'http', ligado: false, alcancavel: false, erro: null, cabecalhoDefinido: !!dado.valor, ferramentas: [] }]
+        desenhar()
         const nova = partes.find((p) => p.nome === dado.nome)
         nova?.dizer(() => 'Acrescentado, ainda desligado.')
         nova?.no.scrollIntoView({ block: 'start' })
@@ -335,36 +376,62 @@ export const tela = {
       for (const s of servidores) for (const f of s.ferramentas) if (f.liberada) liberadas.set(chaveDe(s, f), { descricao: f.descricao, esquema: f.esquema })
     }
 
+    /** Põe as partes na ordem sem tirar da página as que já estão nela: quem escreve numa delas não perde o foco. */
+    function arrumar() {
+      for (const velha of [...lista.children]) if (!partes.some((p) => p.no === velha)) velha.remove()
+      partes.forEach((p, i) => lista.children[i] === p.no || lista.insertBefore(p.no, lista.children[i] ?? null))
+    }
+    /** Onde o foco estava dentro de uma parte, para achar o mesmo lugar na que a substitui. */
+    function lugarDoFoco() {
+      const atual = document.activeElement
+      const parte = partes.find((p) => p.no.contains(atual))
+      if (!parte) return undefined
+      const linhaDele = atual.closest('.ferramentas-linha')
+      return { nome: parte.nome, seletor: linhaDele ? `.ferramentas-linha:nth-child(${[...linhaDele.parentNode.children].indexOf(linhaDele) + 1}) .ferramentas-abre` : atual.matches('.ferramentas-cabeca [role=switch]') ? '[role=switch]' : 'h2' }
+    }
+
     let quemAtende = '' // o risco de cada linha depende dos agentes
-    function desenhar() {
+    /** `refazer`: o servidor cuja parte muda mesmo com os mesmos dados. */
+    function desenhar({ refazer } = {}) {
       const agora = JSON.stringify(agentes.map((a) => [a.nome, a.contatos, a.silencioso]))
       const mesmosAgentes = agora === quemAtende
       quemAtende = agora
-      const foco = document.activeElement?.closest?.('.ferramentas-servidor')
-      const comFoco = partes.find((p) => p.no === foco)?.nome
+      const foco = lugarDoFoco()
       // Só refaz a parte que mudou: nas outras, o que o dono abriu ou está escrevendo fica como está.
       partes = servidores.map((s) => {
         const antes = partes.find((p) => p.nome === s.nome)
-        return mesmosAgentes && antes && JSON.stringify(antes.servidor) === JSON.stringify(s) ? antes : parteDoServidor(s)
+        return mesmosAgentes && s.nome !== refazer && antes && JSON.stringify(antes.servidor) === JSON.stringify(s) ? antes : parteDoServidor(s)
       })
       servidores = partes.map((p) => p.servidor) // as linhas mexem no objeto delas
-      if (partes.some((p, i) => lista.children[i] !== p.no) || lista.children.length !== partes.length) lista.replaceChildren(...partes.map((p) => p.no))
+      arrumar()
       desenharTopo()
-      if (!preenchendo) oferecer()
+      if (!preenchendo && oferecido !== !!servidores.length) oferecer()
       if (!corpo.contains(lista)) trocar(corpo, topo, geral.no, lista, lugarDoNovo, fim)
-      if (comFoco && !document.activeElement?.closest?.('.ferramentas-servidor')) partes.find((p) => p.nome === comFoco)?.no.querySelector('input[role="switch"]').focus({ preventScroll: true })
+      if (foco && document.activeElement === document.body) {
+        const alvo = partes.find((p) => p.nome === foco.nome)?.no.querySelector(foco.seletor)
+        if (alvo?.tagName === 'H2') alvo.tabIndex = -1
+        alvo?.focus({ preventScroll: true })
+      }
     }
 
     /** `sempre`: depois de uma mudança do dono. Sem isso, não atropela o que ele está fazendo. */
-    async function carregar({ sempre = false } = {}) {
+    let ultima // a leitura em curso
+    let obrigatorias = 0 // leituras depois de uma mudança, que a volta à aba não pode atropelar
+    function carregar({ sempre = false, refazer } = {}) {
+      if (!sempre && obrigatorias) return ultima
+      obrigatorias += sempre
+      return (ultima = ler(sempre, refazer).finally(() => (obrigatorias -= sempre)))
+    }
+    async function ler(sempre, refazer) {
       const este = ++pedido
       const [vista, lidos, ajustes] = await Promise.all([api('/api/ferramentas', { prazoMs: PRAZO_MS }), api('/api/agentes'), api('/api/ajustes').catch(() => undefined)])
-      if (fechada || este !== pedido) return
+      if (fechada) return
+      if (este !== pedido) return ultima // outra leitura começou depois: vale a dela
       if (!sempre && partes.some((p) => p.ocupada())) return
       ;({ servidores, erroDoArquivo } = vista)
       agentes = lidos.agentes
       motorApi = ajustes?.find((a) => a.chave === 'agentEngine')?.valor === 'api'
-      desenhar()
+      desenhar({ refazer })
       guardarVersoes()
     }
     async function comecar() {

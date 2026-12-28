@@ -566,6 +566,9 @@ export const tela = {
         if (fechada) return
         if (!novo) return sumiu()
         receberComMudancas(novo)
+        // Uma ferramenta pode ter sido liberada em outra aba: a pergunta sobre o risco é com o que vale agora.
+        if (f.todos && f.ferramentas.length) await lerCatalogo(8_000)
+        if (fechada) return
       } catch (e) {
         return resposta.erro(e)
       } finally {
@@ -708,11 +711,12 @@ export const tela = {
     }
 
     /** À parte do formulário: pergunta a cada servidor MCP o que ele oferece, e um que não responde leva um minuto. */
-    async function lerCatalogo() {
-      faltaCatalogo = ''
+    async function lerCatalogo(prazoMs = 130_000) {
       try {
-        catalogo = (await api('/api/ferramentas', { prazoMs: 130_000 })).servidores
+        catalogo = (await api('/api/ferramentas', { prazoMs })).servidores
+        faltaCatalogo = ''
       } catch (e) {
+        if (catalogo) return // vale o que já se sabia
         faltaCatalogo = e.status === 404 ? 'Este servidor não usa ferramentas: elas só funcionam no servidor único por HTTP.' : `Não deu para ler as ferramentas liberadas. ${e.message}`
       }
       if (fechada || !blocos.ferramentas) return
@@ -770,7 +774,11 @@ export const tela = {
       desenharTopo()
       desenhar()
     }
-    const voltou = () => void conferir()
+    const voltou = () => {
+      if (document.hidden || !pronto) return
+      void conferir()
+      void lerCatalogo()
+    }
     document.addEventListener('visibilitychange', voltou)
     ouvir('contato', (tem) => tem && void conferir())
 
