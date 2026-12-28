@@ -28,7 +28,7 @@ const NOMES = [
   // Agentes (300 a 399)
 
   // Voz (400 a 499)
-
+  'voz',
   // Catálogo (500 a 599)
   'catalogo',
   // Ferramentas (600 a 699)
