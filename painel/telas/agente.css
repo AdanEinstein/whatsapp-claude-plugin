@@ -58,12 +58,11 @@
 
 .tela-agente summary .icone { rotate: 90deg; color: var(--ink-2); transition: rotate 0.18s var(--ease); }
 .tela-agente details[open] > summary .icone { rotate: -90deg; }
-.tela-agente .so-leitura h3 { margin: 0 0 var(--e1); font: 400 var(--t-texto)/1.5 var(--text); }
-.tela-agente .so-leitura > :not(h3) { color: var(--ink-2); overflow-wrap: anywhere; }
+.tela-agente .entregas { margin-block-start: var(--e3); }
+.tela-agente .bloco-corpo h3 { margin: 0 0 var(--e1); font: 700 var(--t-texto)/1.2 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
 .tela-agente .bloco-corpo > .botao.discreto { justify-self: start; }
 .tela-agente .bloco-avisos > .botao.discreto { justify-self: start; margin-block: calc(-1 * var(--e3)); margin-inline-start: 1.75rem; min-block-size: var(--toque); }
 .tela-agente .agente-lugar:has(> .recado:not(:empty)) { margin-block-start: var(--e4); }
-.tela-agente .simples { padding-inline-start: 1.2em; }
 
 /* A barra fica à vista enquanto o formulário rola, por cima da navegação do celular. */
 .tela-agente .barra-salvar { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--margem)); margin-block-end: calc(-1 * var(--e6)); padding: var(--e3) var(--margem); padding-block-end: max(var(--e3), env(safe-area-inset-bottom)); background: var(--rail); }

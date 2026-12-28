@@ -16,6 +16,9 @@ test('mudanças: só o que o dono tocou; nada tocado, nada a enviar', () => {
   assert.deepEqual(mexer(a, { imagens: true, ate: 20 }), { imagens: true, horario: '8-20' })
   assert.deepEqual(mexer(a, { contatos: ['5511900000001'] }), { contatos: '5511900000001' })
   assert.deepEqual(mexer(a, { todos: true }), { contatos: '' }, 'abrir a todos só quando o dono escolhe')
+  assert.deepEqual(mexer(a, { ferramentas: ['mcp__a__b', 'mcp__a__c'], entregas: ['documento', 'texto'] }), { ferramentas: 'mcp__a__b,mcp__a__c', entregas: 'texto,documento' })
+  assert.deepEqual(mexer(a, { ferramentas: [], entregas: [] }), { ferramentas: '', entregas: '' }, 'tirar tudo também vai')
+  assert.deepEqual(mexer(agente({ ferramentas: 'mcp__a__b , mcp__a__c', entregas: 'documento, texto' }), {}), {}, 'espaço e ordem não são mudança')
   for (const campo of ['contatos', 'ferramentas', 'entregas', 'nome', 'ativo']) assert.ok(!(campo in mexer(a, { modelo: 'x', sempre: true, silencioso: true })), campo)
 })
 

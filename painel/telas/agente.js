@@ -4,35 +4,23 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, icone, recado, trocar, vazio } from '../componentes.js'
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
-import { calados, campoDoAviso, conflitos, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, sobreposicoes, validar } from './agentes-lib.js'
 import { aviso, bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, opcao, relogio, rotaDoAgente } from './agentes-pecas.js'
+import { aumentaRisco, emRisco, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
+import { avisoDeRisco } from './ferramentas-pecas.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
-const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens' }
+const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens', ferramentas: 'ferramentas', entregas: 'entrega de arquivos' }
 const RASCUNHO = 'rascunho-do-agente'
-const ENTREGAS = { texto: 'texto', documento: 'documento', imagem: 'imagem', audio: 'áudio' }
+const ENTREGA = {
+  texto: ['Texto', 'O conteúdo de um arquivo de texto, como mensagem.'],
+  documento: ['Documento', 'PDF, Word, Excel, PowerPoint, texto e CSV.'],
+  imagem: ['Imagem', 'Uma imagem na conversa.'],
+  audio: ['Áudio', 'Sai como mensagem de voz.'],
+}
 
 const hora = (h, escolhida) => el('option', { value: String(h), selected: h === escolhida }, `${h}h`)
 const horas = (de, ate, escolhida) => [...new Set([...Array.from({ length: ate - de + 1 }, (_, i) => de + i), escolhida])].sort((a, b) => a - b).map((h) => hora(h, escolhida))
-const pares = (rotulo, conteudo) => el('div', { className: 'so-leitura' }, el('h3', {}, rotulo), conteudo)
-
-// ---- Só leitura: o plano 033 troca estas duas funções pelos seletores ----
-
-/** `ferramentas`: "mcp__agenda__criar_evento, ..." */
-function campoFerramentas(agente) {
-  const nomes = itens(agente?.ferramentas)
-  const lista = nomes.map((n) => {
-    const [, servidor, ferramenta] = /^mcp__(.+?)__(.+)$/.exec(n) ?? [undefined, '', n]
-    return el('li', {}, ferramenta, servidor && el('span', { className: 'nota' }, ` do servidor ${servidor}`))
-  })
-  return pares('Ferramentas', nomes.length ? el('ul', { className: 'simples' }, lista) : el('p', {}, 'Nenhuma: ele só conversa.'))
-}
-
-/** `entregas`: "texto,documento,imagem,audio" */
-function campoEntregas(agente) {
-  const jeitos = itens(agente?.entregas).map((e) => ENTREGAS[e] ?? e)
-  return pares('Entrega de arquivos', el('p', {}, jeitos.length ? `Pode entregar ao contato o que uma ferramenta devolver, como ${new Intl.ListFormat('pt-BR', { type: 'disjunction' }).format(jeitos)}.` : 'Desligada: o que uma ferramenta devolver não vai ao contato.'))
-}
 
 // Quem segura a troca de endereço enquanto há mudança não salva. O ouvinte nasce com o módulo, que carrega antes de
 // app.js: assim ele é chamado primeiro e pode impedir a casca de trocar de tela.
@@ -53,6 +41,8 @@ export const tela = {
     let f = paraFormulario() // o que o dono vê e mexe
     let destinos // [{ jid, nome }] liberados; undefined = não deu para ler
     let modeloPadrao = ''
+    let catalogo // os servidores de GET /api/ferramentas; undefined = ainda não chegou, ou não deu para ler
+    let faltaCatalogo = '' // por que não chegou
     let pronto = false
     let fechada = false
     let salvando = false
@@ -321,6 +311,87 @@ export const tela = {
       return b.no
     }
 
+    /** O agente como ficaria com o que está na tela. "Só estes contatos" ainda sem ninguém não é aberto a todos. */
+    const naTela = () => ({ ...paraEnvio(f), contatos: f.todos ? '' : f.contatos.join(',') || 'ninguém', ativo: agente?.ativo })
+
+    function blocoFerramentas() {
+      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
+      const risco = el('div', { className: 'bloco-avisos', role: 'status' })
+      const lista = el('div', { role: 'group', 'aria-label': 'Ferramentas' })
+      const nota = el('p', { className: 'nota', role: 'status' })
+      const semUso = el('p', { className: 'nota' })
+      const tentar = botao('Tentar de novo', () => lerCatalogo(), { ocupado: 'Tentando…' })
+      const link = el('a', { href: '#/ferramentas' })
+      const onde = el('p', { className: 'nota' }, link)
+
+      const marcar = (valor, sim) => {
+        // A ordem gravada fica; o que é novo entra no fim. Desmarcar e marcar de novo não vira mudança.
+        const ordem = [...new Set([...itens(agente?.ferramentas), ...f.ferramentas, valor])]
+        const marcadas = new Set(sim ? [...f.ferramentas, valor] : f.ferramentas.filter((x) => x !== valor))
+        mudar({ ferramentas: ordem.filter((x) => marcadas.has(x)) }, 'ferramentas')
+      }
+      function desenhar() {
+        const opcoes = opcoesDeFerramenta([...new Set([...itens(agente?.ferramentas), ...f.ferramentas])], catalogo)
+        const comFoco = lista.contains(document.activeElement) && document.activeElement.value
+        const linhas = opcoes.map((o) => {
+          const no = opcao({
+            rotulo: mostrarTexto(o.nome),
+            texto: [o.servidor && `Do servidor ${mostrarTexto(o.servidor)}`, o.falta || o.pista.replace(/^O servidor/, 'que')].filter(Boolean).join(o.falta ? ': ' : ', '),
+            marcada: f.ferramentas.includes(o.valor),
+            aoMudar: (sim) => marcar(o.valor, sim),
+          })
+          no.querySelector('input').value = o.valor
+          return no
+        })
+        lista.replaceChildren(...linhas)
+        lista.hidden = !linhas.length
+        if (comFoco) [...lista.querySelectorAll('input')].find((x) => x.value === comFoco)?.focus({ preventScroll: true })
+        nota.textContent = catalogo ? (opcoes.some((o) => !o.falta) ? '' : 'Nenhuma ferramenta liberada no servidor ainda.') : faltaCatalogo || 'Lendo as ferramentas liberadas…'
+        if (!faltaCatalogo && tentar === document.activeElement) b.no.focus({ preventScroll: true })
+        tentar.hidden = !faltaCatalogo
+        link.textContent = catalogo?.some((s) => s.ferramentas.length) ? 'Liberar outras em Ferramentas' : 'Abrir Ferramentas'
+      }
+      const b = montar({
+        titulo: 'Ferramentas e arquivos',
+        campos: ['ferramentas', 'entregas'],
+        resumo: () => `${f.ferramentas.length ? plural(f.ferramentas.length, 'ferramenta', 'ferramentas') : 'Nenhuma ferramenta: ele só conversa'}${f.entregas.length ? `, entrega ${new Intl.ListFormat('pt-BR').format(f.entregas.map((e) => ENTREGA[e][0].toLowerCase()))}` : ''}`,
+        ajuda: 'O que ele pode usar sozinho além de conversar. Marcar limita o que ele alcança, não quando ele usa: isso ele decide.',
+        filhos: [
+          risco,
+          lista,
+          nota,
+          tentar,
+          lugar,
+          onde,
+          el('div', { className: 'entregas', role: 'group', 'aria-labelledby': 'entregas-titulo' },
+            el('h3', { id: 'entregas-titulo' }, 'Arquivos que ele pode entregar'),
+            el('p', { className: 'nota' }, 'Quando uma ferramenta devolve um arquivo, ele pode mandá-lo a quem escreveu, e só a essa pessoa. Ele não vê o que há dentro do arquivo.'),
+            ENTREGAS.map((e) => opcao({ rotulo: ENTREGA[e][0], texto: ENTREGA[e][1], marcada: f.entregas.includes(e), aoMudar: (sim) => mudar({ entregas: sim ? [...f.entregas, e] : f.entregas.filter((x) => x !== e) }, 'entregas') })),
+          ),
+          semUso,
+        ],
+      })
+      let riscoAntes = ''
+      blocos.ferramentas = {
+        erro: b.erroDe(b.erro),
+        lugar,
+        desenhar,
+        focar: () => lista.querySelector('input')?.focus(),
+        avisos() {
+          semUso.textContent = !f.entregas.length ? '' : f.silencioso ? 'Enquanto ele só observa, não entrega nada ao contato.' : f.ferramentas.length ? '' : 'Sem ferramenta escolhida, não há o que entregar.'
+          // Enquanto o catálogo não chega não dá para dizer quais leem; se ele falhar, contam todas.
+          const perigosas = catalogo || faltaCatalogo ? emRisco(naTela(), catalogo).length : 0
+          const frase = perigosas ? fraseDoRiscoNoAgente(naTela(), perigosas) : ''
+          if (frase === riscoAntes) return
+          riscoAntes = frase
+          risco.replaceChildren(...(frase ? [avisoDeRisco(frase, el('p', {}, 'Para sair do risco, desmarque as ferramentas ou escolha "Só estes contatos" em "Quem ele atende".'))] : []))
+        },
+      }
+      blocos.entregas = { erro: b.erroDe(b.erro), focar: () => b.no.focus() }
+      desenhar()
+      return b.no
+    }
+
     function blocoAvancado() {
       const modelo = campo({
         rotulo: 'Modelo',
@@ -332,18 +403,15 @@ export const tela = {
         ajuda: 'Quanto ele pensa antes de responder. Mais esforço é mais lento e mais caro.',
         controle: el('select', { onchange: (e) => mudar({ esforco: e.target.value }, 'esforco') }, ESFORCOS.map(([valor, rotulo]) => el('option', { value: valor, selected: valor === f.esforco }, rotulo))),
       })
-      const lugar = el('div', { className: 'bloco-avisos', role: 'status' })
-      const ferramentas = itens(agente?.ferramentas).length
       const b = montar({
-        titulo: 'Modelo e ferramentas',
+        titulo: 'Modelo',
         campos: ['modelo', 'esforco'],
         aberto: false,
-        resumo: () => `${f.modelo.trim() || 'Modelo padrão'}${f.esforco && f.esforco !== 'low' ? `, esforço ${ESFORCOS.find(([v]) => v === f.esforco)[1].toLowerCase()}` : ''}${ferramentas ? `, ${plural(ferramentas, 'ferramenta', 'ferramentas')}` : ''}`,
-        filhos: [modelo.no, esforco.no, campoFerramentas(agente), campoEntregas(agente), lugar, el('p', { className: 'nota' }, 'Esta tela só mostra as ferramentas e a entrega de arquivos deste agente. Para mudar, peça no chat com você mesmo ou ao Claude.')],
+        resumo: () => `${f.modelo.trim() || 'Modelo padrão'}${f.esforco && f.esforco !== 'low' ? `, esforço ${ESFORCOS.find(([v]) => v === f.esforco)[1].toLowerCase()}` : ''}`,
+        filhos: [modelo.no, esforco.no],
       })
       blocos.modelo = { erro: b.erroDe(modelo.erro), focar: () => modelo.controle.focus() }
       blocos.esforco = { erro: b.erroDe(esforco.erro), focar: () => esforco.controle.focus() }
-      blocos.ferramentas = { erro() {}, lugar }
       return b.no
     }
 
@@ -367,6 +435,7 @@ export const tela = {
     function mostrarAvisos() {
       blocos.contatos?.avisos()
       blocos.horario?.avisos()
+      blocos.ferramentas?.avisos()
       const mexidos = agente ? mudancas(agente, f) : {}
       for (const faz of resumir) faz(mexidos)
       blocos.silencioso?.semLugar(f.silencioso && !f.destinos.length)
@@ -399,6 +468,7 @@ export const tela = {
         aoTerminar: () => (corpo.inert = salvando || !!pergunta.firstChild),
         aoSalvar: receberComMudancas,
         aoSumir: sumiu,
+        leituras: (a) => emRisco(a, catalogo).length,
       })
       trocar(topo, ligador.no, notaAutonomo, ligador.lugar)
       rotular()
@@ -416,7 +486,7 @@ export const tela = {
     function desenhar() {
       blocos = {}
       resumir = []
-      corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoAvancado(), agente && blocoApagar()].filter(Boolean))
+      corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoFerramentas(), blocoAvancado(), agente && blocoApagar()].filter(Boolean))
       const rotulo = agente ? 'Salvar' : 'Criar agente'
       if (salva.rotulo !== rotulo) {
         const tinhaFoco = salva === document.activeElement
@@ -499,9 +569,11 @@ export const tela = {
       const tipo = pedeConfirmacao(agente, { ...agente, ...mudou })
       const conflito = [...disputados].filter((c) => c in mudou).map((c) => CHAMAR[c])
       const mudouLa = conflito.length ? `Enquanto você editava, isto mudou por outro lugar: ${new Intl.ListFormat('pt-BR').format(conflito)}. Salvar troca pelo que está nesta tela.` : ''
-      if (!tipo && !mudouLa) return gravar()
-      if (!tipo) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
-      perguntar(confirmarExposicao({ tipo, nome: agente.nome, texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      const depois = { ...agente, ...mudou }
+      const leitura = tipo || aumentaRisco(agente, depois, catalogo) ? emRisco(depois, catalogo).length : 0
+      if (!tipo && !leitura && !mudouLa) return gravar()
+      if (!tipo && !leitura) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
+      perguntar(confirmarExposicao({ tipo, nome: agente.nome, leitura: leitura ? fraseDoRiscoNoAgente(depois, leitura) : '', texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
     }
 
     async function enviar(caminho, metodo, dados) {
@@ -560,7 +632,6 @@ export const tela = {
     /** Apagado por outro lugar com a tela aberta: o que está escrito aqui ainda pode virar um agente de novo. */
     function sumiu() {
       if (!agente) return
-      const perde = itens(agente.ferramentas).length ? ', sem as ferramentas' : ''
       f = { ...f, nome: agente.nome }
       agentes = agentes.filter((a) => a.nome !== agente.nome)
       agente = undefined
@@ -568,7 +639,7 @@ export const tela = {
       calar()
       desenharTopo()
       desenhar()
-      resposta.erro(`Este agente foi apagado por outro lugar. "Criar agente" o cria de novo, desligado${perde}.`)
+      resposta.erro(`Este agente foi apagado por outro lugar. "Criar agente" o cria de novo, desligado.`)
       focar(raiz)
     }
 
@@ -627,6 +698,19 @@ export const tela = {
       if (lido) destinos = [...new Map([...lido.liberadosNoChat, ...lido.daConfiguracao].map((d) => [d.jid, d])).values()]
     }
 
+    /** À parte do formulário: pergunta a cada servidor MCP o que ele oferece, e um que não responde leva um minuto. */
+    async function lerCatalogo() {
+      faltaCatalogo = ''
+      try {
+        catalogo = (await api('/api/ferramentas', { prazoMs: 130_000 })).servidores
+      } catch (e) {
+        faltaCatalogo = e.status === 404 ? 'Este servidor não usa ferramentas: elas só funcionam no servidor único por HTTP.' : `Não deu para ler as ferramentas liberadas. ${e.message}`
+      }
+      if (fechada || !blocos.ferramentas) return
+      blocos.ferramentas.desenhar()
+      mostrarAvisos()
+    }
+
     async function carregar() {
       const [lista, ajustes] = await Promise.allSettled([api('/api/agentes'), api('/api/ajustes'), lerDestinos()])
       if (fechada) return
@@ -643,6 +727,7 @@ export const tela = {
       pronto = true
       desenharTopo()
       desenhar()
+      void lerCatalogo()
       if (guardado) resposta.certo('Trouxe de volta o que você tinha escrito e não salvou.')
     }
     void carregar()

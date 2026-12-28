@@ -1,7 +1,8 @@
 // Peças das telas de agentes: aviso, opção de marcar, bloco de campos e a chave que liga um agente.
 import { api } from '../api.js'
 import { chave, confirmacao, el, focar, icone, recado } from '../componentes.js'
-import { estaFora, horasDe, lerHorario, pedeConfirmacao } from './agentes-lib.js'
+import { estaFora, horasDe, itens, lerHorario, pedeConfirmacao } from './agentes-lib.js'
+import { fraseDoRiscoNoAgente } from './ferramentas-lib.js'
 
 export const rotaDoAgente = (nome) => `/api/agentes/${encodeURIComponent(nome)}`
 /** O agente como está no servidor agora; `undefined` se não existe mais. */
@@ -57,11 +58,14 @@ export function bloco({ titulo, ajuda, filhos, resumo, aberto = true, aoAlternar
   }
 }
 
-/** O nó da confirmação quando um agente passa a alcançar qualquer pessoa. `tipo`: o que `pedeConfirmacao` devolveu. */
-export const confirmarExposicao = ({ tipo, nome, texto, ...resto }) =>
+/**
+ * O nó da confirmação quando um agente passa a alcançar qualquer pessoa. `tipo`: o que `pedeConfirmacao` devolveu; vazio,
+ * ele já alcançava. `leitura`: a frase de quem tem ferramenta que lê dados do dono.
+ */
+export const confirmarExposicao = ({ tipo, nome, leitura, texto, ...resto }) =>
   confirmacao({
-    titulo: tipo === 'responde' ? `"${nome}" vai responder a todos?` : `"${nome}" vai observar todos?`,
-    risco: tipo === 'responde' ? 'Este agente responde a qualquer pessoa que escrever. Resposta automática a desconhecidos é o uso que o WhatsApp mais pune com banimento.' : undefined,
+    titulo: tipo === 'responde' ? `"${nome}" vai responder a todos?` : tipo ? `"${nome}" vai observar todos?` : `Salvar "${nome}" assim?`,
+    risco: [tipo === 'responde' && 'Este agente responde a qualquer pessoa que escrever. Resposta automática a desconhecidos é o uso que o WhatsApp mais pune com banimento.', leitura].filter(Boolean).join(' ') || undefined,
     texto: el('p', {}, tipo === 'observa' && 'Ele lê o que qualquer pessoa escrever e avisa nos destinos dele. Não responde a ninguém. ', texto),
     ...resto,
   })
@@ -86,10 +90,11 @@ export function efeito({ ativo, silencioso, horario }, { modoAutonomo, conexao, 
  * `agente()` e `estado()`: os de agora. `aoSalvar(agente)`: o que o servidor devolveu. `aoSumir()`: ele não existe mais.
  * `aoReler(agente)`: antes de ligar, a tela relê o agente, porque o chat pode ter mudado quem ele atende; o padrão é
  * `aoSalvar`. `outraLuz()`: já há um botão ou linha âmbar na tela. `ressalva()`: frase a mais na pergunta.
- * `disputado()`: há agente mais antigo com os mesmos contatos.
+ * `disputado()`: há agente mais antigo com os mesmos contatos. `leituras(agente)`: quantas ferramentas dele leem dados do
+ * dono; sem o catálogo, contam todas.
  * Devolve `{ no, lugar, ocupado(), terminar(), limpar() }`; `terminar` espera a gravação que estiver correndo.
  */
-export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '', disputado = () => false }) {
+export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () => {}, aoTerminar = () => {}, aoSalvar, aoReler = aoSalvar, aoSumir, outraLuz = () => false, ressalva = () => '', disputado = () => false, leituras = (a) => itens(a.ferramentas).length }) {
   const resposta = recado()
   const pergunta = el('div')
   let correndo // a promessa da gravação, ou da releitura antes dela
@@ -149,6 +154,7 @@ export function chaveDoAgente({ rotulo, texto, agente, estado, aoComecar = () =>
     const no = confirmarExposicao({
       tipo,
       nome: agente().nome,
+      leitura: leituras(agente()) ? fraseDoRiscoNoAgente(agente(), leituras(agente())) : '',
       texto: [estado().modoAutonomo ? '' : 'Ele começa quando você ligar o modo autônomo.', ressalva()].filter(Boolean).join(' '),
       confirmar: 'Ligar assim mesmo',
       ocupado: 'Ligando…',

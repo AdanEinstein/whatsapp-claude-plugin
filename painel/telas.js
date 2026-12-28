@@ -33,7 +33,7 @@ const NOMES = [
   // Catálogo (500 a 599)
 
   // Ferramentas (600 a 699)
-
+  'ferramentas',
   // Ajustes (700 a 799)
 ]
 

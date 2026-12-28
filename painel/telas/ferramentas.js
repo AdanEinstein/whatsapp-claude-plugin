@@ -1,0 +1,381 @@
+// Ferramentas: os servidores MCP do dono e o que cada um oferece. Uma ferramenta só funciona num agente se estiver
+// liberada aqui e escolhida nele. As travas são do servidor do painel (src/bridge.ts); esta tela as mostra e as aciona.
+import { api } from '../api.js'
+import { botao, campo, chave, confirmacao, el, esqueleto, falha, focar, linha, recado, trocar, vazio } from '../componentes.js'
+import { plural } from '../lib.js'
+import { campoDaRecusa, emOrdem, entreAspas, expostos, filtrar, fraseDoRisco, mostrarTexto, validarServidor } from './ferramentas-lib.js'
+import { aviso, linhaDaFerramenta } from './ferramentas-pecas.js'
+
+// Ler a tela pergunta a cada servidor MCP ligado o que ele oferece: subir um programa pode levar 30 s, e responder, 60 s.
+const PRAZO_MS = 130_000
+const MUITAS = 10 // a partir daqui há busca
+const LINHAS = 12 // à vista antes de "Mostrar todas"
+
+export const tela = {
+  rota: 'ferramentas',
+  titulo: 'Ferramentas',
+  folha: true,
+  tarefas: () => [{ ordem: 600, titulo: 'Liberar uma ferramenta', texto: 'O que os agentes podem usar além de conversar.', href: '#/ferramentas' }],
+  abrir(raiz, { ouvir }) {
+    raiz.classList.add('tela-ferramentas') // o estilo desta tela só vale aqui dentro
+    let servidores
+    let erroDoArquivo
+    let agentes = []
+    let motorApi = false
+    let pedido = 0 // resposta de uma leitura anterior é velha
+    let fechada = false
+    let partes = [] // uma por servidor na tela
+    const abertas = new Set() // ferramentas que o dono abriu nesta visita
+    const liberadas = new Map() // como cada ferramenta liberada era, para dizer o que mudou com a tela aberta
+    const chaveDe = (servidor, ferramenta) => JSON.stringify([servidor.nome, ferramenta.nome])
+
+    const topo = el('div', { className: 'ferramentas-topo' })
+    const lista = el('div', { className: 'ferramentas-servidores' })
+    const fim = el('div')
+    const corpo = el('div', {}, el('p', { className: 'nota' }, 'Perguntando aos servidores o que eles oferecem…'), esqueleto(4))
+    raiz.append(el('p', { className: 'ferramentas-intro' }, 'Um agente só usa uma ferramenta liberada aqui e escolhida nele. Nada vem liberado.'), corpo)
+
+    // ---- O que vale para a tela inteira ----
+
+    function desenharTopo() {
+      const mudaram = servidores.flatMap((s) => s.ferramentas.filter((f) => f.mudou).map((f) => [s, f]))
+      const pede =
+        mudaram.length &&
+        linha({
+          titulo: mudaram.length === 1 ? `${mostrarTexto(mudaram[0][1].nome)} mudou e foi bloqueada` : `${mudaram.length} ferramentas mudaram e foram bloqueadas`,
+          texto: 'Leia como ficou antes de liberar de novo.',
+          href: '#/ferramentas',
+          pede: true,
+        })
+      if (pede)
+        pede.addEventListener('click', (e) => {
+          e.preventDefault()
+          const [s, f] = mudaram[0]
+          partes.find((p) => p.nome === s.nome)?.mostrar(f)
+        })
+      topo.replaceChildren(
+        ...[
+          pede,
+          erroDoArquivo && aviso(erroDoArquivo),
+          motorApi && aviso('Os agentes estão no motor Claude API, que não usa ferramentas. O que você liberar aqui só passa a valer no motor claude -p.'),
+        ].filter(Boolean),
+      )
+    }
+
+    // ---- Um servidor ----
+
+    function parteDoServidor(servidor) {
+      const arquivo = servidor.tipo === 'arquivo'
+      const id = `servidor-${servidor.nome.replace(/[^\w-]/g, '_')}`
+      const nome = mostrarTexto(servidor.nome)
+      const conta = el('p', { className: 'nota' })
+      const resposta = recado()
+      const lugar = el('div')
+      const lugarDeTirar = el('div')
+      const ul = el('ul', { className: 'lista ferramentas-lista' })
+      const achadas = el('p', { className: 'nota', role: 'status' })
+      const ordem = emOrdem(servidor.ferramentas) // fixa nesta visita: liberar não faz a linha pular
+      const linhas = new Map()
+      let limite = LINHAS
+      const contar = () => {
+        const n = servidor.ferramentas.filter((f) => f.liberada).length
+        conta.textContent = servidor.ferramentas.length ? `${n ? plural(n, 'liberada', 'liberadas') : 'Nenhuma liberada'} de ${servidor.ferramentas.length.toLocaleString('pt-BR')}` : ''
+      }
+
+      const fazerLinha = (f) =>
+        linhaDaFerramenta({
+          servidor,
+          ferramenta: f,
+          aberta: abertas.has(chaveDe(servidor, f)),
+          agentes: () => agentes,
+          versaoLiberada: () => liberadas.get(chaveDe(servidor, f)),
+          aoAlternar: (abriu) => (abriu ? abertas.add(chaveDe(servidor, f)) : abertas.delete(chaveDe(servidor, f))),
+          aoMudar() {
+            guardarVersoes()
+            contar()
+            desenharTopo()
+          },
+          async aoRecusar(frase) {
+            await carregar({ sempre: true }).catch(() => {})
+            partes.find((p) => p.nome === servidor.nome)?.recusar(f, frase)
+          },
+        })
+      function desenharLista() {
+        const busca = procura.controle.value.trim()
+        const quais = filtrar(ordem, busca)
+        const vistas = quais.slice(0, limite)
+        for (const f of vistas) if (!linhas.has(f.nome)) linhas.set(f.nome, fazerLinha(f))
+        ul.replaceChildren(...vistas.map((f) => linhas.get(f.nome).no))
+        ul.hidden = !vistas.length
+        achadas.textContent = !busca ? '' : quais.length ? plural(quais.length, 'ferramenta encontrada', 'ferramentas encontradas') : 'Nenhuma ferramenta com esse nome.'
+        todas.hidden = quais.length <= limite
+        todas.textContent = `Mostrar todas as ${quais.length}`
+      }
+      const procura = campo({ rotulo: 'Procurar pelo nome', controle: el('input', { type: 'search', autocomplete: 'off', oninput: desenharLista }) })
+      procura.no.hidden = ordem.length <= MUITAS
+      const todas = el('button', {
+        type: 'button',
+        className: 'botao',
+        onclick() {
+          const primeira = limite
+          limite = Infinity
+          desenharLista()
+          ul.children[primeira]?.querySelector('button').focus() // o botão some; o foco segue para a primeira linha nova
+        },
+      })
+
+      const controle = chave({
+        rotulo: 'Usar este servidor',
+        texto: servidor.ligado ? undefined : `${arquivo ? 'Ligado, o programa dele roda na máquina do painel.' : 'Ligado, o painel fala com ele pela rede.'} Ligar não libera nenhuma ferramenta.`,
+        ligado: servidor.ligado,
+        aoMudar(ligar) {
+          resposta.limpar()
+          lugar.replaceChildren()
+          const voltam = ligar ? servidor.ferramentas.filter((f) => f.liberada && expostos(f, agentes).length) : []
+          if (!voltam.length) return ligarOuNao(ligar)
+          perguntar({
+            titulo: `Ligar ${nome}?`,
+            risco: fraseDoRisco(agentes.filter((a) => voltam.some((f) => expostos(f, [a]).length))),
+            texto: `${entreAspas(voltam.map((f) => f.nome))} já ${voltam.length === 1 ? 'está liberada e volta' : 'estão liberadas e voltam'} a valer.`,
+            confirmar: 'Ligar assim mesmo',
+            ocupado: 'Ligando…',
+            aoConfirmar: () => ligarOuNao(true),
+          })
+          return false
+        },
+      })
+      /** Ligar pergunta ao servidor o que ele oferece: a parte dele é refeita com a resposta. */
+      async function ligarOuNao(ligado) {
+        try {
+          await api('/api/ferramentas', { metodo: 'PATCH', corpo: { servidor: servidor.nome, ligado } })
+        } catch (e) {
+          lugar.replaceChildren()
+          resposta.erro(e)
+          return servidor.ligado
+        }
+        await reler((s) => (!ligado ? 'Desligado. Nenhum agente usa as ferramentas dele.' : !s.alcancavel ? '' : s.ferramentas.some((f) => f.liberada) ? 'Ligado.' : 'Ligado. Agora libere o que os agentes podem usar.'))
+        return ligado
+      }
+      /** Lê tudo de novo e deixa o recado na parte nova deste servidor. */
+      async function reler(dizer) {
+        try {
+          await carregar({ sempre: true })
+          partes.find((p) => p.nome === servidor.nome)?.dizer(dizer)
+        } catch (e) {
+          resposta.erro(e)
+        }
+      }
+
+      function perguntar(opcoes, volta = controle.controle, onde = lugar) {
+        const fechar = () => {
+          onde.replaceChildren()
+          volta.focus()
+        }
+        const pergunta = confirmacao({ ...opcoes, aoCancelar: fechar })
+        onde.replaceChildren(pergunta)
+        focar(pergunta)
+        pergunta.scrollIntoView({ block: 'nearest' })
+      }
+
+      const tirar = botao('Tirar este servidor', () => {
+        const usam = [...new Set(servidor.ferramentas.flatMap((f) => (f.liberada ? f.agentes : [])))]
+        resposta.limpar()
+        perguntar({
+          titulo: `Tirar ${nome}?`,
+          texto: `O endereço, o cabeçalho, as liberações e os valores fixos dele se perdem.${usam.length ? ` ${entreAspas(usam)} ${usam.length === 1 ? 'fica' : 'ficam'} sem as ferramentas dele.` : ''}`,
+          confirmar: 'Tirar servidor',
+          ocupado: 'Tirando…',
+          principal: false,
+          async aoConfirmar() {
+            try {
+              await api(`/api/ferramentas/servidores/${encodeURIComponent(servidor.nome)}`, { metodo: 'DELETE' })
+            } catch (e) {
+              lugarDeTirar.replaceChildren()
+              tirar.focus({ preventScroll: true })
+              resposta.no.scrollIntoView({ block: 'center' })
+              return resposta.erro(e)
+            }
+            await carregar({ sempre: true }).catch((e) => resposta.erro(e))
+            geral.certo(`O servidor ${nome} foi tirado.`)
+            focar(raiz)
+          },
+        }, tirar, lugarDeTirar)
+      }, { discreto: true })
+
+      const parado = !servidor.ligado || !servidor.alcancavel
+      const guardadas = servidor.ferramentas.some((f) => f.liberada)
+      const no = el(
+        'section',
+        { className: 'ferramentas-servidor', 'aria-labelledby': id },
+        el(
+          'div',
+          { className: 'ferramentas-cabeca' },
+          el('h2', { id }, nome),
+          el('p', { className: 'nota' }, arquivo ? 'Vem do arquivo de MCPs.' : `Por HTTP. Cabeçalho secreto: ${servidor.cabecalhoDefinido ? 'definido' : 'não definido'}.`),
+          controle.no,
+          lugar,
+          resposta.no,
+          servidor.ligado && !servidor.alcancavel && el('div', { className: 'ferramentas-parado' }, aviso(`${servidor.erro} ${guardadas ? 'Até ele voltar, os agentes respondem sem as ferramentas dele. As liberações ficam guardadas.' : ''}`), botao('Tentar de novo', () => reler((s) => (s.alcancavel ? 'O servidor voltou.' : { erro: 'O servidor continua sem responder.' })), { ocupado: 'Tentando…' })),
+          !servidor.ligado && guardadas && aviso('Desligado: o que está liberado abaixo só volta a valer quando você ligar.'),
+        ),
+        el('div', { className: 'ferramentas-oferta' }, ordem.length ? [conta, procura.no, achadas, ul, todas] : el('p', { className: 'nota' }, parado ? (servidor.ligado ? '' : 'Ligue para ver o que ele oferece.') : 'Este servidor não oferece nenhuma ferramenta.')),
+        el('div', { className: 'ferramentas-saida' }, el('p', { className: 'nota' }, arquivo ? 'Para mudar ou tirar este servidor, edite o arquivo de MCPs.' : 'Para trocar o endereço ou o cabeçalho, tire o servidor e acrescente de novo.'), !arquivo && tirar, lugarDeTirar),
+      )
+      contar()
+      desenharLista()
+      return {
+        nome: servidor.nome,
+        servidor,
+        no,
+        ocupada: () => !!lugar.firstChild || !!lugarDeTirar.firstChild || controle.controle.hasAttribute('aria-busy') || [...linhas.values()].some((l) => l.ocupada()),
+        dizer(dizer) {
+          const dito = dizer(servidor)
+          if (dito?.erro) resposta.erro(dito.erro)
+          else if (dito) resposta.certo(dito)
+          if (document.activeElement === document.body) controle.controle.focus({ preventScroll: true }) // o foco estava no que saiu
+        },
+        mostrar(f) {
+          procura.controle.value = ''
+          if (ordem.indexOf(f) >= limite) limite = Infinity
+          desenharLista()
+          linhas.get(f.nome)?.abrir()
+        },
+        recusar(f, frase) {
+          const l = linhas.get(f.nome)
+          l?.erro(frase)
+          l?.focar()
+        },
+      }
+    }
+
+    // ---- Acrescentar ----
+
+    const geral = recado() // o que sobrevive à troca das partes
+    const lugarDoNovo = el('div')
+    function oferecer() {
+      trocar(lugarDoNovo, servidores.length ? el('div', { className: 'acoes' }, botao('Acrescentar servidor por HTTP', preencher)) : vazio({
+        titulo: 'Nenhum servidor MCP ainda',
+        texto: 'Um servidor MCP é um programa que dá ferramentas ao Claude: consultar uma agenda, procurar num arquivo, anotar um pedido. Acrescente aqui um que tenha endereço na internet ou na sua rede. Os que rodam por comando entram sozinhos quando estão no arquivo indicado em WHATSAPP_AGENT_MCP_CONFIG.',
+        acao: botao('Acrescentar servidor por HTTP', preencher, { principal: true }),
+      }))
+    }
+    let preenchendo = false
+    function preencher() {
+      preenchendo = true
+      geral.limpar()
+      const texto = (mais) => el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, ...mais })
+      const campos = {
+        nome: campo({ rotulo: 'Nome', ajuda: 'Como ele aparece aqui e para os agentes. Sem espaço nem acento.', controle: texto({ maxLength: 60 }) }),
+        url: campo({ rotulo: 'Endereço', ajuda: 'O que a documentação do servidor manda usar, como https://exemplo.com/mcp.', controle: texto({ inputMode: 'url' }) }),
+        cabecalho: campo({ rotulo: 'Nome do cabeçalho', controle: texto({ value: 'Authorization' }) }),
+        valor: campo({ rotulo: 'Valor do cabeçalho', ajuda: 'Só se o servidor pedir. Costuma ser Bearer, um espaço e a chave. Depois de salvo, não aparece mais.', controle: el('input', { type: 'password', autocomplete: 'off', maxLength: 4_000 }) }),
+      }
+      const resposta = recado()
+      const sair = () => {
+        preenchendo = false
+        oferecer()
+        lugarDoNovo.querySelector('button').focus()
+      }
+      const mostrarErros = (erros) => {
+        for (const [c, { erro }] of Object.entries(campos)) erro(erros[c] ?? '')
+        const primeiro = Object.keys(campos).find((c) => erros[c])
+        if (primeiro) campos[primeiro].controle.focus()
+        return !!primeiro
+      }
+      const salvar = botao('Acrescentar', async () => {
+        resposta.limpar()
+        const dado = Object.fromEntries(Object.entries(campos).map(([c, { controle }]) => [c, controle.value.trim()]))
+        if (mostrarErros(validarServidor(dado))) return
+        try {
+          await api('/api/ferramentas/servidores', { corpo: { nome: dado.nome, url: dado.url, ...(dado.valor && { cabecalho: `${dado.cabecalho}: ${dado.valor}` }) } })
+        } catch (e) {
+          const qual = e.status === 400 && campoDaRecusa(e.message)
+          return qual ? void mostrarErros({ [qual]: e.message }) : resposta.erro(e)
+        }
+        campos.valor.controle.value = ''
+        preenchendo = false
+        await carregar({ sempre: true }).catch((e) => geral.erro(e))
+        const nova = partes.find((p) => p.nome === dado.nome)
+        nova?.dizer(() => 'Acrescentado, ainda desligado.')
+        nova?.no.scrollIntoView({ block: 'start' })
+      }, { principal: true, ocupado: 'Acrescentando…' })
+      salvar.type = 'submit'
+      trocar(
+        lugarDoNovo,
+        el(
+          'form',
+          { className: 'ferramentas-novo', noValidate: true, onsubmit: (e) => e.preventDefault() },
+          el('h2', {}, 'Servidor novo, por HTTP'),
+          campos.nome.no,
+          campos.url.no,
+          el('div', { className: 'ferramentas-segredo' }, campos.cabecalho.no, campos.valor.no),
+          el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair)),
+          resposta.no,
+        ),
+      )
+      campos.nome.controle.focus()
+    }
+
+    // ---- Ler e desenhar ----
+
+    function guardarVersoes() {
+      for (const s of servidores) for (const f of s.ferramentas) if (f.liberada) liberadas.set(chaveDe(s, f), { descricao: f.descricao, esquema: f.esquema })
+    }
+
+    let quemAtende = '' // o risco de cada linha depende dos agentes
+    function desenhar() {
+      const agora = JSON.stringify(agentes.map((a) => [a.nome, a.contatos, a.silencioso]))
+      const mesmosAgentes = agora === quemAtende
+      quemAtende = agora
+      const foco = document.activeElement?.closest?.('.ferramentas-servidor')
+      const comFoco = partes.find((p) => p.no === foco)?.nome
+      // Só refaz a parte que mudou: nas outras, o que o dono abriu ou está escrevendo fica como está.
+      partes = servidores.map((s) => {
+        const antes = partes.find((p) => p.nome === s.nome)
+        return mesmosAgentes && antes && JSON.stringify(antes.servidor) === JSON.stringify(s) ? antes : parteDoServidor(s)
+      })
+      servidores = partes.map((p) => p.servidor) // as linhas mexem no objeto delas
+      if (partes.some((p, i) => lista.children[i] !== p.no) || lista.children.length !== partes.length) lista.replaceChildren(...partes.map((p) => p.no))
+      desenharTopo()
+      if (!preenchendo) oferecer()
+      if (!corpo.contains(lista)) trocar(corpo, topo, geral.no, lista, lugarDoNovo, fim)
+      if (comFoco && !document.activeElement?.closest?.('.ferramentas-servidor')) partes.find((p) => p.nome === comFoco)?.no.querySelector('input[role="switch"]').focus({ preventScroll: true })
+    }
+
+    /** `sempre`: depois de uma mudança do dono. Sem isso, não atropela o que ele está fazendo. */
+    async function carregar({ sempre = false } = {}) {
+      const este = ++pedido
+      const [vista, lidos, ajustes] = await Promise.all([api('/api/ferramentas', { prazoMs: PRAZO_MS }), api('/api/agentes'), api('/api/ajustes').catch(() => undefined)])
+      if (fechada || este !== pedido) return
+      if (!sempre && partes.some((p) => p.ocupada())) return
+      ;({ servidores, erroDoArquivo } = vista)
+      agentes = lidos.agentes
+      motorApi = ajustes?.find((a) => a.chave === 'agentEngine')?.valor === 'api'
+      desenhar()
+      guardarVersoes()
+    }
+    async function comecar() {
+      try {
+        await carregar()
+      } catch (e) {
+        if (fechada) return
+        trocar(corpo, e.status === 404 ? vazio({ titulo: 'Este servidor não usa ferramentas', texto: 'Elas funcionam só no servidor único por HTTP, que atende em 127.0.0.1. Do jeito que está ligado agora, os agentes respondem sem ferramentas.' }) : falha(e, comecar))
+      }
+    }
+    void comecar()
+
+    const conferir = () => servidores && !document.hidden && void carregar().catch(() => {}) // sem contato, quem avisa é a casca
+    document.addEventListener('visibilitychange', conferir)
+    let caiu = false
+    ouvir('contato', (tem) => {
+      if (tem && caiu) conferir()
+      caiu = !tem
+    })
+    return {
+      fechar() {
+        fechada = true
+        document.removeEventListener('visibilitychange', conferir)
+      },
+    }
+  },
+}
