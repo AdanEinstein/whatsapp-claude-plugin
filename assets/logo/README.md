@@ -16,7 +16,7 @@ Só símbolo, sem nome: "WhatsApp" e "Claude" são marcas de terceiros e não en
 | `symbol-black.svg` | Uma cor, para impressão ou quando a cor não está disponível. |
 | `symbol-square.svg` | Centralizado com margem, para avatar. |
 | `symbol-app-icon.svg` / `-512.png` | Ícone: branco sobre bloco azul-petróleo. É o `.claude-plugin/icon.png`. |
-| `favicon.svg`, `favicon.ico`, `favicon-16/32/48.png` | Favicon, feito a partir do corte pequeno. |
+| `favicon.svg`, `favicon.ico`, `favicon-16/32/48.png` | Favicon: corte pequeno, branco sobre bloco azul-petróleo (preto sumia na aba em tema escuro). |
 | `concepts/` | Conceitos explorados (A foi o escolhido). |
 
 ## Cor
