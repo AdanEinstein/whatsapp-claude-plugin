@@ -72,10 +72,10 @@ async function abrirArquivo(arquivo) {
   if (erro) throw new Recusa(erro)
   try {
     const url = await lerComoUrl(new Blob([arquivo], { type: tipoDaImagem(inicio) }))
-    await el('img', { src: url }).decode() // o servidor confere só o começo: uma imagem cortada passaria
+    await el('img', { src: url }).decode() // o servidor confere só o começo do arquivo; aqui se vê se ele abre
     return { url, nome: arquivo.name, bytes: arquivo.size }
   } catch {
-    throw new Recusa('Esta imagem está incompleta ou estragada. Escolha outra.')
+    throw new Recusa('Esta imagem não abre: o arquivo pode estar estragado. Escolha outra.')
   }
 }
 
@@ -205,10 +205,10 @@ export const tela = {
           }
           miniatura.alt = imagem.descricao
           const ver = quebrada
-            ? el('span', { className: 'miniatura' })
-            : el('button', { type: 'button', className: 'miniatura', 'aria-label': `Ver ${imagem.nome} inteira`, onclick: () => verInteira(linha) }, miniatura)
-          const semArquivo = quebrada && el('p', { className: 'imagem-aviso' }, icone('atencao'), el('span', {}, 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.'))
-          miolo.replaceChildren(el('div', { className: 'imagem' }, ver, el('div', { className: 'imagem-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'imagem-acoes' }, editar, apagar)))
+            ? el('span', { className: 'catalogo-miniatura' })
+            : el('button', { type: 'button', className: 'catalogo-miniatura', 'aria-label': `Ver ${imagem.nome} inteira`, onclick: () => verInteira(linha) }, miniatura)
+          const semArquivo = quebrada && el('p', { className: 'catalogo-aviso' }, icone('atencao'), el('span', {}, 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.'))
+          miolo.replaceChildren(el('div', { className: 'catalogo-imagem' }, ver, el('div', { className: 'catalogo-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'catalogo-acoes' }, editar, apagar)))
         },
         /** Baixa a imagem de novo: ela mudou, ou não tinha aberto. */
         tentarDeNovo() {
@@ -226,7 +226,7 @@ export const tela = {
       const medida = miniatura.naturalWidth ? { width: miniatura.naturalWidth, height: miniatura.naturalHeight } : {}
       const titulo = el('h2', { id: 'imagem-inteira', tabIndex: -1 }, imagem.nome)
       const fechar = botao('Fechar', () => janela.close())
-      const janela = el('dialog', { className: 'imagem-inteira', 'aria-labelledby': 'imagem-inteira', onclose: () => janela.remove(), onclick: (e) => e.target === janela && janela.close() },
+      const janela = el('dialog', { className: 'catalogo-inteira', 'aria-labelledby': 'imagem-inteira', onclose: () => janela.remove(), onclick: (e) => e.target === janela && janela.close() },
         el('div', {}, el('header', {}, titulo, fechar), el('img', { alt: imagem.descricao, ...medida, src: url() }), el('p', { className: 'nota' }, imagem.descricao)))
       raiz.append(janela)
       janela.showModal() // Esc e o gesto de voltar fecham, e o foco volta sozinho à miniatura
@@ -281,8 +281,8 @@ export const tela = {
     function formulario({ linha, arquivo, gravar, aoFechar }) {
       const antiga = linha?.imagem
       const erros = recado()
-      const andamento = el('p', { className: 'andamento', role: 'status' })
-      const previa = el('img', { className: 'previa', alt: arquivo ? 'A imagem escolhida' : antiga.descricao, src: arquivo?.url ?? linha.url() })
+      const andamento = el('p', { className: 'catalogo-andamento', role: 'status' })
+      const previa = el('img', { className: 'catalogo-previa', alt: arquivo ? 'A imagem escolhida' : antiga.descricao, src: arquivo?.url ?? linha.url() })
       previa.hidden = !arquivo && linha.quebrada
       const peso = el('span', { className: 'nota' }, arquivo && tamanho(arquivo.bytes))
       const outra = botao(linha ? 'Trocar a imagem' : 'Escolher outra', () => escolher((novo) => {
@@ -303,7 +303,7 @@ export const tela = {
         ajuda: 'O agente não vê a imagem: escolhe só por este texto. Diga o que ela mostra e quando enviar.',
         controle: el('textarea', { rows: 4, value: antiga?.descricao ?? '', placeholder: 'Cardápio do almoço com preços. Enviar quando perguntarem o que tem hoje.', required: true }),
       })
-      const conta = el('span', { className: 'nota conta' })
+      const conta = el('span', { className: 'nota catalogo-conta' })
       const contar = () => (conta.textContent = `${limparDescricao(descricao.controle.value).length} de ${MAX_DESCRICAO}`)
       contar()
       descricao.no.append(conta)
@@ -340,7 +340,7 @@ export const tela = {
         enviando = true
         for (const c of [nome?.controle, descricao.controle]) if (c) c.readOnly = true
         for (const b of [cancelar, outra]) b.setAttribute('aria-disabled', 'true')
-        andamento.replaceChildren(arquivo ? `Enviando ${tamanho(arquivo.bytes)}…` : 'Enviando…', el('span', { className: 'barra', 'aria-hidden': 'true' }))
+        andamento.replaceChildren(arquivo ? `Enviando ${tamanho(arquivo.bytes)}…` : 'Enviando…', el('span', { className: 'catalogo-barra', 'aria-hidden': 'true' }))
         try {
           await gravar({ nome: nome ? nome.controle.value : antiga.nome, descricao: texto, arquivo })
         } catch (e) {
@@ -359,10 +359,10 @@ export const tela = {
       const titulo = el('h2', { tabIndex: -1 }, linha ? `Editar ${antiga.nome}` : 'Guardar no catálogo')
       const no = el(
         'form',
-        { className: 'quadro formulario', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudouTexto() && aoFechar() },
+        { className: 'quadro catalogo-form', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudouTexto() && aoFechar() },
         titulo,
-        el('div', { className: 'formulario-imagem' }, previa, el('div', { className: 'formulario-troca' }, outra, peso)),
-        el('div', { className: 'formulario-campos' }, nome && nome.no, descricao.no),
+        el('div', { className: 'catalogo-form-imagem' }, previa, el('div', { className: 'catalogo-form-troca' }, outra, peso)),
+        el('div', { className: 'catalogo-form-campos' }, nome && nome.no, descricao.no),
         erros.no,
         andamento,
         el('div', { className: 'acoes' }, salvar, cancelar),
@@ -412,7 +412,7 @@ export const tela = {
           if (fechada) return
           imagens = [...atuais, { nome, descricao }].sort((a, b) => (a.nome < b.nome ? -1 : 1))
           fecharNova()
-          resposta.certo(uso?.alguem === false ? `Salvo. ${nome} está no catálogo, mas nenhum agente envia imagens ainda.` : `Salvo. ${nome} já pode ser enviada.`)
+          resposta.certo(`Salvo. ${nome} está no catálogo${uso?.alguem === false ? ', mas nenhum agente envia imagens ainda' : ''}.`)
           resposta.no.scrollIntoView({ block: 'nearest' })
         },
         aoFechar: fecharNova,
@@ -508,7 +508,7 @@ export const tela = {
 
     async function tirar({ no, imagem: { nome } }) {
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        no.classList.add('saindo')
+        no.classList.add('catalogo-saindo')
         await no.animate([{ blockSize: `${no.offsetHeight}px`, opacity: 1 }, { blockSize: 0, opacity: 0 }], { duration: 200, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' }).finished.catch(() => {})
         if (fechada) return
       }
@@ -524,8 +524,10 @@ export const tela = {
 
     // ---- Vida da tela ----
 
+    let caiu = false
     ouvir('contato', (tem) => {
-      if (!tem) return
+      if (!tem || !caiu) return void (caiu = !tem) // a primeira conexão também avisa, e a lista já está a caminho
+      caiu = false
       for (const l of linhas.values()) if (l.quebrada && !painel) l.tentarDeNovo()
       if (!painel) void carregar()
     })
