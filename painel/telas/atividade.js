@@ -17,7 +17,8 @@ export const tela = {
   area: { rotulo: 'Atividade', icone: 'atividade', ordem: 10 },
   folha: true,
   tarefas: () => [
-    { ordem: 100, titulo: 'Por que o agente não respondeu?', texto: 'O motivo de cada mensagem que ficou sem resposta.', href: '#/atividade?situacao=sem-resposta' },
+    // A lista inteira, e não o filtro "Sem resposta": fora do horário, pausa e agente desligado também são motivos.
+    { ordem: 100, titulo: 'Por que o agente não respondeu?', texto: 'O motivo de cada mensagem que ficou sem resposta.', href: '#/atividade' },
     { ordem: 110, titulo: 'Pausar uma conversa', texto: 'O agente sai da conversa pelo tempo que você escolher.', href: '#/atividade?pausar=sim' },
   ],
   abrir(raiz, { estado, parametros, ouvir }) {
@@ -566,7 +567,7 @@ export const tela = {
 
     function semLinhas() {
       const verTodas = () => botao('Ver todas', () => (filtrar(''), filtros.no.querySelector(':checked').focus()))
-      if (filtro === 'sem_resposta' && outros().length) return el('div', { className: 'vazio' }, el('p', {}, 'Fora essas, o agente não deixou nada sem resposta.'), verTodas())
+      if (filtro === 'sem_resposta' && outros().length) return el('div', { className: 'vazio' }, el('p', {}, 'Fora essas, nenhuma tentativa de resposta do agente falhou.'), verTodas())
       if (filtro) return vazio({ titulo: 'Nada nesta situação', texto: `Nenhuma decisão está como "${SITUACOES[filtro].palheta}".`, acao: verTodas() })
       const desligado = !atual.modoAutonomo
       return vazio({
