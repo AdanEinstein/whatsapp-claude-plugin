@@ -119,8 +119,12 @@ export const tela = {
     const buscar = el('div', { className: 'catalogo-busca' }, campo({ rotulo: 'Buscar no catálogo', controle: busca }).no, semAchado)
     function filtrar() {
       let achou = 0
-      // A linha com um painel aberto fica: esconder levaria junto o que foi escrito.
-      for (const linha of linhas.values()) if (!(linha.no.hidden = linha !== painel?.linha && !combina(linha.imagem, busca.value))) achou++
+      // A linha com um painel aberto ou com o foco fica: esconder levaria junto o que foi escrito.
+      for (const linha of linhas.values()) {
+        const serve = combina(linha.imagem, busca.value)
+        if (serve) achou++
+        linha.no.hidden = !serve && linha !== painel?.linha && !linha.no.contains(document.activeElement)
+      }
       semAchado.textContent = achou ? '' : 'Nenhuma imagem com estas palavras.'
     }
 
@@ -135,8 +139,9 @@ export const tela = {
           api('/api/agentes').catch(() => undefined),
           api('/api/ajustes').catch(() => undefined),
         ])
-        if (fechada || antes !== mudancas) return
+        if (fechada) return
         if (painel) return void (pendente = true)
+        if (antes !== mudancas) return void carregar()
         imagens = lista
         uso = agentes && quemUsa(agentes.agentes)
         teto = ajustes?.find((a) => a.chave === 'maxImages')?.valor
@@ -165,7 +170,9 @@ export const tela = {
     function mantendoFoco(faz) {
       const foco = document.activeElement
       faz()
-      if (foco !== document.activeElement && foco.isConnected) foco.focus({ preventScroll: true })
+      if (foco === document.activeElement) return
+      if (foco.isConnected) foco.focus({ preventScroll: true })
+      else focar(topo) // o que tinha o foco saiu da tela
     }
 
     function desenharTopo() {
@@ -219,6 +226,7 @@ export const tela = {
       let versao = 0
       let quebrada = false
       let miniatura // a mesma a cada redesenho: outra baixaria o arquivo de novo
+      let ver
       const url = () => `${caminhoDe(imagem.nome)}/arquivo${versao ? `?v=${versao}` : ''}`
       const editar = botao('Editar', () => vez() && abrirEdicao(linha), { discreto: true })
       const apagar = botao('Apagar', () => vez() && perguntarSeApaga(linha), { discreto: true })
@@ -253,13 +261,12 @@ export const tela = {
               if (painel?.linha !== linha) linha.desenhar()
             } })
             fila.pedir(miniatura, url())
+            ver = el('button', { type: 'button', className: 'catalogo-miniatura', 'aria-label': `Ver ${imagem.nome} inteira`, onclick: () => verInteira(linha) }, miniatura)
           }
           miniatura.alt = imagem.descricao
-          const ver = quebrada
-            ? el('span', { className: 'catalogo-miniatura' }, icone('atencao'))
-            : el('button', { type: 'button', className: 'catalogo-miniatura', 'aria-label': `Ver ${imagem.nome} inteira`, onclick: () => verInteira(linha) }, miniatura)
+          const quadro = quebrada ? el('span', { className: 'catalogo-miniatura' }, icone('atencao')) : ver
           const semArquivo = quebrada && el('p', { className: 'catalogo-aviso' }, el('span', {}, temContato ? 'A imagem não abriu. Se continuar assim, use Editar e escolha o arquivo de novo.' : 'A imagem aparece quando o servidor voltar.'))
-          mantendoFoco(() => miolo.replaceChildren(el('div', { className: 'catalogo-imagem' }, ver, el('div', { className: 'catalogo-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'catalogo-acoes' }, editar, apagar))))
+          mantendoFoco(() => miolo.replaceChildren(el('div', { className: 'catalogo-imagem' }, quadro, el('div', { className: 'catalogo-texto' }, el('h3', {}, imagem.nome), el('p', {}, imagem.descricao), semArquivo), el('div', { className: 'catalogo-acoes' }, editar, apagar))))
         },
         /** Baixa a imagem de novo: ela mudou, ou não tinha aberto. */
         tentarDeNovo() {
@@ -283,6 +290,9 @@ export const tela = {
       janela.showModal() // Esc e o gesto de voltar fecham, e o foco volta sozinho à miniatura
       titulo.focus()
     }
+
+    /** Depois de a região estar na página: o leitor de tela não lê a que já nasce com texto. */
+    const dizer = (onde, texto) => setTimeout(() => onde.certo(texto), 50)
 
     // ---- Um painel por vez ----
 
@@ -309,16 +319,22 @@ export const tela = {
 
     let aoEscolher
     /** Abre a escolha de arquivo (no celular, a galeria). O erro sai em `onde`, ao lado de quem pediu. */
-    function escolher(faz, onde) {
+    function escolher(faz, onde, aoLer) {
       const aberto = painel
-      aoEscolher = async (arquivo) => {
+      const ler = async (arquivo) => {
         onde.limpar()
         try {
           const lido = await abrirArquivo(arquivo)
           if (!fechada && painel === aberto) faz(lido) // outro painel pode ter aberto durante a leitura
+          return true
         } catch (e) {
           onde.erro(frase(e))
+          return false
         }
+      }
+      aoEscolher = (arquivo) => {
+        const leitura = ler(arquivo)
+        aoLer?.(leitura)
       }
       seletor.value = '' // escolher o mesmo arquivo de novo também conta
       seletor.click()
@@ -338,13 +354,18 @@ export const tela = {
       const previa = el('img', { className: 'catalogo-previa', alt: arquivo ? 'A imagem escolhida' : antiga.descricao, src: arquivo?.url ?? linha.url() })
       previa.hidden = !arquivo && linha.quebrada
       const peso = el('span', { className: 'nota' }, arquivo && tamanho(arquivo.bytes))
+      let leitura // a troca de arquivo em andamento: uma foto que está na nuvem demora a abrir
+      const pesar = () => (peso.textContent = arquivo ? tamanho(arquivo.bytes) : '')
       const outra = botao(linha ? 'Trocar a imagem' : 'Escolher outra', () => escolher((novo) => {
         arquivo = novo
         previa.src = novo.url
         previa.alt = 'A imagem escolhida'
         previa.hidden = false
-        peso.textContent = tamanho(novo.bytes)
-      }, erros), { discreto: true })
+      }, erros, (lendo) => {
+        leitura = lendo
+        peso.textContent = 'Abrindo…'
+        void lendo.then(pesar)
+      }), { discreto: true })
 
       const nome = !linha && campo({
         rotulo: 'Nome',
@@ -377,7 +398,6 @@ export const tela = {
       }
       if (nome) nome.no.append(outraImagem)
       // O teclado do celular põe maiúscula e espaço: a tela arruma em vez de reclamar.
-      const nomeInicial = nome && nome.controle.value
       nome && nome.controle.addEventListener('input', () => errarNome(''))
       nome && nome.controle.addEventListener('change', () => {
         nome.controle.value = ajustarNome(nome.controle.value)
@@ -391,6 +411,10 @@ export const tela = {
       salvar.type = 'submit' // Enter no nome também guarda
 
       async function enviar() {
+        // Salvar no meio da leitura guardaria a imagem antiga.
+        const abriu = await leitura
+        leitura = undefined
+        if (abriu === false || !no.isConnected) return
         erros.limpar()
         if (!mudou()) return aoFechar()
         const texto = limparDescricao(descricao.controle.value)
@@ -407,7 +431,8 @@ export const tela = {
         try {
           await gravar({ nome: nome ? nome.controle.value : antiga.nome, descricao: texto, arquivo })
         } catch (e) {
-          if (nome && e.noNome) {
+          if (fechada) rascunho = linha ? rascunho : comoRascunho() // saiu da tela no meio do envio, e ele falhou
+          else if (nome && e.noNome) {
             errarNome(e.message)
             nome.controle.focus()
           } else erros.erro(frase(e))
@@ -423,17 +448,17 @@ export const tela = {
       const titulo = el('h2', { tabIndex: -1 }, linha ? ['Editar ', comoEscrito(antiga.nome)] : 'Guardar no catálogo')
       const no = el(
         'form',
-        { className: 'quadro catalogo-form', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudouTexto() && aoFechar() },
+        { className: 'quadro catalogo-form', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !enviando && !mudou() && aoFechar() },
         titulo,
         el('div', { className: 'catalogo-form-imagem' }, previa, el('div', { className: 'catalogo-form-troca' }, outra, peso)),
         el('div', { className: 'catalogo-form-campos' }, nome && nome.no, descricao.no),
         el('div', { className: 'catalogo-form-fim' }, erros.no, andamento, el('div', { className: 'acoes' }, salvar, cancelar)),
       )
-      const mudouTexto = () => limparDescricao(descricao.controle.value) !== (antiga?.descricao ?? '') || (linha ? !!arquivo : nome.controle.value !== nomeInicial)
+      const comoRascunho = () => ({ arquivo, nome: nome.controle.value, descricao: descricao.controle.value })
       return {
         no,
         linha,
-        sujo: () => enviando || !linha || mudouTexto(), // na imagem nova, a escolha do arquivo já é trabalho feito
+        sujo: () => enviando || mudou(), // na imagem nova, a escolha do arquivo já é trabalho feito
         fechar: aoFechar,
         /** Outro botão da tela foi tocado com este formulário no meio: leva de volta a ele. */
         chamar() {
@@ -442,7 +467,7 @@ export const tela = {
           salvar.scrollIntoView({ block: 'center' }) // a recusa e a saída estão ali
           return false
         },
-        rascunho: () => !linha && { arquivo, nome: nome.controle.value, descricao: descricao.controle.value },
+        rascunho: () => (linha || enviando ? undefined : comoRascunho()),
       }
     }
 
@@ -483,14 +508,13 @@ export const tela = {
             }
             if (contagem(lista.length, teto).cheio) throw new Recusa('O catálogo encheu. Apague uma imagem para guardar outra.')
           })
-          if (fechada) return void (rascunho = undefined)
+          if (fechada) return
           busca.value = '' // a imagem nova não pode nascer escondida
           imagens = [...atuais, { nome, descricao }].sort((a, b) => (a.nome < b.nome ? -1 : 1))
           fecharNova()
           // A lista é por nome: a imagem nova pode ter entrado longe daqui.
           const nova = linhas.get(nome)
-          // Depois de a linha estar na página: o leitor de tela não lê região que já nasce com texto.
-          setTimeout(() => nova.recado.certo(`Salvo no catálogo${uso?.alguem === false ? ', mas nenhum agente está enviando imagens' : ''}.`), 50)
+          dizer(nova.recado, `Salvo no catálogo${uso?.alguem === false ? ', mas nenhum agente está enviando imagens' : ''}.`)
           nova.editar.focus({ preventScroll: true })
           nova.no.scrollIntoView({ block: 'center' })
         },
@@ -607,7 +631,7 @@ export const tela = {
       // No lugar de onde ela saiu: o topo pode estar longe. Com a busca ligada, só vale vizinha à vista.
       const perto = [...imagens.slice(posicao), ...imagens.slice(0, posicao).reverse()]
       const vizinha = perto.map((i) => linhas.get(i.nome)).find((l) => !l.no.hidden)
-      ;(vizinha?.recado ?? resposta).certo(`${nome} foi apagada. Nenhum agente envia mais essa imagem.`)
+      dizer(vizinha?.recado ?? resposta, `${nome} foi apagada. Nenhum agente envia mais essa imagem.`)
       if (vizinha) vizinha.editar.focus()
       else if (imagens.length) busca.focus()
       else focar(corpo)
@@ -618,7 +642,7 @@ export const tela = {
     let caiu = false
     ouvir('contato', (tem) => {
       temContato = tem
-      if (!tem) for (const l of linhas.values()) if (l.quebrada && l !== painel?.linha) l.desenhar()
+      for (const l of linhas.values()) if (l.quebrada && l !== painel?.linha) l.desenhar()
       if (!tem || !caiu) return void (caiu = !tem) // a primeira conexão também avisa, e a lista já está a caminho
       caiu = false
       atualizarTudo()
@@ -630,7 +654,7 @@ export const tela = {
     return {
       fechar() {
         fechada = true
-        rascunho = painel?.rascunho?.() || undefined
+        rascunho = painel?.rascunho?.() ?? rascunho // sem formulário aberto, o que já estava guardado continua
         fila.parar()
         document.removeEventListener('visibilitychange', voltou)
       },
