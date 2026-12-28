@@ -28,7 +28,7 @@ export function pista({ dicas = {} }, alcancavel = true, curta = false) {
   const { soLeitura, destrutiva } = dicas
   if (soLeitura === true) return curta ? 'O servidor diz que só lê' : 'O servidor diz que ela só lê, sem alterar nada. Quem afirma é ele.'
   // Pelo protocolo, quem altera e não diz se apaga pode apagar.
-  if (soLeitura === false && destrutiva === undefined) return curta ? 'O servidor diz que altera dados' : 'O servidor diz que ela altera dados, e não diz se apaga. Conte com isso.'
+  if (soLeitura === false && destrutiva === undefined) return curta ? 'O servidor diz que altera, e não diz se apaga' : 'O servidor diz que ela altera dados, e não diz se apaga. Conte com isso.'
   if (soLeitura === false && destrutiva) return curta ? 'O servidor diz que altera e pode apagar' : 'O servidor diz que ela altera dados e pode apagar.'
   if (soLeitura === false) return curta ? 'O servidor diz que altera, sem apagar' : 'O servidor diz que ela altera dados, mas não apaga.'
   if (!alcancavel) return curta ? '' : 'Sem contato com o servidor, não dá para saber se ela só lê ou também altera dados.'
@@ -208,7 +208,7 @@ export function validarServidor({ nome, url, valor, cabecalho }) {
   if (!/^[\w-]{1,60}$/.test(nome)) erros.nome = nome ? 'Só letras sem acento, números, "_" e "-", até 60.' : 'Falta o nome.'
   const lida = URL.canParse(url) ? new URL(url) : undefined
   if (!url) erros.url = 'Falta o endereço.'
-  else if (!lida || !/^https?:$/.test(lida.protocol)) erros.url = 'O endereço precisa começar por http:// ou https://.'
+  else if (!lida || !/^https?:$/.test(lida.protocol)) erros.url = 'O endereço precisa ser completo e começar por http ou https.'
   else if (lida.username || lida.password) erros.url = 'Tire o usuário e a senha do endereço: eles vão no cabeçalho.'
   if (valor && !/^[\w!#$%&'*+.^`|~-]+$/.test(cabecalho)) erros.cabecalho = 'O nome do cabeçalho não tem espaço nem acento. O mais comum é Authorization.'
   if (valor && !/^[\x20-\x7e]+$/.test(valor)) erros.valor = 'O valor não aceita acento nem quebra de linha.'

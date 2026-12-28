@@ -114,6 +114,7 @@ export const tela = {
           ferramenta: f,
           aberta: abertas.has(chaveDe(servidor, f)),
           agentes: () => agentes,
+          motorApi,
           versaoLiberada: () => liberadas.get(chaveDe(servidor, f)),
           aoAlternar: (abriu) => (abriu ? abertas.add(chaveDe(servidor, f)) : abertas.delete(chaveDe(servidor, f))),
           aoMudar() {
@@ -319,7 +320,7 @@ export const tela = {
       const texto = (mais) => el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, ...mais })
       const campos = {
         nome: campo({ rotulo: 'Nome', ajuda: 'Como ele aparece aqui e para os agentes. Sem espaço nem acento.', controle: texto({ maxLength: 60 }) }),
-        url: campo({ rotulo: 'Endereço', ajuda: 'O que a documentação do servidor manda usar, como https://exemplo.com/mcp.', controle: texto({ inputMode: 'url' }) }),
+        url: campo({ rotulo: 'Endereço', ajuda: 'O endereço completo que a documentação do servidor manda usar. Começa por https, ou por http na sua rede.', controle: texto({ inputMode: 'url' }) }),
         cabecalho: campo({ rotulo: 'Nome do cabeçalho', controle: texto({ value: 'Authorization' }) }),
         valor: campo({ rotulo: 'Valor do cabeçalho', ajuda: 'Só se o servidor pedir. Costuma ser Bearer, um espaço e a chave. Depois de salvo, não aparece mais.', controle: el('input', { type: 'password', autocomplete: 'off', maxLength: 4_000 }) }),
       }
@@ -394,7 +395,7 @@ export const tela = {
     let quemAtende = '' // o risco de cada linha depende dos agentes
     /** `refazer`: o servidor cuja parte muda mesmo com os mesmos dados. */
     function desenhar({ refazer } = {}) {
-      const agora = JSON.stringify(agentes.map((a) => [a.nome, a.contatos, a.silencioso]))
+      const agora = JSON.stringify([motorApi, agentes.map((a) => [a.nome, a.contatos, a.silencioso])])
       const mesmosAgentes = agora === quemAtende
       quemAtende = agora
       const foco = lugarDoFoco()

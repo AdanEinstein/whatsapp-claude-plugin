@@ -20,11 +20,11 @@ const mudar = (corpo) => api('/api/ferramentas', { metodo: 'PATCH', corpo })
 let contador = 0
 /**
  * `servidor` e `ferramenta`: os objetos lidos, que esta linha atualiza quando o servidor aceita uma mudança.
- * `agentes()`: os de agora. `versaoLiberada(f)`: como ela era liberada, se esta tela viu. `aoMudar()`: a situação mudou.
+ * `agentes()`: os de agora. `motorApi`: estão no motor que não usa ferramentas. `versaoLiberada(f)`: como ela era liberada, se esta tela viu. `aoMudar()`: a situação mudou.
  * `aoPerguntar()`: vai abrir uma pergunta, e as outras da tela têm de fechar. `aoRecusar(frase)`: o servidor não aceitou, e o que está na tela pode estar velho.
  * Devolve `{ no, ocupada(), abrir(), dizer(tom, texto) }`.
  */
-export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, versaoLiberada, aoAlternar, aoMudar, aoPerguntar, aoRecusar }) {
+export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, motorApi, versaoLiberada, aoAlternar, aoMudar, aoPerguntar, aoRecusar }) {
   const id = `ferramenta-${++contador}`
   const nome = mostrarTexto(f.nome)
   const meta = el('span', { className: 'ferramentas-meta' })
@@ -44,12 +44,12 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   let gravando = false
 
   const titulo = (t) => el('h4', {}, t)
-  const comRisco = () => f.liberada && servidor.ligado && expostos(f, agentes())
+  const comRisco = () => f.liberada && servidor.ligado && !motorApi && expostos(f, agentes())
 
   function desenharResumo() {
     const s = situacao(f)
     no.dataset.situacao = s
-    const parada = s === 'liberada' && !servidor.alcancavel // o servidor está desligado ou não responde
+    const parada = s === 'liberada' && (!servidor.alcancavel || motorApi) // liberada, mas nenhum agente consegue usá-la agora
     estado.replaceChildren(...[s !== 'bloqueada' && !parada && icone(s === 'liberada' ? 'certo' : 'atencao'), parada ? 'Liberada, sem efeito' : DITO[s]].filter(Boolean))
     const quem = f.agentes.length > 2 ? `${f.agentes.length} agentes` : entreAspas(f.agentes)
     meta.textContent = [pista(f, servidor.alcancavel, true), f.agentes.length && (f.liberada && !parada ? `usada por ${quem}` : `escolhida em ${quem}, mas não funciona`)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase())
@@ -107,7 +107,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     lista.replaceChildren(...[
       titulo('Parâmetros'),
       ...(todos.length
-        ? [el('p', { className: 'nota' }, 'O agente preenche estes valores. O que você fixar, ele não troca: por exemplo, a pasta em que uma busca procura. O que está em fundo escuro foi escrito pelo servidor.'), el('ul', { className: 'lista' }, todos.map(linhaDoParametro))]
+        ? [el('p', { className: 'nota' }, 'O agente preenche estes valores. O que você fixar, ele não troca: por exemplo, a pasta em que uma busca procura. A descrição de cada um foi escrita pelo servidor.'), el('ul', { className: 'lista' }, todos.map(linhaDoParametro))]
         : [el('p', { className: 'nota' }, 'Ela não tem parâmetros para fixar.')]),
       temMais(f.esquema) && el('p', { className: 'nota' }, 'A definição completa tem partes que a lista acima não mostra. O agente recebe tudo.'),
       detalhes,
@@ -215,7 +215,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
   function montar() {
     controle = chave({
       rotulo: 'Liberada no servidor',
-      texto: 'Ligada, funciona nos agentes em que você a escolher. Desligar vale na hora.',
+      texto: 'Funciona nos agentes em que você a escolher. Bloquear vale na hora.',
       ligado: f.liberada,
       aoMudar(ligar) {
         if (gravando) return false
@@ -270,7 +270,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     const abertos = leDados(f) ? [] : agentes().filter((a) => !a.contatos && f.agentes.includes(a.nome)).map((a) => a.nome)
     const partes = [
       `${alcance(f)} Quem escreve pode tentar induzi-lo a isso.`,
-      f.agentes.length ? `Já está escolhida em ${entreAspas(f.agentes)}${servidor.ligado ? ': vale na próxima resposta.' : ', e vale quando você ligar o servidor.'}` : 'Ela só vale nos agentes em que você a escolher.',
+      f.agentes.length ? `Já está escolhida em ${entreAspas(f.agentes)}${motorApi ? ', mas o motor de agora não usa ferramentas.' : servidor.alcancavel ? ': vale na próxima resposta.' : servidor.ligado ? ', e vale quando o servidor voltar.' : ', e vale quando você ligar o servidor.'}` : 'Ela só vale nos agentes em que você a escolher.',
       abertos.length ? `${entreAspas(abertos)} ${abertos.length === 1 ? 'atende' : 'atendem'} qualquer pessoa: um desconhecido pode pedir isso.` : '',
       Object.keys(fixos).length ? `Fica com ${mostrarFixos(fixos)}.` : '',
       perdidos.length ? `O limite que você tinha, ${mostrarFixos(f.fixos, perdidos)}, não existe mais nesta versão. Se outro parâmetro serve de limite, cancele e fixe o valor dele antes.` : '',
@@ -278,7 +278,11 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, ve
     perguntar({
       titulo: `Liberar ${nome}?`,
       risco: em.length ? fraseDoRisco(em) : undefined,
-      texto: el('div', { className: 'ferramentas-pergunta' }, partes.map((t) => el('p', {}, t)), el('p', { className: 'nota' }, `Você está aprovando o texto e os parâmetros acima${abriu ? ', que acabaram de se abrir inteiros' : ''}. Se o servidor mudar um deles, ela volta a ser bloqueada.`), abriu && botao('Ler do começo', () => texto.scrollIntoView({ block: 'start' }), { discreto: true })),
+      texto: el('div', { className: 'ferramentas-pergunta' }, partes.map((t) => el('p', {}, t)), el('p', { className: 'nota' }, `Você está aprovando o texto e os parâmetros acima${abriu ? ', que acabaram de se abrir inteiros' : ''}. Se o servidor mudar um deles, ela volta a ser bloqueada.`), abriu && botao('Ler do começo', () => {
+        descricao.tabIndex = -1
+        descricao.focus({ preventScroll: true })
+        texto.scrollIntoView({ block: 'start' })
+      }, { discreto: true })),
       confirmar: perdidos.length ? 'Liberar sem o limite' : f.mudou ? 'Liberar de novo' : 'Liberar',
       ocupado: 'Liberando…',
       aoConfirmar: () =>

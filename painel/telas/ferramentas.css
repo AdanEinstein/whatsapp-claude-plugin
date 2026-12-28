@@ -30,13 +30,13 @@
 .ferramentas-cabeca h2 { overflow-wrap: anywhere; }
 .ferramentas-cabeca > :is(.confirmacao, .recado) { margin: 0; }
 .ferramentas-cabeca > :empty { display: none; }
-.ferramentas-cabeca > .recado:empty { display: flex; margin-block-start: calc(-1 * var(--e3)); } /* região viva: vazia, mas na página */
+.ferramentas-cabeca > .recado:empty { display: flex; position: absolute; }
 .ferramentas-cabeca .confirmacao { margin: 0; }
 .ferramentas-cabeca > .botao { justify-self: start; }
 .ferramentas-parado { display: grid; justify-items: start; gap: var(--e3); }
 .ferramentas-oferta { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--e3); }
 .ferramentas-oferta > .lista { margin: 0; }
-.ferramentas-oferta > .nota:empty { margin-block-start: calc(-1 * var(--e3)); }
+.ferramentas-oferta > .nota:empty { position: absolute; }
 .ferramentas-oferta > .botao { justify-self: start; }
 
 .ferramentas-saida { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; }
@@ -61,11 +61,12 @@
 .ferramentas-painel > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
 .ferramentas-painel > div:empty { display: none; }
 .ferramentas-painel > .recado { margin-block-start: calc(-1 * var(--e2)); }
-.ferramentas-painel > .recado:empty { margin-block-start: calc(-1 * var(--e5)); }
+.ferramentas-painel > .recado:empty { position: absolute; } /* região viva: vazia, fica na página sem ocupar lugar */
 .ferramentas-painel .confirmacao { margin: 0; }
 .ferramentas-painel .botao.discreto { justify-self: start; }
 .ferramentas-painel h4 { margin: 0; font: 700 var(--t-texto)/1.2 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
 .ferramentas-citado { padding: var(--e2) var(--e3); border-radius: 3px; background: var(--rail); overflow-wrap: anywhere; } /* quem escreveu foi o servidor */
+.ferramentas-parametro .ferramentas-citado { padding: var(--e1) var(--e2); }
 .ferramentas-descricao { white-space: pre-line; }
 .ferramentas-corte { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 8; }
 .ferramentas-descricao:focus { outline: none; }
@@ -110,6 +111,8 @@
 
 /* Com uma pergunta aberta, a lâmpada é do botão dela. */
 .tela-ferramentas:has(.confirmacao, .ferramentas-novo) .ferramentas-topo .linha.pede { background: none; border-color: var(--ink-2); color: var(--ink); }
+
+.tela-ferramentas:has(.confirmacao) .ferramentas-novo .botao.principal { border-color: var(--borda); background: var(--botao); color: var(--ink); }
 
 @media (min-width: 72rem) {
   .ferramentas-servidor { grid-template: auto 1fr / 17rem minmax(0, 1fr); column-gap: var(--e7); }

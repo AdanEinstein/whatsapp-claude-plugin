@@ -73,6 +73,7 @@ body:not(.uma-area) .tela-agente .barra-salvar { inset-block-end: calc(3.5rem + 
 .tela-agente .barra-acoes .nota:has(+ .recado:not(:empty)) { display: none; }
 .tela-agente .barra-acoes .recado { margin: 0; padding: 0; font-size: var(--t-nota); }
 .tela-agente .barra-salvar .quadro { max-block-size: 70dvh; margin: 0; padding: var(--e2) 0; overflow-y: auto; }
+.tela-agente .barra-salvar .quadro { hyphens: manual; } /* nome de ferramenta não se parte com hífen */
 .tela-agente .barra-salvar .de-risco { padding: var(--e4); }
 html:has(.tela-agente .barra-salvar) { scroll-padding-block-end: 10rem; }
 /* Com largura, o assunto fica à esquerda e o que se mexe à direita. */

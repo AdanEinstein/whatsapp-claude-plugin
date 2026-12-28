@@ -389,7 +389,7 @@ export const tela = {
         avisos() {
           semUso.textContent = !f.entregas.length ? '' : f.silencioso ? 'Enquanto ele só observa, não entrega nada ao contato.' : f.ferramentas.length ? '' : 'Sem ferramenta escolhida, não há o que entregar.'
           // Enquanto o catálogo não chega não dá para dizer quais leem; se ele falhar, contam todas.
-          const perigosas = catalogo || faltaCatalogo ? emRisco(naTela(), catalogo) : []
+          const perigosas = !motorApi && (catalogo || faltaCatalogo) ? emRisco(naTela(), catalogo) : []
           const frase = perigosas.length ? fraseDoRiscoNoAgente(naTela(), perigosas) : ''
           if (frase === riscoAntes) return
           riscoAntes = frase
