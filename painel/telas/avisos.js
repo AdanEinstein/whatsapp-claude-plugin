@@ -7,6 +7,7 @@ import { aindaVale, ATALHOS, emOrdem, endereco, escopoPorExtenso, igual, MAX_AVI
 const CONFERIR_MS = 15_000 // aviso que vence com a tela aberta sai dela
 const ESPERA_NOMES_MS = 1_000 // a lista não espera a agenda mais do que isto
 const ESPERA_BUSCA_MS = 300
+const LEITURA_MS = 1_000 // toque duplo não responde a uma pergunta que ninguém leu
 const MOSTRAR = 8 // contatos achados de uma vez
 
 // Sobrevivem à saída da tela: um toque em "Início" por engano não pode custar o que o dono escreveu.
@@ -211,6 +212,7 @@ export const tela = {
       // versões poderia fazer um aviso valer para mais gente do que o dono viu. A lista acompanha o rascunho até a próxima visita.
       const versoes = antes?.versoes ?? (aviso ? [aviso] : [])
       let saiu = false // o dono já soube que o aviso em edição foi tirado por fora
+      let lerAte = 0 // até quando um toque ainda é o mesmo que trouxe a pergunta
       let avisado = false // o dono já soube que o aviso novo que ele emendou estava guardado
       let faltaData = !!antes?.incompleta // a data ficou pela metade na visita anterior, e o campo não a guarda
       let { id, contatos, agentes: marcados } = comeco
@@ -320,7 +322,7 @@ export const tela = {
           !agentes && el('p', { className: 'nota' }, 'A lista de agentes não carregou.'),
           !agentes && botao('Carregar os agentes', async () => {
             await lerAgentes()
-            desenharAgentes()
+            for (const f of [novo, editando?.formulario]) f?.agentesChegaram()
             mostrarErro(erroAgentes, agentes ? '' : 'Ainda não deu para carregar. Tente de novo em instantes.')
           }, { ocupado: 'Carregando…' }),
           ...(agentes ?? []).map((a) => caixa(a.nome, !a.ativo && 'desligado')),
@@ -428,7 +430,11 @@ export const tela = {
           throw new ErroDaApi(409, 'Este aviso foi tirado ou venceu enquanto você editava. Para guardar como novo, toque em Salvar outra vez.')
         }
         if (atual && !versoes.some((v) => igual(v, atual))) {
-          if (!fechada) versoes.push(atual) // só conta como vista se a tela ainda está aberta para mostrar
+          if (!fechada) {
+            versoes.push(atual) // só conta como vista se a tela ainda está aberta para mostrar
+            avisado = true
+            lerAte = Date.now() + LEITURA_MS
+          }
           throw new ErroDaApi(409, `Este aviso mudou em outro lugar enquanto você escrevia. Lá está assim: “${atual.texto}” ${dizerPrazo(atual.expira)}. ${dizerEscopoDe(atual.para)}. Para trocar por tudo o que está neste formulário, toque em ${aviso ? 'Salvar' : 'Guardar'} outra vez.`)
         }
         if (atual && !aviso && !avisado) {
@@ -440,6 +446,7 @@ export const tela = {
         return atual ? lista.map((a) => (a === atual ? item : a)) : [...lista, item]
       }
       async function guardar() {
+        if (Date.now() < lerAte) return
         resposta.limpar()
         const r = rascunho()
         if (mostrarErros(validar(r, agora(), agentes?.map((a) => a.nome)))) return
@@ -528,7 +535,7 @@ export const tela = {
         resposta.no,
       )
       no.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) enviar.click()
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.repeat || enviar.click()
         // Esc fecha a edição em que nada mudou; no campo de busca, ele só limpa a busca.
         else if (e.key === 'Escape' && cancelar && !campos.inert && !(e.target === busca.entrada && busca.entrada.value)) {
           if (mudou()) dizer(resposta, 'erro', 'Você mudou este aviso. Toque em Salvar, ou em Cancelar para descartar.')
@@ -557,7 +564,9 @@ export const tela = {
         chegou(lista) {
           const salvo = !aviso && !campos.inert && lista.find((a) => a.id === id)
           if (!salvo) return
-          if (igual(salvo, montar(rascunho(), id))) return concluir(salvo)
+          const r = rascunho()
+          // Incompleto não é igual: a data pela metade e o "só alguns" sem ninguém marcado não aparecem no aviso montado.
+          if (igual(salvo, montar(r, id)) && !Object.keys(validar(r, agora())).length) return concluir(salvo)
           if (avisado) return
           avisado = true
           resposta.erro('O que você escreveu antes foi guardado. Para trocar pelo que está aqui agora, toque em Guardar.')
@@ -579,7 +588,7 @@ export const tela = {
       for (const b of [editar, tirar]) b.setAttribute('aria-describedby', id)
       const acoes = el('div', { className: 'aviso-acoes' }, editar, tirar)
       const miolo = el('div', { className: 'aviso-miolo' }, texto, el('p', { className: 'nota aviso-dados' }, ate, quem), acoes)
-      const no = el('li', { className: 'aviso' }, miolo, lugar, resposta.no)
+      const no = el('li', { className: 'aviso-linha' }, miolo, lugar, resposta.no)
       let tentouTirar = false // um pedido de tirar ficou sem resposta
       const esta = { no, resposta, editar, pintar: pintarLinha, fechar, abrirEdicao, aberto: () => emEdicao }
       let emEdicao // o aviso como estava quando a edição abriu
@@ -651,6 +660,7 @@ export const tela = {
                   if (!tentouTirar) tirada = undefined
                   return
                 }
+                if (!igual(daqui, atual)) throw new ErroDaApi(409, 'Este aviso mudou em outro lugar. A versão nova está acima: confira e, se for o caso, toque em Tirar de novo.')
                 tirada = daqui // o que saiu de verdade: a linha pode estar velha, e o "Desfazer" traria um escopo antigo
                 return lista.filter((a) => a !== daqui)
               })
@@ -659,7 +669,7 @@ export const tela = {
             } catch (e) {
               if (fechada) return
               const aqui = estaEm(no)
-              tentouTirar = true
+              tentouTirar ||= e.status !== 409
               fecharPergunta(aqui)
               pintar()
               dizer(resposta, 'erro', e)
@@ -845,7 +855,7 @@ export const tela = {
       const { aviso, rascunho } = edicao
       const noServidor = avisos.find((a) => a.id === aviso.id)
       // A gravação que ficou a caminho valeu: não há o que retomar.
-      if (noServidor && !rascunho.incompleta && igual(noServidor, montar(rascunho, aviso.id))) return linhas.get(aviso.id)?.resposta.certo(guardado('Salvo', noServidor))
+      if (noServidor && !Object.keys(validar(rascunho, agora())).length && igual(noServidor, montar(rascunho, aviso.id))) return linhas.get(aviso.id)?.resposta.certo(guardado('Salvo', noServidor))
       if (!linhas.has(aviso.id)) linhas.set(aviso.id, linhaDeAviso(aviso))
       const linha = linhas.get(aviso.id)
       linha.abrirEdicao(edicao)

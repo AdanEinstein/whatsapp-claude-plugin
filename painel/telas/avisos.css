@@ -62,8 +62,8 @@
 
 .aviso-topo { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--e1) var(--e4); }
 .aviso-topo .nota { font-variant-numeric: tabular-nums; }
-.aviso { padding-block: var(--e4) var(--e2); animation: surgir 0.2s var(--ease); }
-.aviso[data-saindo] { overflow: clip; padding-block: 0; animation: none; }
+.aviso-linha { padding-block: var(--e4) var(--e2); animation: surgir 0.2s var(--ease); }
+.aviso-linha[data-saindo] { overflow: clip; padding-block: 0; animation: none; }
 .aviso-texto { font-size: var(--t-linha); line-height: 1.35; white-space: pre-line; }
 .aviso-dados { display: flex; flex-wrap: wrap; column-gap: var(--e4); margin-block-start: var(--e2); overflow-wrap: anywhere; }
 .aviso-acoes { display: flex; gap: var(--e4); }
@@ -75,19 +75,19 @@
   .aviso-acoes { grid-column: 2; grid-row: 1 / span 2; align-self: start; margin-block-start: -0.55rem; }
   .aviso-acoes .botao { justify-content: end; }
 }
-.aviso > .recado { margin-block: 0 var(--e3); }
-.aviso > div > .aviso-formulario { margin-block-end: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--teal-deep); }
+.aviso-linha > .recado { margin-block: 0 var(--e3); }
+.aviso-linha > div > .aviso-formulario { margin-block-end: var(--e3); padding: var(--e4) min(var(--e4), 5vw); border-radius: 4px; background: var(--teal-deep); }
 .aviso-tirado { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding-block: var(--e2); }
 .aviso-tirado > p { flex: 1 1 0; min-inline-size: 0; }
 .aviso-tirado > p:focus { outline: none; }
 .aviso-tirado > .botao { margin-inline-start: auto; }
 .aviso-tirado > .recado { flex: 1 1 100%; margin: 0; }
 .aviso-tirado > .recado:empty { display: none; }
-.aviso .confirmacao { margin-block: var(--e2) var(--e3); }
+.aviso-linha .confirmacao { margin-block: var(--e2) var(--e3); }
 .aviso-exemplos { inline-size: 100%; margin: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .aviso { animation: none; }
+  .aviso-linha { animation: none; }
   .aviso-escopo summary .icone { transition: none; }
 }
 
