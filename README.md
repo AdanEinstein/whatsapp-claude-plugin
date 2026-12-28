@@ -1046,7 +1046,7 @@ qualquer um.
 | Início | Vê se o WhatsApp está conectado e se os agentes estão respondendo, o que pede você, e as tarefas. |
 | Conexão | Lê o QR code, que se renova sozinho; vê por que a conexão caiu e retoma. |
 | Modo autônomo | Liga e pausa todos os agentes de uma vez. |
-| Atividade | Vê o que os agentes fizeram com cada conversa e por quê; pausa e retoma uma conversa. |
+| Atividade | Vê, ao vivo, o que os agentes fizeram com cada conversa e por quê, com filtro por situação; pausa e retoma uma conversa. |
 | Avisos e lembranças | Guarda, edita e tira o que os agentes devem saber, com prazo e para quem. |
 | Agentes | Cria, edita, liga, desliga e apaga. |
 | Voz | Escolhe a voz ou envia o arquivo, ouve uma amostra, vê a última falha. |
