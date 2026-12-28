@@ -13,7 +13,7 @@ delegated: HTML e CSS estáticos, sem build, em `site/`, publicados no GitHub Pa
 O produto tem duas superfícies:
 
 - **Página de divulgação** (`site/`): uma página, em português e em inglês. Brief em `.impeccable/surfaces/site-index-html.md`.
-- **Painel de operação** (`painel/`, planejado em 2026-12-27, ainda sem código): HTML, CSS e JavaScript de módulo, sem build e sem framework, servidos pelo próprio servidor do plugin na máquina do dono. Brief em `.impeccable/surfaces/painel.md`.
+- **Painel de operação** (`painel/`): HTML, CSS e JavaScript de módulo, sem build e sem framework, servidos pelo próprio servidor do plugin na máquina do dono. Só em português. Brief em `.impeccable/surfaces/painel.md`.
 
 ## Users
 
@@ -23,29 +23,34 @@ O produto tem duas superfícies:
 
 ## Product Purpose
 
-Plugin do Claude Code e servidor MCP que liga o Claude ao WhatsApp do usuário. O Claude lê e responde mensagens com aprovação do dono, ou atende sozinho por agentes autônomos que o dono configura conversando. Sucesso da página de divulgação: o visitante instala o plugin.
+Plugin do Claude Code e servidor MCP que liga o Claude ao WhatsApp do usuário. O Claude lê e responde mensagens com aprovação do dono, ou atende sozinho por agentes autônomos que o dono configura conversando ou pelo painel. Sucesso da página de divulgação: o visitante instala o plugin.
 
 ## Positioning
 
-A configuração acontece dentro do próprio WhatsApp: o dono manda mensagem para si mesmo ("agente, cria um atendente para a padaria") e o atendente passa a existir. Roda na máquina ou no servidor do dono, com transcrição de áudio local.
+A configuração acontece onde o dono está: no próprio WhatsApp, mandando mensagem para si mesmo ("agente, cria um atendente para a padaria"), ou num painel local, no navegador. Para configurar, os dois fazem o mesmo, e a mudança vale na hora. Roda na máquina ou no servidor do dono, com transcrição de áudio local.
 
 ## Operating Context
 
 - Instalação pelo terminal: `claude plugin marketplace add AdanEinstein/whatsapp-claude-plugin` e `claude plugin install whatsapp@whatsapp-claude-plugin`.
 - Login por QR code, uma vez, em WhatsApp > Dispositivos conectados.
-- Dois modos: no computador (enquanto o Claude está aberto) ou ligado 24 horas com Docker (`ghcr.io/adaneinstein/whatsapp-claude-plugin`).
+- Um servidor só por máquina, dono da conexão, dos agentes, da configuração e do painel. Todas as sessões do Claude falam com ele por HTTP, em `127.0.0.1:8377`.
+- Dois modos: no computador (o plugin liga o servidor quando uma sessão do Claude abre, e ele continua ligado depois que o Claude fecha, enquanto a máquina estiver ligada) ou ligado 24 horas com Docker (`ghcr.io/adaneinstein/whatsapp-claude-plugin`).
 - Requisitos: Claude Code ou Claude Desktop e Node.js 23.6+; ou Docker.
-- Painel (planejado): um processo só na máquina do dono, que é dono da conexão, dos agentes e da configuração, e serve o painel em `127.0.0.1`. Exige autenticação mesmo em localhost; de fora de casa, por túnel ou VPN. Tudo o que o painel faz, o chat do dono consigo mesmo também faz.
+- Painel: servido pelo mesmo servidor, em `127.0.0.1` por padrão. A entrada é por link de uso único, pedido no terminal (`painel`) ou no chat do dono consigo mesmo ("agente, painel"), e vira uma sessão de 30 dias naquele aparelho. Os dados exigem sessão mesmo em localhost; de fora de casa, por VPN ou túnel.
+- O que não é igual nos dois lugares, por decisão: publicar Status e mandar um agente escrever a alguém são do chat; chaves, ligar o modo autônomo inteiro, pausas por conversa, catálogo, arquivo de voz, ferramentas MCP e aparelhos com acesso são do painel.
 
 ## Capabilities and Constraints
 
-Confirmado no README e no código (versão 0.2.12):
+Confirmado no README e no código (versão 0.2.14 mais os planos 010 a 039, ainda sem número de versão novo):
 
 - Lê conversas não lidas e responde com aprovação do dono.
 - Agentes autônomos com instruções, horário, contatos, modelo e limites próprios.
-- Configuração pelo chat do dono consigo mesmo, em texto ou áudio.
+- Configuração pelo chat do dono consigo mesmo, em texto ou áudio, ou pelo painel local. Vale na hora, sem reiniciar; só pasta de dados, porta e caminhos de programa são lidos na subida.
+- Afrouxar uma trava (mais destinatários, limite maior) pede confirmação, no chat e no painel.
+- Diz por que um agente respondeu ou não, sem mostrar o texto das mensagens.
 - Transcreve áudio recebido na própria máquina (whisper.cpp).
 - Envia imagens de um catálogo.
+- Usa ferramentas MCP que o dono liberou no servidor e escolheu no agente, e entrega ao cliente o arquivo que elas devolvem, se o dono ligar a entrega. Só no motor `claude -p`.
 - Responde em áudio com a voz clonada do dono (VoiceStudio).
 - Avisa o dono no número dele ou num grupo, escolhido pelo nome.
 - Escreve primeiro a um contato quando o dono manda.
@@ -79,7 +84,7 @@ Restrições que a página não pode esconder:
 ## Product Principles
 
 1. O dono manda: nada sai sem aprovação, a não ser que ele ligue o modo autônomo.
-2. Configurar conversando, sem painel. (Em revisão, decidido pelo dono em 2026-12-27: o painel passa a existir e faz o mesmo que o chat. O plano de documentação em `plans/` reescreve este princípio.)
+2. Configurar conversando ou pelo painel: os dois fazem o mesmo.
 3. As conversas ficam com o dono, na máquina ou no servidor dele.
 4. Dizer os riscos antes da instalação, não depois.
 
