@@ -3,6 +3,8 @@ import { formatarConta, plural } from '../lib.js'
 
 export const MAX_NOME = 60
 export const MAX_INSTRUCOES = 8_000
+/** Os jeitos de entregar ao contato um arquivo que uma ferramenta devolveu (`COMO`, em src/guard.ts). */
+export const ENTREGAS = ['texto', 'documento', 'imagem', 'audio']
 
 export const itens = (texto) => String(texto ?? '').split(',').map((x) => x.trim()).filter(Boolean)
 
@@ -75,12 +77,14 @@ export function paraFormulario(agente) {
     imagens: !!agente?.imagens,
     silencioso: !!agente?.silencioso,
     destinos: itens(agente?.destinos),
+    ferramentas: itens(agente?.ferramentas),
+    entregas: ENTREGAS.filter((e) => itens(agente?.entregas).includes(e)),
     modelo: agente?.modelo ?? '',
     esforco: agente?.esforco ?? '',
   }
 }
 
-/** O formulário nos campos do servidor. `ferramentas` e `entregas` ficam de fora: aqui são só leitura. */
+/** O formulário nos campos do servidor. */
 export const paraEnvio = (f) => ({
   instrucoes: f.instrucoes,
   contatos: f.todos ? '' : f.contatos.join(','),
@@ -88,6 +92,8 @@ export const paraEnvio = (f) => ({
   imagens: f.imagens,
   silencioso: f.silencioso,
   destinos: f.destinos.join(','),
+  ferramentas: f.ferramentas.join(','),
+  entregas: ENTREGAS.filter((e) => f.entregas.includes(e)).join(','),
   modelo: f.modelo.trim(),
   esforco: f.esforco,
 })
