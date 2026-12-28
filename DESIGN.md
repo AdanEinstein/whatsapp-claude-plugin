@@ -381,7 +381,7 @@ Dois letreiros de 18 palhetas no alto de toda tela, sobre `flap`: a conexão e o
 `chave`. Liga e desliga na hora, sem salvar. Retângulo de 3.5rem por 2rem com o pino de um lado, e a palavra "Ligado" ou "Desligado" ao lado: a cor nunca diz sozinha. Ligada, fica em `ink` com o pino em `rail`. Só muda quando o servidor confirma; até lá diz "Ligando…".
 
 ### Caixa e bolinha do painel de operação
-`opcao`. Para o que só vale ao salvar. Quadrado (canto de 3px) ou círculo de 1.5rem, fundo `rail`, borda de 2px em `ink-2`, com o texto ao lado e uma linha de apoio embaixo. Caixa marcada fica cheia de `ink` com o risco em `rail`; bolinha escolhida tem o ponto em `ink`. Desligada, a borda é tracejada e o motivo vem escrito. O texto também marca.
+`opcao`. Para escolher entre opções. Nos formulários vale ao salvar; na lista de vozes, na hora, com "Salvo" na linha. Quadrado (canto de 3px) ou círculo de 1.5rem, fundo `rail`, borda de 2px em `ink-2`, com o texto ao lado e uma linha de apoio embaixo. Caixa marcada fica cheia de `ink` com o risco em `rail`; bolinha escolhida tem o ponto em `ink`. Desligada, a borda é tracejada e o motivo vem escrito. O texto também marca.
 
 ### Campo do painel de operação
 `campo`. Rótulo em cima, ajuda em Op-note, controle nativo de 3rem sobre `rail` com borda em `ink-2`. O erro sai embaixo com o ícone de atenção e a borda engrossa para 2px em `ink`: erro de campo não é risco, então não é vermelho. Segredo é campo de senha sempre vazio; a tela só diz "Definida" ou "Não definida".

@@ -3,7 +3,6 @@
 /* ---- Conversas em pausa ---- */
 
 .tela-atividade .sem-pausas:not(:empty) { display: grid; justify-items: start; gap: var(--e3); margin-block-start: var(--e3); }
-.tela-atividade .pausas .linha-titulo { overflow-wrap: anywhere; }
 /* Sem pausas, o botão sobe para a linha do título e a lista começa antes. Em `em`: com o texto ampliado, ele fica embaixo. */
 @media (min-width: 22em) {
   .tela-atividade .sem-nenhuma .pausas-topo { justify-content: end; margin-block-start: -3.9625rem; }

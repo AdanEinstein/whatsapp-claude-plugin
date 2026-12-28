@@ -481,7 +481,7 @@
       "name": "Caixa e bolinha do painel de operação",
       "kind": "input",
       "refersTo": "op-choice",
-      "description": "Escolha que só vale ao salvar.",
+      "description": "Escolha entre opções: nos formulários vale ao salvar; na lista de vozes, na hora.",
       "html": "<label class=\"ds-op-ch\"><input type=\"checkbox\" checked><span>padaria</span></label><label class=\"ds-op-ch\"><input type=\"radio\" checked><span>Só alguns agentes</span></label>",
       "css": ".ds-op-ch{display:flex;align-items:start;gap:.75rem;min-height:2.75rem;padding-block:.6rem;color:var(--ink,#f3f4f2);font:400 1.0625rem/1.5 \"Barlow\",system-ui,sans-serif;cursor:pointer}.ds-op-ch input{appearance:none;display:grid;place-items:center;flex:none;width:1.5rem;height:1.5rem;margin:0;border:2px solid var(--ink-2,#c4e0e3);border-radius:3px;background:var(--rail,#072f35)}.ds-op-ch input:checked{border-color:var(--ink,#f3f4f2);background:var(--ink,#f3f4f2)}.ds-op-ch input:checked::before{content:\"\";width:.4rem;height:.75rem;margin-top:-.2rem;border:solid var(--rail,#072f35);border-width:0 3px 3px 0;rotate:45deg}.ds-op-ch input[type=radio]{border-radius:50%;background:var(--rail,#072f35)}.ds-op-ch input[type=radio]:checked::before{width:.75rem;height:.75rem;margin:0;border:0;border-radius:50%;background:var(--ink,#f3f4f2);rotate:none}.ds-op-ch input:focus-visible{outline:2px solid var(--amber,#ffb000);outline-offset:3px}"
     },
