@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -69,6 +69,15 @@ test('pausa: a hora de volta hoje, amanhã, noutro dia e já vencida', () => {
 test('pausa: vale em qualquer endereço do contato, e a vencida não conta', () => {
   const pausas = [{ chat: '77@lid', ate: 200 }, { chat: 'outro', ate: 900 }]
   assert.deepEqual([pausadaAte(['5511@s.whatsapp.net', '77@lid'], pausas, 100), pausadaAte(['77@lid'], pausas, 200), pausadaAte(['x'], pausas, 100)], [200, 0, 0])
+})
+
+test('pausa: mudar o tempo grava em todo endereço do contato que já está em pausa', () => {
+  const [numero, lid] = ['5511@s.whatsapp.net', '77@lid']
+  const em = (...chats) => chats.map((chat) => ({ chat, ate: 200 }))
+  assert.deepEqual(ondePausar([lid, numero], em(numero, 'outro'), 100), [numero], 'só no gêmeo')
+  assert.deepEqual(ondePausar([lid, numero], em(numero, lid), 100), [lid, numero])
+  assert.deepEqual(ondePausar([lid, numero], [], 100), [lid])
+  assert.deepEqual(ondePausar([lid, numero], em(numero), 200), [lid], 'a vencida não conta')
 })
 
 test('pausa: "até amanhã às 8h" em minutos, no fuso do servidor', () => {

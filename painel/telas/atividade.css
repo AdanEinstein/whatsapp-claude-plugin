@@ -30,7 +30,7 @@
 /* ---- Filtro: um trilho que rola no celular e quebra a linha no computador ---- */
 
 .tela-atividade .filtro { min-inline-size: 0; margin: var(--e5) 0 0; padding: 0; border: 0; }
-.tela-atividade .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) 3rem var(--e1) var(--margem-i); mask-image: linear-gradient(to right, black calc(100% - 3rem), transparent); overflow-x: auto; scrollbar-width: none; }
+.tela-atividade .filtro-opcoes { position: relative; display: flex; gap: var(--e2); margin-inline: calc(-1 * var(--margem-i)) calc(-1 * var(--margem-f)); padding: var(--e1) 3rem var(--e1) var(--margem-i); mask-image: linear-gradient(to right, var(--ink) calc(100% - 3rem), transparent); overflow-x: auto; scrollbar-width: none; }
 .tela-atividade .filtro label { position: relative; flex: none; cursor: pointer; }
 .tela-atividade .filtro input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
 .tela-atividade .filtro span { display: flex; align-items: center; min-height: var(--toque); padding-inline: var(--e3); border: 1px solid var(--rule); border-radius: 3px; }

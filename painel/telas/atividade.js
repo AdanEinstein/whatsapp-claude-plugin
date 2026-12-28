@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -146,7 +146,7 @@ export const tela = {
             return pergunta.querySelector('.acoes').scrollIntoView({ block: 'nearest' })
           }
           try {
-            await mudarPausa({ chat: quem.enderecos[0], pausado: true, ...(escolha.value !== 'padrao' && { minutos: m }) })
+            for (const chat of ondePausar(quem.enderecos, pausas ?? [])) await mudarPausa({ chat, pausado: true, ...(escolha.value !== 'padrao' && { minutos: m }) })
           } catch (e) {
             return dizerErro(erro, e)
           }
@@ -314,7 +314,9 @@ export const tela = {
           if (este !== pedido) return
           const quens = contatos.slice(0, 8).map((c) => comNumero(c.nome ?? c.apelido, c.jids))
           // Número inteiro: primeiro quem já está na agenda; fora dela, diz isso antes de o dono escolher.
-          if (numero && !quens.length) opcoes('Este número não está na sua agenda. Confira antes de escolher.', [comNumero(null, [numero.jid])])
+          const digitado = numero && !quens.some((q) => q.enderecos.includes(numero.jid)) && comNumero(null, [numero.jid])
+          if (digitado && !quens.length) opcoes('Este número não está na sua agenda. Confira antes de escolher.', [digitado])
+          else if (digitado) opcoes('Com final parecido na sua agenda, e o número que você digitou:', [...quens, digitado])
           else if (quens.length) opcoes(contatos.length > 8 ? 'Os 8 primeiros. Digite mais para achar outro.' : plural(quens.length, 'contato', 'contatos'), quens)
           else achados.replaceChildren(el('p', { className: 'nota' }, 'Ninguém na agenda com esse nome. Você também pode digitar o número com DDD, como 11 90000-0000.'))
         } catch (e) {
@@ -561,7 +563,7 @@ export const tela = {
         dia.titulo.textContent = titulo
         arrumar(dia.lista, doDia.map((l) => {
           if (!nos.has(l.id)) nos.set(l.id, criarLinha(l))
-          else if (chegaram.has(l.id)) nos.get(l.id).mostrar(l)
+          else if (chegaram.has(l.id) || nos.get(l.id).ts() !== l.ts) nos.get(l.id).mostrar(l)
           return nos.get(l.id).no
         }))
         return dia.no
@@ -652,6 +654,7 @@ export const tela = {
       mostrar(inicial)
       return {
         no,
+        ts: () => l.ts,
         mostrar,
         mostrarPausa,
         mostrarEspera,

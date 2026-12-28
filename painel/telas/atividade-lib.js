@@ -97,6 +97,15 @@ export function numeroDigitado(texto) {
 /** Por que uma conversa em que nenhum agente decidiu nada espera o dono. */
 export const esperaSemDecisao = (enderecos) => (enderecos[0]?.endsWith('@g.us') ? 'Os agentes não atendem grupos.' : 'O servidor não registrou nenhuma decisão de agente nesta conversa.')
 
+/**
+ * Em quais endereços gravar o tempo de uma pausa. O agente obedece à maior pausa entre o número e o LID do contato: mudar
+ * só uma deixaria a outra valendo. Sem pausa nenhuma, basta o primeiro endereço.
+ */
+export function ondePausar(enderecos, pausas, agora = Date.now()) {
+  const emPausa = enderecos.filter((e) => pausas.some((p) => p.chat === e && p.ate > agora))
+  return emPausa.length ? emPausa : enderecos.slice(0, 1)
+}
+
 // Um formatador por fuso, guardado: criar um a cada linha de uma lista longa trava a página.
 const formatos = new Map()
 const formato = (idioma, fuso, partes) => {
