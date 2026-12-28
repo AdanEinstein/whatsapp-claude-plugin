@@ -13,6 +13,10 @@ colors:
   label: "#a9b8ba"
   amber: "#ffb000"
   risk: "#f0625a"
+  flap-dim: "#8e9799"
+  control: "#17181b"
+  control-hover: "#202226"
+  control-border: "#50545a"
 typography:
   display:
     fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
@@ -48,6 +52,28 @@ typography:
     fontSize: "0.9rem"
     fontWeight: 400
     lineHeight: 1.7
+  op-title:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "1.75rem"
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: "0.04em"
+  op-section:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "1.375rem"
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: "0.04em"
+  op-row:
+    fontFamily: "Barlow, system-ui, sans-serif"
+    fontSize: "1.1875rem"
+    fontWeight: 400
+    lineHeight: 1.3
+  op-note:
+    fontFamily: "Barlow, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+    lineHeight: 1.5
 rounded:
   tag: "2px"
   control: "3px"
@@ -56,6 +82,14 @@ rounded:
 spacing:
   pad: "clamp(1rem, 3.4vw, 3rem)"
   in: "clamp(0.7rem, 1.6cqw, 1.4rem)"
+  op-1: "0.25rem"
+  op-2: "0.5rem"
+  op-3: "0.75rem"
+  op-4: "1rem"
+  op-5: "1.5rem"
+  op-6: "2rem"
+  op-7: "3rem"
+  op-touch: "2.75rem"
 components:
   flap-cell:
     backgroundColor: "{colors.flap-top}"
@@ -106,6 +140,68 @@ components:
   nav-link:
     textColor: "{colors.ink}"
     padding: "0.6rem 0"
+  op-button:
+    backgroundColor: "{colors.control}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "0.5rem 1.5rem"
+    height: "3rem"
+  op-button-hover:
+    backgroundColor: "{colors.control-hover}"
+  op-button-primary:
+    backgroundColor: "{colors.amber}"
+    textColor: "{colors.flap}"
+  op-button-waiting:
+    backgroundColor: "{colors.teal-deep}"
+    textColor: "{colors.ink-2}"
+  op-row:
+    textColor: "{colors.ink}"
+    typography: "{typography.op-row}"
+    padding: "0.75rem"
+    height: "4.5rem"
+  op-row-hover:
+    backgroundColor: "{colors.teal-deep}"
+  op-row-asking:
+    backgroundColor: "{colors.amber}"
+    textColor: "{colors.flap}"
+    rounded: "{rounded.control}"
+  op-field:
+    backgroundColor: "{colors.rail}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "0.5rem 0.75rem"
+    height: "3rem"
+  op-switch:
+    backgroundColor: "{colors.rail}"
+    rounded: "{rounded.control}"
+    width: "3.5rem"
+    height: "2rem"
+  op-switch-on:
+    backgroundColor: "{colors.ink}"
+  op-choice:
+    backgroundColor: "{colors.rail}"
+    rounded: "{rounded.control}"
+    size: "1.5rem"
+  op-choice-checked:
+    backgroundColor: "{colors.ink}"
+  op-contact-row:
+    textColor: "{colors.ink}"
+    typography: "{typography.op-row}"
+    padding: "0.5rem 0"
+    height: "3.5rem"
+  op-box:
+    backgroundColor: "{colors.rail}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.box}"
+    padding: "1rem"
+  op-box-risk:
+    backgroundColor: "{colors.flap}"
+    textColor: "{colors.risk}"
+  op-skeleton:
+    backgroundColor: "{colors.teal-deep}"
+    height: "4.5rem"
 ---
 
 # Design System: WhatsApp + Claude
@@ -119,6 +215,8 @@ A página é um painel de palhetas de saguão ferroviário. Cada mensagem que ch
 A luz do painel é uma só, a lâmpada âmbar, e ela marca o que pede ação ou atenção: o comando de instalação, o botão principal, o foco do teclado, a linha que avisou o dono. O vermelho é apagado e raro, e só aparece quando o assunto é risco. O resto é preto, branco e azul-petróleo em três profundidades.
 
 O sistema recusa a página de ferramenta para desenvolvedor com título centrado e grade de cartões. Listas são tabelas de horários com fios, e as únicas superfícies emolduradas são painéis.
+
+São duas superfícies no mesmo mundo. A **página de divulgação** (`site/`) é o painel de partidas por inteiro, e é dela que este documento fala quando não diz o contrário. O **painel de operação** (`painel/`) é onde o dono cumpre uma tarefa, quase sempre no celular: usa a mesma tinta, as mesmas letras e a mesma palheta, em dose menor. Ali a palheta só diz a situação, e navegação, listas e controles são os comuns de um aplicativo. O que é só dele leva "do painel de operação" no título, e os tokens começam por `op-`.
 
 **Key Characteristics:**
 - Palhetas em células fixas, com o corte do meio passando por cima da letra.
@@ -150,10 +248,24 @@ Um painel preto dentro de uma moldura de azul-petróleo, com uma lâmpada âmbar
 - **Rótulo** (`label`): legendas e cabeçalhos de coluna sobre o preto do painel.
 - **Fio** (`--rule`, `rgb(243 244 242 / 0.18)`): as linhas das tabelas de horários sobre a moldura.
 
+### No painel de operação
+As mesmas cores, com os mesmos valores (`:root` de `painel/estilo.css`). Mudam as funções, porque quase tudo é controle:
+- **Azul-petróleo da moldura** (`teal`): o fundo de toda tela.
+- **Azul-petróleo fundo** (`teal-deep`): linha sob o ponteiro, área atual da navegação, botão em espera, esqueleto.
+- **Trilho** (`rail`): navegação, campo, quadro e recado de erro.
+- **Preto do painel** (`flap`): só a faixa de situação e a caixa de risco.
+- **Lâmpada apagada** (`flap-dim`): a letra da palheta quando a situação é "desligado" ou o que o agente deixou passar por regra.
+- **Botão** (`control`, `control-hover`, `control-border`): o botão comum.
+- **Branco puro** (`#fff`): só o fundo do QR code, porque a câmera precisa dele.
+
 ### Named Rules
 **A Regra da Lâmpada.** O âmbar é a única cor acesa. Marca ação, foco e atenção, e nunca decora.
 
 **A Regra do Risco.** O vermelho só aparece onde o texto fala de um risco real para o visitante.
+
+**A Regra de Uma Lâmpada por Tela.** No painel de operação há um âmbar por vez: a linha que pede o dono ou o botão principal. Com uma pergunta aberta, a lâmpada é do botão dela, e o anterior apaga.
+
+**A Regra do Marcado em Tinta.** Chave ligada, caixa marcada e filtro escolhido ficam em `ink`, nunca em âmbar: âmbar é ação, e o que já foi escolhido não pede nada.
 
 **A Regra da Moldura Pintada.** Tudo o que não é painel é azul-petróleo. Não há verde do WhatsApp nem laranja do Claude em lugar nenhum.
 
@@ -173,6 +285,17 @@ Um painel preto dentro de uma moldura de azul-petróleo, com uma lâmpada âmbar
 - **Label** (500, 0.85rem a 1rem, 0.1em a 0.14em, caixa alta): legendas de painel, cabeçalhos de coluna, navegação, rótulo do comando. Os rótulos de botão usam o peso 700 em 1.05rem e 0.14em.
 - **Mono** (400, 0.9rem, 1.7): comandos de instalação. A linha que quebra continua recuada em 2ch.
 
+### Escala do painel de operação
+Tamanhos fixos em `rem`, sem `clamp`: a tela é de trabalho e respeita a letra que o dono escolheu no aparelho.
+- **Op-title** (700, 1.75rem, 1.1, 0.04em, caixa alta): o título da tela (`h1`), um por tela.
+- **Op-section** (700, 1.375rem, 1.1, 0.04em, caixa alta): seção, quadro e pergunta (`h2`).
+- **Op-row** (400, 1.1875rem, 1.3): o título de uma linha de lista, de uma chave e de um contato.
+- **Body** (400, 1.0625rem, 1.5): texto e controles.
+- **Op-note** (400, 0.9375rem, em `ink-2`): ajuda de campo, apoio de linha e nota. É o menor texto corrido.
+- **Navegação** (500, 0.875rem no celular e 1.0625rem no trilho, 0.1em, caixa alta).
+
+Aqui o rótulo de botão é Barlow em caixa normal, e não a condensada da página: num formulário ele é frase, não letreiro.
+
 ### Named Rules
 **A Regra da Caixa Alta.** Barlow Condensed aparece sempre em caixa alta e com espaçamento positivo; Barlow aparece sempre em caixa normal. As duas nunca trocam de papel.
 
@@ -186,6 +309,11 @@ Pontos de quebra observados: 46rem (o painel ganha as colunas escondidas e o cab
 
 Listas de recursos e de avisos são tabelas de horários (`.sched`): termo à esquerda, descrição à direita, fio em cima de cada linha.
 
+### No painel de operação
+Celular primeiro, uma coluna. De cima para baixo: marca, faixa de situação, tela. A navegação tem três áreas (Início, Atividade, Ajustes) numa barra fixa embaixo; a partir de 56rem vira trilho lateral de 14rem. A tela tem até 60rem, com margem de 1rem no celular (nunca mais de 5% da largura) e 3rem no trilho. O espaço sai de uma escala só, `op-1` a `op-7`. Todo alvo de toque tem pelo menos `op-touch` (44px) de lado.
+
+Cada tarefa se resolve na própria tela: formulário, pergunta e resposta abrem no lugar onde o dono tocou, sem janela por cima (a única é a imagem inteira do catálogo). A partir de 56rem a linha de lista põe o texto de apoio ao lado do título, em 5 para 6. Com a letra muito ampliada, consultas de contêiner descem a ação para baixo do nome.
+
 ## Elevation & Depth
 
 A profundidade vem de camadas de tom, do trilho mais escuro até a palheta, e não de sombras empilhadas. O painel é a única peça que se destaca do fundo: tem borda grossa na cor do trilho e uma sombra de queda, macia e curta, como uma caixa pendurada na parede.
@@ -195,6 +323,8 @@ A profundidade vem de camadas de tom, do trilho mais escuro até a palheta, e n�
 - **Fio de caixa** (`0 0 0 1px rgb(255 255 255 / 0.1)`): `.box`, a caixa de comando dentro de uma seção. Sem queda.
 
 A palheta não tem sombra. O relevo dela é o degrau de cor entre as duas metades e a linha preta do corte.
+
+O painel de operação não tem sombra nenhuma: `teal` no fundo, `rail` no que se abre, `flap` no que é situação ou risco.
 
 ## Shapes
 
@@ -234,6 +364,45 @@ Lista dentro de um `.well`. Cada fala tem uma etiqueta de quem fala (fundo `flap
 ### Passos e caixa de comando
 Passos numerados com o número numa palheta (2.1rem por 3.1rem, com o corte do meio). A caixa de comando (`.box`) é preta, com canto de 4px e fio de caixa, e põe o botão ao lado do comando quando a coluna passa de 52rem.
 
+### Faixa de situação do painel de operação
+Dois letreiros de 18 palhetas no alto de toda tela, sobre `flap`: a conexão e o modo autônomo. Cada um é um link para a tela que resolve. A palheta vem de `linhaDePalhetas` (`painel/palheta.js`), a mesma peça que dá a situação de cada linha da Atividade, com 14 células. Tons: `ambar` para o que pede o dono, `apagado` para "desligado". Vira só quando a situação muda, e só se estiver à vista; com movimento reduzido, troca sem girar. Quando a letra ampliada não cabe, a situação sai em texto comum.
+
+### Linha de tarefa e lista do painel de operação
+`linha` e `lista` (`painel/componentes.js`). A tabela de horários virada lista de tarefas: título em Op-row, apoio em Op-note, seta à direita, fio de 1px em cima, 4.5rem de altura mínima, a linha inteira é o alvo. Sob o ponteiro o fundo vai a `teal-deep`. A linha que **pede** o dono é âmbar cheia, a única da tela; sem destino, fica só a moldura âmbar, para não parecer botão. `dados` é a irmã de rótulo e valor.
+
+### Botões do painel de operação
+`botao`. Altura de 3rem, canto de 3px, Barlow em caixa normal.
+- **Comum:** fundo `control`, borda `control-border`.
+- **Principal:** âmbar com texto em `flap`. Um por tela.
+- **Discreto:** só texto sublinhado em `ink-2`, para o raro ("Tirar", "Editar").
+- **Em espera:** fundo `teal-deep`, com o rótulo no gerúndio ("Salvando…"). Continua focável.
+
+### Chave do painel de operação
+`chave`. Liga e desliga na hora, sem salvar. Retângulo de 3.5rem por 2rem com o pino de um lado, e a palavra "Ligado" ou "Desligado" ao lado: a cor nunca diz sozinha. Ligada, fica em `ink` com o pino em `rail`. Só muda quando o servidor confirma; até lá diz "Ligando…".
+
+### Caixa e bolinha do painel de operação
+`opcao`. Para o que só vale ao salvar. Quadrado (canto de 3px) ou círculo de 1.5rem, fundo `rail`, borda de 2px em `ink-2`, com o texto ao lado e uma linha de apoio embaixo. Caixa marcada fica cheia de `ink` com o risco em `rail`; bolinha escolhida tem o ponto em `ink`. Desligada, a borda é tracejada e o motivo vem escrito. O texto também marca.
+
+### Campo do painel de operação
+`campo`. Rótulo em cima, ajuda em Op-note, controle nativo de 3rem sobre `rail` com borda em `ink-2`. O erro sai embaixo com o ícone de atenção e a borda engrossa para 2px em `ink`: erro de campo não é risco, então não é vermelho. Segredo é campo de senha sempre vazio; a tela só diz "Definida" ou "Não definida".
+
+### Linha de contato do painel de operação
+Classe `achado`, em `painel/estilo.css`. Quem a busca achou e quem já foi escolhido têm a mesma cara em Avisos, Agentes e Atividade: nome em Op-row, número em Op-note e, à direita, o que dá para fazer ali.
+
+### Quadro, aviso e risco do painel de operação
+- **Quadro:** caixa em `rail`, canto de 4px, para o que se abre dentro da tela.
+- **Aviso em linha** (`aviso`): ícone de atenção e frase em Op-note, sem caixa. O dono precisa saber; não impede nada.
+- **Risco à vista** (`avisoDeRisco`): caixa em `flap` com ícone e frase em `risk`. Fica enquanto o risco existir e não tem botão de dispensar.
+
+### Pergunta antes de confirmar do painel de operação
+`confirmacao`. Um quadro logo abaixo do que foi tocado, com o foco no título; Esc cancela. O título é a pergunta, e o botão repete o verbo ("Ligar assim mesmo"), nunca "OK". Se há risco, o quadro é preto e a frase do que fica exposto sai em `risk`. O que não volta, mas não expõe, pergunta sem vermelho e sem âmbar. Afrouxar uma trava de Ajustes passa sempre por `mudarAjustes` (`painel/api.js`): o servidor recusa, diz o risco, e só o sim do dono repete o pedido. Na Voz, a frase da troca de servidor sai sem vermelho: ela diz para onde o texto vai, e não ameaça o número.
+
+### Recado, vazio, falha e esqueleto do painel de operação
+- **`recado`:** a resposta fica junto do que o dono tocou, com ícone de certo ou de atenção e uma frase ("Salvo. Já está valendo."). O de erro ganha fundo `rail`.
+- **`vazio`:** diz o que vai aparecer ali e o próximo passo.
+- **`falha`:** diz o que houve e tem "Tentar de novo". Nunca manda ver o log.
+- **`esqueleto`:** barras em `teal-deep` do tamanho das linhas que vêm. Não há girador.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -245,6 +414,8 @@ Passos numerados com o número numa palheta (2.1rem por 3.1rem, com o corte do m
 - **Faça** o âmbar marcar uma ação ou um pedido de atenção por vez em cada painel.
 - **Faça** toda demonstração levar uma legenda dizendo que é exemplo.
 - **Faça** o movimento parar por completo com `prefers-reduced-motion`.
+- **Faça**, no painel de operação, a tela nova com as peças de `painel/componentes.js`; peça própria só se nenhuma servir, com classe da própria tela.
+- **Faça**, no painel de operação, a situação dita sempre em palavra, além da cor.
 
 ### Don't:
 - **Não faça** uso do verde do WhatsApp nem do laranja do Claude, em nenhuma peça.
@@ -254,3 +425,7 @@ Passos numerados com o número numa palheta (2.1rem por 3.1rem, com o corte do m
 - **Não faça** o símbolo receber sombra, gradiente, contorno ou giro; ele entra branco sobre o trilho.
 - **Não faça** movimento que não seja palheta virando: nada de entrada por rolagem, paralaxe ou brilho.
 - **Não faça** sombra em palheta, botão ou texto; a sombra de queda é só do painel.
+- **Não faça**, no painel de operação, palheta fora da situação, título em palhetas nem seções em faixas: isso é da página.
+- **Não faça**, no painel de operação, janela por cima da tela, girador ou aviso que some sozinho.
+
+No painel de operação o movimento vai um pouco além da palheta, e sempre como resposta ao toque: a chave desliza, o recado e o que se abre surgem em 0,2s, a seta de um bloco gira. Nada se mexe sozinho além do esqueleto e das esperas.
