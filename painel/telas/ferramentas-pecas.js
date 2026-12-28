@@ -21,10 +21,11 @@ let contador = 0
 /**
  * `servidor` e `ferramenta`: os objetos lidos, que esta linha atualiza quando o servidor aceita uma mudança.
  * `agentes()`: os de agora. `motorApi`: estão no motor que não usa ferramentas. `versaoLiberada(f)`: como ela era liberada, se esta tela viu. `aoMudar()`: a situação mudou.
- * `aoPerguntar()`: vai abrir uma pergunta, e as outras da tela têm de fechar. `aoRecusar(frase)`: o servidor não aceitou, e o que está na tela pode estar velho.
+ * `escritos`: Map de parâmetro → o que está escrito e ainda não vale; sobrevive à linha ser refeita. `aoGravar()`: o servidor
+ * aceitou. `aoPerguntar()`: vai abrir uma pergunta, e as outras da tela têm de fechar. `aoRecusar(frase)`: o servidor não aceitou, e o que está na tela pode estar velho.
  * Devolve `{ no, ocupada(), abrir(), dizer(tom, texto) }`.
  */
-export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, motorApi, versaoLiberada, aoAlternar, aoMudar, aoPerguntar, aoRecusar }) {
+export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, motorApi, escritos: editando, versaoLiberada, aoAlternar, aoGravar, aoMudar, aoPerguntar, aoRecusar }) {
   const id = `ferramenta-${++contador}`
   const nome = mostrarTexto(f.nome)
   const meta = el('span', { className: 'ferramentas-meta' })
@@ -40,7 +41,6 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
   const lista = el('div')
   const uso = el('p', { className: 'nota' })
   let controle // nasce quando a linha abre: um servidor pode ter centenas de ferramentas
-  const editando = new Set() // parâmetros com o formulário aberto: o que está escrito neles ainda não vale
   let gravando = false
 
   const titulo = (t) => el('h4', {}, t)
@@ -104,6 +104,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
 
   function desenharParametros() {
     const todos = parametros(f)
+    for (const nome of editando.keys()) if (!todos.some((p) => p.nome === nome)) editando.delete(nome) // o parâmetro acabou
     lista.replaceChildren(...[
       titulo('Parâmetros'),
       ...(todos.length
@@ -156,7 +157,9 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
       fecharPergunta()
       resposta.limpar()
       dito.limpar()
-      editando.add(p.nome)
+      montarFormulario()
+    }
+    function montarFormulario(escrito, focarCampo = true) {
       const atual = p.fixo ? p.valor : undefined
       const opcao = (valor, rotulo, marcada) => el('option', { value: valor, selected: marcada }, rotulo)
       const controle = p.opcoes
@@ -166,6 +169,10 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
           : ['string', 'integer', 'number'].includes(p.tipo)
             ? el('input', { type: 'text', inputMode: p.tipo === 'string' ? undefined : 'decimal', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, value: atual === undefined ? '' : String(atual) })
             : el('textarea', { rows: 3, autocapitalize: 'none', spellcheck: false, value: atual === undefined ? '' : JSON.stringify(atual) })
+      if (escrito !== undefined) controle.value = escrito
+      const guardarEscrito = () => editando.set(p.nome, controle.value)
+      guardarEscrito()
+      controle.addEventListener('input', guardarEscrito)
       const c = campo({ rotulo: `Valor fixo de ${nomeDele}`, ajuda: controle.tagName === 'TEXTAREA' ? 'Em JSON, porque este parâmetro não é um texto simples.' : p.tipo === 'string' && !p.opcoes ? 'Escreva como a ferramenta espera. O painel não tem como conferir se o valor existe.' : undefined, controle })
       const sair = () => {
         editando.delete(p.nome)
@@ -179,7 +186,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
       }, { ocupado: 'Salvando…' })
       salvar.type = 'submit'
       corpo.replaceChildren(el('form', { className: 'ferramentas-formulario', noValidate: true, onsubmit: (e) => e.preventDefault(), onkeydown: (e) => e.key === 'Escape' && !gravando && sair() }, c.no, el('div', { className: 'acoes' }, salvar, botao('Cancelar', sair))))
-      controle.focus()
+      if (focarCampo) controle.focus()
     }
 
     function soltar(e) {
@@ -197,7 +204,8 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
         aoConfirmar: faz,
       })
     }
-    fechado()
+    if (editando.has(p.nome)) montarFormulario(editando.get(p.nome), false)
+    else fechado()
     return li
   }
 
@@ -260,7 +268,7 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
   }
 
   function perguntarAntesDeLiberar() {
-    if (editando.size) return resposta.erro(`Há um valor escrito e não salvo em ${entreAspas([...editando])}. Salve ou cancele antes de liberar: sem isso, a ferramenta sairia sem esse limite.`)
+    if (editando.size) return resposta.erro(`Há um valor escrito e não salvo em ${entreAspas([...editando.keys()])}. Salve ou cancele antes de liberar: sem isso, a ferramenta sairia sem esse limite.`)
     const abriu = !!descricao.mais?.isConnected || (temMais(f.esquema) && !detalhes.open)
     mostrarTudo()
     if (temMais(f.esquema)) detalhes.open = true
@@ -316,10 +324,11 @@ export function linhaDaFerramenta({ servidor, ferramenta: f, aberta, agentes, mo
 
   /** `onde`: o recado que diz se deu errado; fora da vista, a tela rola até ele. */
   async function gravar(mudanca, deuCerto, onde = resposta) {
-    if (gravando) return
+    if (gravando) return onde.erro('Outra mudança desta ferramenta ainda está sendo salva. Tente de novo em instantes.')
     gravando = true
     try {
       await mudar({ servidor: servidor.nome, ferramenta: f.nome, ...mudanca })
+      aoGravar()
       deuCerto()
       fecharPergunta()
     } catch (e) {

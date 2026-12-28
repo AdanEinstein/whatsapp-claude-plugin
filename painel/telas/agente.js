@@ -557,6 +557,7 @@ export const tela = {
       if (!Object.keys(mudancas(agente, f)).length) return resposta.certo('Já está tudo salvo.')
       salvando = true
       parar(true)
+      let conferido = catalogo
       try {
         await ligador.terminar()
         ligador.limpar()
@@ -567,7 +568,8 @@ export const tela = {
         if (!novo) return sumiu()
         receberComMudancas(novo)
         // Uma ferramenta pode ter sido liberada em outra aba: a pergunta sobre o risco é com o que vale agora.
-        if (f.todos && f.ferramentas.length) await lerCatalogo(8_000)
+        // Sem conseguir ler, conta como se todas lessem dados.
+        if (f.todos && f.ferramentas.length) conferido = (await lerCatalogo(8_000)) ? catalogo : undefined
         if (fechada) return
       } catch (e) {
         return resposta.erro(e)
@@ -582,7 +584,7 @@ export const tela = {
       const conflito = [...disputados].filter((c) => c in mudou).map((c) => CHAMAR[c])
       const mudouLa = conflito.length ? `Enquanto você editava, isto mudou por outro lugar: ${new Intl.ListFormat('pt-BR').format(conflito)}. Salvar troca pelo que está nesta tela.` : ''
       const depois = { ...agente, ...mudou }
-      const leitura = tipo || aumentaRisco(agente, depois, catalogo) ? emRisco(depois, catalogo) : []
+      const leitura = tipo || aumentaRisco(agente, depois, conferido) ? emRisco(depois, conferido) : []
       if (!tipo && !leitura.length && !mudouLa) return gravar()
       if (!tipo && !leitura.length) return perguntar(confirmacao({ titulo: 'Trocar pelo seu?', texto: mudouLa, confirmar: 'Salvar o meu', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
       perguntar(confirmarExposicao({ tipo, nome: agente.nome, leitura: leitura.length ? fraseDoRiscoNoAgente(depois, leitura) : '', texto: `Ele está ligado: passa a valer assim que você salvar. ${mudouLa}`, confirmar: 'Salvar assim mesmo', ocupado: 'Salvando…', aoConfirmar: gravar, aoCancelar: calar }))
@@ -710,18 +712,21 @@ export const tela = {
       if (lido) destinos = [...new Map([...lido.liberadosNoChat, ...lido.daConfiguracao].map((d) => [d.jid, d])).values()]
     }
 
-    /** À parte do formulário: pergunta a cada servidor MCP o que ele oferece, e um que não responde leva um minuto. */
+    /** Devolve se leu. À parte do formulário: pergunta a cada servidor MCP o que ele oferece, e um que não responde leva um minuto. */
+    let lidoEm = 0
     async function lerCatalogo(prazoMs = 130_000) {
       try {
         catalogo = (await api('/api/ferramentas', { prazoMs })).servidores
         faltaCatalogo = ''
+        lidoEm = Date.now()
       } catch (e) {
-        if (catalogo) return // vale o que já se sabia
+        if (catalogo) return false // na tela, vale o que já se sabia
         faltaCatalogo = e.status === 404 ? 'Este servidor não usa ferramentas: elas só funcionam no servidor único por HTTP.' : `Não deu para ler as ferramentas liberadas. ${e.message}`
       }
       if (fechada || !blocos.ferramentas) return
       blocos.ferramentas.desenhar()
       mostrarAvisos()
+      return !faltaCatalogo
     }
 
     async function carregar() {
@@ -777,7 +782,7 @@ export const tela = {
     const voltou = () => {
       if (document.hidden || !pronto) return
       void conferir()
-      void lerCatalogo()
+      if (Date.now() - lidoEm > 30_000) void lerCatalogo()
     }
     document.addEventListener('visibilitychange', voltou)
     ouvir('contato', (tem) => tem && void conferir())

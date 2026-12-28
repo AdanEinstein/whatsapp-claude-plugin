@@ -30,6 +30,12 @@ export const tela = {
     const abertas = new Set() // ferramentas que o dono abriu nesta visita
     const liberadas = new Map() // como cada ferramenta liberada era, para dizer o que mudou com a tela aberta
     const chaveDe = (servidor, ferramenta) => JSON.stringify([servidor.nome, ferramenta.nome])
+    const escritos = new Map() // ferramenta → valores fixos escritos e não salvos
+    function escritosDe(servidor, ferramenta) {
+      const chave = chaveDe(servidor, ferramenta)
+      if (!escritos.has(chave)) escritos.set(chave, new Map())
+      return escritos.get(chave)
+    }
 
     const topo = el('div', { className: 'ferramentas-topo' })
     const lista = el('div', { className: 'ferramentas-servidores' })
@@ -62,6 +68,7 @@ export const tela = {
       const agora = JSON.stringify([mudaram.map(([s, f]) => [s.nome, f.nome]), erroDoArquivo, motorApi])
       if (agora === topoAntes) return
       topoAntes = agora
+      const tinhaFoco = topo.contains(document.activeElement)
       topo.replaceChildren(
         ...[
           pede,
@@ -69,6 +76,7 @@ export const tela = {
           motorApi && aviso('Os agentes estão no motor Claude API, que não usa ferramentas. O que você liberar aqui só passa a valer no motor claude -p.'),
         ].filter(Boolean),
       )
+      if (tinhaFoco) (topo.querySelector('a, button') ?? geral.no.closest('.tela')?.querySelector('h1'))?.focus({ preventScroll: true })
     }
 
     async function lerArquivoDeNovo() {
@@ -115,8 +123,10 @@ export const tela = {
           aberta: abertas.has(chaveDe(servidor, f)),
           agentes: () => agentes,
           motorApi,
+          escritos: escritosDe(servidor, f),
           versaoLiberada: () => liberadas.get(chaveDe(servidor, f)),
           aoAlternar: (abriu) => (abriu ? abertas.add(chaveDe(servidor, f)) : abertas.delete(chaveDe(servidor, f))),
+          aoGravar: () => void gravacoes++,
           aoMudar() {
             guardarVersoes()
             contar()
@@ -125,7 +135,8 @@ export const tela = {
           aoPerguntar: calarTodas,
           async aoRecusar(frase) {
             await carregar({ sempre: true }).catch(() => {})
-            partes.find((p) => p.nome === servidor.nome)?.recusar(f.nome, frase)
+            const parte = partes.find((p) => p.nome === servidor.nome)
+            if (parte && parte.no !== no) parte.recusar(f.nome, frase) // a mesma parte já diz o erro onde ele aconteceu
           },
         })
       function desenharLista() {
@@ -176,6 +187,7 @@ export const tela = {
       async function ligarOuNao(ligado) {
         try {
           await api('/api/ferramentas', { metodo: 'PATCH', corpo: { servidor: servidor.nome, ligado } })
+          gravacoes++
         } catch (e) {
           const tinhaFoco = lugar.contains(document.activeElement)
           lugar.replaceChildren()
@@ -235,12 +247,14 @@ export const tela = {
               resposta.no.scrollIntoView({ block: 'center' })
               return resposta.erro(e)
             }
+            gravacoes++
             servidores = servidores.filter((s) => s.nome !== servidor.nome)
-            for (const f of servidor.ferramentas) abertas.delete(chaveDe(servidor, f)), liberadas.delete(chaveDe(servidor, f))
+            for (const f of servidor.ferramentas) for (const lembranca of [abertas, liberadas, escritos]) lembranca.delete(chaveDe(servidor, f))
             vistas.delete(servidor.nome)
             desenhar()
             geral.certo(`O servidor ${nome} foi tirado.`)
             focar(raiz)
+            geral.no.scrollIntoView({ block: 'center' })
           },
         }, tirar, lugarDeTirar)
       }, { discreto: true })
@@ -283,8 +297,8 @@ export const tela = {
           if (document.activeElement === document.body) controle.controle.focus({ preventScroll: true }) // o foco estava no que saiu
         },
         mostrar(f) {
-          procura.controle.value = ''
-          if (ordem.indexOf(f) >= vista.limite) vista.limite = Infinity
+          if (!filtrar(ordem, vista.busca).includes(f)) procura.controle.value = ''
+          if (filtrar(ordem, procura.controle.value).indexOf(f) >= vista.limite) vista.limite = Infinity
           desenharLista()
           linhas.get(f.nome)?.abrir()
         },
@@ -346,6 +360,7 @@ export const tela = {
           const qual = e.status === 400 && campoDaRecusa(e.message)
           return qual ? void mostrarErros({ [qual]: e.message }) : resposta.erro(e)
         }
+        gravacoes++
         campos.valor.controle.value = ''
         preenchendo = false
         servidores = [...servidores, { nome: dado.nome, tipo: 'http', ligado: false, alcancavel: false, erro: null, cabecalhoDefinido: !!dado.valor, ferramentas: [] }]
@@ -388,8 +403,13 @@ export const tela = {
       const atual = document.activeElement
       const parte = partes.find((p) => p.no.contains(atual))
       if (!parte) return undefined
+      const posicao = (no) => `:nth-child(${[...no.parentNode.children].indexOf(no) + 1})`
       const linhaDele = atual.closest('.ferramentas-linha')
-      return { nome: parte.nome, seletor: linhaDele ? `.ferramentas-linha:nth-child(${[...linhaDele.parentNode.children].indexOf(linhaDele) + 1}) .ferramentas-abre` : atual.matches('.ferramentas-cabeca [role=switch]') ? '[role=switch]' : 'h2' }
+      const escrevendo = atual.closest('.ferramentas-formulario')?.closest('li')
+      const seletor = linhaDele
+        ? `.ferramentas-linha${posicao(linhaDele)} ${escrevendo ? `li${posicao(escrevendo)} :is(input, select, textarea)` : '.ferramentas-abre'}`
+        : atual.matches('.ferramentas-cabeca [role=switch]') ? '[role=switch]' : atual.type === 'search' ? '[type=search]' : 'h2'
+      return { nome: parte.nome, seletor }
     }
 
     let quemAtende = '' // o risco de cada linha depende dos agentes
@@ -418,6 +438,7 @@ export const tela = {
 
     /** `sempre`: depois de uma mudança do dono. Sem isso, não atropela o que ele está fazendo. */
     let ultima // a leitura em curso
+    let gravacoes = 0 // mudanças aceitas: uma leitura que começou antes delas chega velha
     let obrigatorias = 0 // leituras depois de uma mudança, que a volta à aba não pode atropelar
     function carregar({ sempre = false, refazer } = {}) {
       if (!sempre && obrigatorias) return ultima
@@ -426,9 +447,11 @@ export const tela = {
     }
     async function ler(sempre, refazer) {
       const este = ++pedido
+      const antes = gravacoes
       const [vista, lidos, ajustes] = await Promise.all([api('/api/ferramentas', { prazoMs: PRAZO_MS }), api('/api/agentes'), api('/api/ajustes').catch(() => undefined)])
       if (fechada) return
       if (este !== pedido) return ultima // outra leitura começou depois: vale a dela
+      if (antes !== gravacoes) return ler(sempre, refazer)
       if (!sempre && partes.some((p) => p.ocupada())) return
       ;({ servidores, erroDoArquivo } = vista)
       agentes = lidos.agentes
