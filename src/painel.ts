@@ -535,6 +535,16 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
 
     {
       method: 'GET',
+      path: /^\/api\/grupos\/transcritos$/,
+      async run({ res }) {
+        // Como em /api/destinos: sem conexão a lista continua útil, só fica sem nome.
+        const known = config.audioGroups.length ? await targets.groups().catch(() => []) : []
+        sendJson(res, 200, config.audioGroups.map((jid) => ({ jid, nome: known.find((g) => g.jid === jid)?.nome ?? null })))
+      },
+    },
+
+    {
+      method: 'GET',
       path: /^\/api\/destinos$/,
       async run({ res }) {
         const approved = approvedTargets(store)

@@ -860,10 +860,16 @@ por voz ("agente, ...") e `read_messages` mostra a transcrição. O áudio não 
 | `WHATSAPP_WHISPER_BIN` | só na subida | `whisper-cli` | Executável do whisper.cpp. |
 | `WHATSAPP_WHISPER_LANG` | `whisperLang` | `pt` | Idioma falado nos áudios. |
 | `WHATSAPP_AUDIO_MAX_SECONDS` | `audioMaxSeconds` | `120` | Áudio mais longo não é transcrito. |
+| `WHATSAPP_AUDIO_GRUPOS` | `audioGroups` | vazia | Identificadores (`...@g.us`) dos grupos cujos áudios também são transcritos, separados por vírgula. |
 
-Só áudio de conversa individual, recebido há menos de 10 minutos. Uma transcrição por vez, na CPU:
-um áudio de 1 minuto pode levar dezenas de segundos. A transcrição erra, sobretudo nomes e números;
-o agente responde ao que foi entendido.
+Só áudio recebido há menos de 10 minutos, de conversa individual ou de um grupo que você escolheu.
+Uma transcrição por vez, na CPU: um áudio de 1 minuto pode levar dezenas de segundos. A transcrição
+erra, sobretudo nomes e números; o agente responde ao que foi entendido.
+
+**Grupos.** No [painel](#painel), em Ajustes > Áudios recebidos, procure o grupo pelo nome e adicione.
+Vale na hora, para os áudios novos, inclusive os que você manda ali. Nos outros grupos o áudio segue
+como `[audio]`. A fila é uma só: um grupo movimentado atrasa a transcrição dos áudios dos clientes.
+Transcrever não põe agente nenhum no grupo: eles continuam respondendo só em conversa individual.
 
 #### Respostas em voz
 

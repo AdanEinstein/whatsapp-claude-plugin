@@ -64,6 +64,9 @@ const withTranscript = makeAudioTranscriber({
   get maxSeconds() {
     return config.audioMaxSeconds // lido a cada áudio
   },
+  get groups() {
+    return config.audioGroups
+  },
 })
 
 // Conversas com mensagem de cliente ainda em preparo (áudio em transcrição, foto baixando), e quantas.
@@ -125,9 +128,9 @@ export async function connect(): Promise<void> {
     for (const chat of chats) arriving.set(chat, (arriving.get(chat) ?? 0) + 1)
     try {
       // Áudio vira texto antes de salvar; `withTranscript` nunca rejeita.
-      // Áudio meu só interessa no chat comigo mesmo (comando por voz); o resto seria CPU jogada fora,
-      // inclusive o eco das mensagens de voz que o próprio agente envia.
-      const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid)
+      // Áudio meu só interessa no chat comigo mesmo (comando por voz) e em grupo escolhido, onde a conversa sem a minha
+      // parte ficaria pela metade; o resto seria CPU jogada fora, inclusive o eco das mensagens de voz que o próprio agente envia.
+      const mine = (m: WAMessage) => !!m.key?.fromMe && !isSelfChat(m.key.remoteJid) && !config.audioGroups.includes(m.key.remoteJid ?? '')
       const messages = config.whisperModel
         ? await Promise.all(raw.map((m) => (mine(m) ? m : withTranscript(m))))
         : raw

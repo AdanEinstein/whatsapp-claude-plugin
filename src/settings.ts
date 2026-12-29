@@ -60,6 +60,19 @@ const inteiro = (env: string, padrao: number, rotulo: string, marcas: Marcas = {
 
 const lista = (env: string, rotulo: string, marcas: Marcas = {}): Setting<string[]> => ({ env, padrao: [], ler: (raw) => raw.split(',').map((s) => s.trim()).filter(Boolean), rotulo, ...marcas })
 
+/** Só identificador de grupo: um nome digitado no chat ou no comando seria gravado e nunca casaria com nada. */
+const grupos = (env: string, rotulo: string): Setting<string[]> => {
+  const base = lista(env, rotulo)
+  return {
+    ...base,
+    ler(raw) {
+      const jids = [...new Set(base.ler(raw))]
+      if (!jids.every((jid) => /^[\d-]+@g\.us$/.test(jid))) throw new Error(`${rotulo}: use o identificador do grupo, que termina em @g.us. No painel dá para procurar pelo nome.`)
+      return jids
+    },
+  }
+}
+
 const segredo = (env: string, rotulo: string): Setting<string> => ({
   env,
   padrao: '',
@@ -160,6 +173,8 @@ export const SETTINGS = {
   whisperLang: texto('WHATSAPP_WHISPER_LANG', 'pt', 'Idioma da transcrição'),
   /** Áudio mais longo que isto não é transcrito. */
   audioMaxSeconds: inteiro('WHATSAPP_AUDIO_MAX_SECONDS', 120, 'Maior áudio transcrito, em segundos'),
+  /** Grupos cujos áudios são transcritos. Vazia = só conversa individual. Não é trava: o áudio não sai da máquina, e agente não responde em grupo. */
+  audioGroups: grupos('WHATSAPP_AUDIO_GRUPOS', 'Grupos com áudio transcrito'),
   /** Mensagens mais velhas que isto saem do banco na faxina diária. */
   retentionDays: inteiro('WHATSAPP_RETENTION_DAYS', 30, 'Dias de mensagens guardadas'),
   /** Teto do catálogo de imagens: cada uma é uma cópia em disco. */

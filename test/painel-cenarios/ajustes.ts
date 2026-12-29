@@ -84,6 +84,8 @@ export const cenarios: Cenarios = {
     m.store.setSetting('approvedTargets', JSON.stringify(['5511900000001@s.whatsapp.net', GRUPOS[0]!.jid, GRUPOS[2]!.jid]))
   }),
   'ajustes-grupos': cena(() => {}),
+  // Dois de mesmo nome, e um de que o dono já saiu: fica sem nome.
+  'ajustes-audio': cena((m) => gravar(m, { whisperModel: '/caminho/de/exemplo/ggml-small.bin', audioGroups: [GRUPOS[0]!.jid, GRUPOS[1]!.jid, '120363000000009999@g.us'].join(',') })),
   'ajustes-aparelhos': cena((m) => {
     aparelhos.set(m.store, [
       { idHash: 'a'.repeat(64), created: Date.now() - 20 * DIA, seen: Date.now() - 40 * MINUTO, label: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHT' },

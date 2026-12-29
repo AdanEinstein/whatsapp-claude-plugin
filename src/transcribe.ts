@@ -46,12 +46,14 @@ export type AudioDeps = {
   download: (m: WAMessage) => Promise<Buffer>
   transcribe: (audio: Buffer) => Promise<string>
   maxSeconds: number
+  /** Grupos escolhidos pelo dono; os outros ficam de fora. */
+  groups: readonly string[]
   now?: () => number
 }
 
 /**
  * Devolve uma função que troca um áudio pela sua transcrição, como mensagem de texto comum.
- * Tudo que não for áudio recente e curto de conversa individual volta intocado; falha também.
+ * Tudo que não for áudio recente e curto de conversa individual ou de grupo escolhido volta intocado; falha também.
  */
 export function makeAudioTranscriber(d: AudioDeps) {
   const now = d.now ?? Date.now
@@ -64,7 +66,7 @@ export function makeAudioTranscriber(d: AudioDeps) {
   const withTranscript = async (m: WAMessage): Promise<WAMessage> => {
     const audio = innerContent(m)?.audioMessage
     const chat = m.key?.remoteJid
-    if (!audio || !chat || !/@(s\.whatsapp\.net|lid)$/.test(chat)) return m
+    if (!audio || !chat || !(/@(s\.whatsapp\.net|lid)$/.test(chat) || d.groups.includes(chat))) return m
     const ageMs = now() - timestampSeconds(m.messageTimestamp) * 1000
     if (ageMs > MAX_AGE_MS || (audio.seconds ?? 0) > d.maxSeconds) {
       logger.info({ ageMs, seconds: audio.seconds }, 'áudio antigo ou longo demais: não transcrito')

@@ -68,6 +68,10 @@ test('ajustes: o resumo do início sai dos valores do servidor; sem eles, fica a
   assert.match(resumoDe('destinatarios', lista), /não envia a ninguém/)
   assert.equal(resumoDe('guarda', lista), 'Mensagens por 30 dias e até 50 imagens.')
   assert.equal(resumoDe('acesso', lista), 'Só abre na máquina do servidor.')
+  const comAudio = (grupos) => lista.map((a) => (a.chave === 'whisperModel' ? { ...a, definido: true } : a.chave === 'audioGroups' ? { ...a, valor: grupos } : a))
+  assert.equal(resumoDe('audio', lista), 'Não são transcritos: falta o modelo.')
+  assert.equal(resumoDe('audio', comAudio([])), 'Transcritos até 120 segundos, só de conversa individual.')
+  assert.equal(resumoDe('audio', comAudio(['1@g.us', '2@g.us'])), 'Transcritos até 120 segundos, também em 2 grupos.')
   for (const id of Object.keys(GRUPOS)) {
     assert.ok(resumoDe(id, lista))
     assert.equal(resumoDe(id, []), GRUPOS[id].texto)

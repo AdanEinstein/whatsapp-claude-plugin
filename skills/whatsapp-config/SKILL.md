@@ -112,6 +112,8 @@ por conta própria.
 | `WHATSAPP_MAX_IMAGES` | `50` | Tamanho do catálogo de imagens. |
 | `WHATSAPP_PAINEL_URL` | vazio | Endereço `https://` para abrir o painel de fora de casa, por VPN ou túnel (README, "Painel de fora de casa"). |
 | `WHATSAPP_WHISPER_MODEL` | vazio | Caminho do modelo de transcrição. Vazio = áudio não é entendido. Por ser caminho, só muda na variável ou pelo comando `ajuste`. |
+| `WHATSAPP_AUDIO_MAX_SECONDS` | `120` | Áudio mais longo não é transcrito. |
+| `WHATSAPP_AUDIO_GRUPOS` | vazia | Grupos (`...@g.us`) cujos áudios também são transcritos. No painel, em Ajustes > Áudios recebidos, o usuário procura pelo nome. Os agentes continuam sem responder em grupo. |
 | `WHATSAPP_TTS_TIMEOUT_SECONDS` | `300` | Espera pela fala; passou disso, a resposta vai em texto. |
 | `TZ` | do sistema | Fuso usado no `horario` dos agentes. Só vale quando o servidor sobe. |
 
@@ -145,7 +147,7 @@ decisão. O usuário vê o mesmo na tela "Atividade" do painel.
 | `send_message` recusado | Número fora de `destinatariosPermitidos`, ou `enviosPorMinuto` atingido. |
 | Agente não avisa o dono nem o grupo | Destino fora de `destinosDosAgentes` (o usuário libera no chat dele ou no painel, em Destinos de aviso); `motor` diferente de `claude`. |
 | Agente não usa a tool liberada | Falta liberar a ferramenta no servidor (só o usuário libera, no painel, em "Ferramentas"), ou ela mudou na origem e voltou a ficar bloqueada; `motor` diferente de `claude`; nome diferente do que está no agente; servidor MCP do tipo `sse` ou conector do claude.ai, que não são suportados. |
-| Áudio chega como `[audio]` | `audio.transcricaoLigada` falso. |
+| Áudio chega como `[audio]` | `audio.transcricaoLigada` falso; áudio de grupo fora de `audio.gruposTranscritos` (o usuário adiciona no painel, em Ajustes > Áudios recebidos; só vale para áudios novos); áudio mais longo que `audio.segundosMaximos`, ou recebido há mais de 10 minutos. Se nada disso explica, o erro está em `servidor.log`. |
 | `whatsapp_status` com `outraSessaoAtiva` verdadeiro | Uma sessão do Claude aberta antes de o plugin ser atualizado ainda tem o servidor antigo e está com a conexão. Peça ao usuário para fechá-la: o servidor atual assume em até 30 segundos. |
 | `whatsapp_status` com `parado` verdadeiro | O servidor não vai tentar sozinho: `causa` e `ultimoErro` dizem o que fazer. `revogada` pede QR novo; `tomada` se resolve no painel, em "Conexão"; `recusada` pede ver no celular se há aviso de bloqueio, nunca insistir. |
 | Mudei e nada aconteceu | `origemDosAjustes` do ajuste: `alterado` quer dizer que a última mudança foi no painel, no chat ou por comando, e é ela que vale. Campo do plugin: só chega ao servidor quando uma sessão nova do Claude começa. Docker: a variável não está no `compose.yaml`. Valor inválido: foi ignorado (o nome da variável está em `servidor.log`). MCPs dos agentes: só na subida. |

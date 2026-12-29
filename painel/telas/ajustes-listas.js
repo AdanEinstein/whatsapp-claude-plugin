@@ -1,9 +1,9 @@
-// As listas da tela de Ajustes: destinatários permitidos, destinos de aviso e aparelhos com acesso.
+// As listas da tela de Ajustes: destinatários permitidos, destinos de aviso, grupos transcritos e aparelhos com acesso.
 import { api, ErroDaApi } from '../api.js'
 import { botao, campo, el, esqueleto, falha, fraseDoErro, lista, recado, trocar, vazio } from '../componentes.js'
 import { plural, quando } from '../lib.js'
 import { estaAqui, fila, gravarLista, lugarDaPergunta } from './ajustes-campos.js'
-import { descreverGrupo, lerNumero, mesmoNumero, nomeDoAparelho, nomeDoNumero, numeroDoContato } from './ajustes-lib.js'
+import { descreverGrupo, EFEITO, lerNumero, mesmoNumero, nomeDoAparelho, nomeDoNumero, numeroDoContato } from './ajustes-lib.js'
 
 const ESPERA_MS = 250 // entre a última tecla e a busca
 
@@ -446,6 +446,89 @@ export function destinos(ajuste, { conta, aoSalvar }) {
     },
     fechar: () => (fechada = true),
   }
+}
+
+/** Os grupos cujos áudios viram texto. Não é trava: põe e tira sem perguntar. */
+export function gruposDeAudio(ajuste, { aoSalvar }) {
+  let atual = ajuste
+  let fechada = false
+  let nomeando = false
+  let mostrados // o que está na tela, para não redesenhar o igual
+  const nomes = new Map()
+  const corpo = el('div')
+  const lugar = lugarDaPergunta() // `gravarLista` pede um; aqui o servidor nunca pergunta
+  const resposta = recado()
+  const tem = (jid) => atual.valor.includes(jid)
+
+  async function mudar(faz, frase) {
+    resposta.limpar()
+    try {
+      const ajustes = await gravarLista('audioGroups', faz, lugar)
+      if (!ajustes) return false
+      receber(ajustes.find((a) => a.chave === 'audioGroups'))
+      aoSalvar(ajustes)
+      resposta.certo(frase)
+      return true
+    } catch (e) {
+      resposta.erro(e)
+      return false
+    }
+  }
+
+  const grupo = procura({
+    rotulo: 'Transcrever os áudios de um grupo',
+    aoComecar: () => resposta.limpar(),
+    ajuda: 'Só um grupo de que você participa.',
+    acao: 'Procurar',
+    async buscar(texto) {
+      if (texto.length === 1) return { erro: 'Escreva pelo menos duas letras do nome do grupo.' }
+      const grupos = await api(texto ? `/api/grupos?busca=${encodeURIComponent(texto)}` : '/api/grupos?sugestoes=1')
+      if (!grupos.length) return texto ? [el('p', { className: 'nota' }, `Nenhum grupo seu tem “${texto}” no nome.`)] : []
+      return [
+        !texto && el('p', { className: 'nota' }, 'Os seus grupos, por ordem de nome. Escreva para procurar.'),
+        lista(...grupos.map((g) => item(g.nome, `${descreverGrupo(g)}${tem(g.jid) ? '. Já está na lista' : ''}.`, tem(g.jid) ? undefined : botao('Adicionar', async () => {
+          const terminar = grupo.marcar()
+          nomes.set(g.jid, g.nome)
+          if (await mudar((tinha) => [...tinha.filter((v) => v !== g.jid), g.jid], `Salvo. Os próximos áudios de “${g.nome}” viram texto.`)) terminar()
+        }), `${g.nome}, ${descreverGrupo(g)}`))),
+        grupos.length >= 8 && el('p', { className: 'nota' }, 'Só os 8 primeiros aparecem. Se o seu não está aqui, escreva o nome completo.'),
+      ].filter(Boolean)
+    },
+  })
+
+  const tirar = async (jid, nome) => {
+    // O resultado aberto na busca ainda diria que ele está na lista.
+    if (await mudar((tinha) => tinha.filter((v) => v !== jid), `Salvo. Os áudios de “${nome}” não viram mais texto.`)) grupo.marcar()()
+  }
+  function desenhar() {
+    const linhas = atual.valor.map((jid) => ({ jid, nome: nomes.get(jid) ?? 'Grupo sem nome conhecido', final: `Final ${jid.split('@')[0].slice(-4)}` }))
+    const agora = JSON.stringify(linhas)
+    if (agora === mostrados) return
+    mostrados = agora
+    trocar(
+      corpo,
+      el('h2', {}, linhas.length ? plural(linhas.length, 'grupo transcrito', 'grupos transcritos') : 'Nenhum grupo transcrito'),
+      el('p', { className: 'nota' }, EFEITO.audioGroups),
+      // O final do identificador distingue dois grupos de mesmo nome.
+      linhas.length > 0 && lista(...linhas.map(({ jid, nome, final }) => item(nome, final, botao('Tirar', () => tirar(jid, nome), { discreto: true }), `${nome}, ${final}`))),
+    )
+  }
+  async function nomear() {
+    if (nomeando) return
+    nomeando = true
+    // Sem conexão os nomes não vêm: a lista fica com o final do identificador, e a próxima visita tenta de novo.
+    const vieram = await api('/api/grupos/transcritos').catch(() => [])
+    nomeando = false
+    for (const { jid, nome } of vieram) if (nome) nomes.set(jid, nome)
+    if (!fechada) desenhar()
+  }
+  function receber(novo) {
+    atual = novo
+    desenhar()
+    if (atual.valor.some((jid) => !nomes.has(jid))) void nomear()
+  }
+  receber(ajuste)
+  return { no: el('div', { className: 'grupo' }, el('div', {}, corpo, resposta.no), grupo.no), receber, fechar: () => (fechada = true) }
 }
 
 /** Os aparelhos que entraram no painel. */

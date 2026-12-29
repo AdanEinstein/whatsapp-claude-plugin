@@ -116,7 +116,7 @@ export function buildServer(): McpServer {
             arquivoDeMcpsDosAgentes: config.agentMcpConfig || null,
           },
           temposDeRespostaUltimos7Dias: store.activityTimes(Date.now() / 1000 - 7 * 86_400),
-          audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds },
+          audio: { transcricaoLigada: !!config.whisperModel, idioma: config.whisperLang, segundosMaximos: config.audioMaxSeconds, gruposTranscritos: config.audioGroups },
           voz: {
             ligada: voiceOn(),
             servidor: voiceOn() ? shownTtsUrl() : null,

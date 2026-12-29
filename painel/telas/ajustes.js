@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { el, esqueleto, falha, icone, linha, lista, trocar } from '../componentes.js'
 import { desenharAjuste, fila, lerAjustes } from './ajustes-campos.js'
 import { ajustesDe, GRUPOS, NA_SUBIDA, resumoDe, resumoDoAssistente, SECOES } from './ajustes-lib.js'
-import { aparelhos, destinatarios, destinos } from './ajustes-listas.js'
+import { aparelhos, destinatarios, destinos, gruposDeAudio } from './ajustes-listas.js'
 
 const OUTRAS = {
   avisos: ['Avisos e lembranças', 'O que os agentes devem saber por um tempo.'],
@@ -147,6 +147,7 @@ function grupo(id, corpo, { estado, sair }) {
       for (const a of meus) {
         if (a.chave === 'allowlist') pecas.set(a.chave, destinatarios(a, { aoSalvar }))
         else if (a.chave === 'agentTargets') pecas.set(a.chave, destinos(a, { conta: estado.conexao.conta, aoSalvar }))
+        else if (a.chave === 'audioGroups') pecas.set(a.chave, gruposDeAudio(a, { aoSalvar }))
         else pecas.set(a.chave, desenharAjuste(a, { aoSalvar: id === 'assistente' ? depoisDaPalavra : aoSalvar }))
       }
       if (id === 'acesso') pecas.set('aparelhos', aparelhos({ fuso: estado.fuso, sair }))

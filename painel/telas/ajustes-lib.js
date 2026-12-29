@@ -36,8 +36,9 @@ export const GRUPOS = {
   audio: {
     titulo: 'Áudios recebidos',
     texto: 'A transcrição dos áudios que chegam.',
-    chaves: ['whisperModel', 'whisperLang', 'audioMaxSeconds'],
-    resumo: ({ whisperModel, audioMaxSeconds }) => (whisperModel.definido ? `Transcritos até ${numero(audioMaxSeconds.valor)} segundos.` : 'Não são transcritos: falta o modelo.'),
+    chaves: ['whisperModel', 'whisperLang', 'audioMaxSeconds', 'audioGroups'],
+    resumo: ({ whisperModel, audioMaxSeconds, audioGroups: { valor: grupos } }) =>
+      whisperModel.definido ? `Transcritos até ${numero(audioMaxSeconds.valor)} segundos${grupos.length ? `, também em ${plural(grupos.length, 'grupo', 'grupos')}` : ', só de conversa individual'}.` : 'Não são transcritos: falta o modelo.',
   },
   guarda: {
     titulo: 'O que fica guardado',
@@ -105,6 +106,7 @@ export const EFEITO = {
   whisperModel: 'Sem ele, os áudios que chegam não viram texto.',
   whisperLang: 'O código do idioma falado nos áudios, como pt, en ou es.',
   audioMaxSeconds: 'Áudio mais longo que isso não é transcrito.',
+  audioGroups: 'Os áudios novos dos grupos escolhidos viram texto, inclusive os que você manda. É um por vez: um grupo movimentado atrasa a transcrição dos outros áudios. Os agentes continuam sem responder em grupo.',
   retentionDays: 'Mensagens mais antigas são apagadas deste servidor uma vez por dia. No seu celular, nada muda.',
   maxImages: 'O máximo de imagens que os agentes podem ter para enviar.',
   painelUrl: 'O endereço da sua VPN ou do seu túnel, começando por https e só com o nome, como maquina.rede.ts.net. Vazio, o painel só abre na máquina do servidor.',

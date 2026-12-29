@@ -38,7 +38,8 @@ export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
     inner.videoMessage?.caption ??
     inner.documentMessage?.caption
   if (text) return text
-  const kind = Object.keys(inner).find((k) => k.endsWith('Message') && k !== 'protocolMessage')
+  // Em grupo, a chave de criptografia do remetente vem junto da mensagem, e antes dela: não é o conteúdo.
+  const kind = Object.keys(inner).find((k) => k.endsWith('Message') && k !== 'protocolMessage' && !/senderKeyDistributionMessage$/i.test(k))
   return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
 }
 

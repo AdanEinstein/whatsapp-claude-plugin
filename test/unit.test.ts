@@ -53,6 +53,14 @@ test('messageText extrai texto, rotula mídia e ignora mensagens de protocolo', 
   assert.equal(messageText({ message: null }), undefined)
 })
 
+test('messageText: a chave de criptografia que vem junto em grupo não esconde a mensagem', () => {
+  for (const chave of ['senderKeyDistributionMessage', 'fastRatchetKeySenderKeyDistributionMessage']) {
+    assert.equal(messageText({ message: { [chave]: {}, audioMessage: {} } }), '[audio]')
+    assert.equal(messageText({ message: { [chave]: {}, conversation: 'oi' } }), 'oi')
+    assert.equal(messageText({ message: { [chave]: {} } }), undefined, 'só a chave não é mensagem')
+  }
+})
+
 test('store: só mensagens ao vivo contam como não lidas; duplicadas e status são ignorados', () => {
   const s = openStore(':memory:')
   s.save(msg('1', 10, 'antiga'), false) // histórico
@@ -886,13 +894,14 @@ test('config: as tools do Claude criam, listam e apagam agentes no store', async
 })
 
 // Transcrição com download e whisper falsos.
-function audioHarness(transcribe: (b: Buffer) => Promise<string> = async (b) => `ouvi ${b.toString()}`) {
+function audioHarness(transcribe: (b: Buffer) => Promise<string> = async (b) => `ouvi ${b.toString()}`, groups: string[] = []) {
   const now = 1_800_000_000_000
   let downloads = 0
   const withTranscript = makeAudioTranscriber({
     download: async () => (downloads++, Buffer.from('ogg')),
     transcribe,
     maxSeconds: 120,
+    groups,
     now: () => now,
   })
   const audio = (over: { chat?: string; seconds?: number; ageMs?: number; wrap?: boolean } = {}) => {
@@ -927,6 +936,17 @@ test('áudio: grupo, antigo, longo demais e mensagem de texto voltam intocados, 
   ])
     assert.equal(await h.withTranscript(m), m)
   assert.equal(h.downloads(), 0)
+})
+
+test('áudio: de grupo, só o do grupo escolhido vira texto, na hora em que ele entra na lista, com os mesmos limites', async () => {
+  const groups: string[] = []
+  const h = audioHarness(undefined, groups)
+  const chat = '123@g.us'
+  assert.equal(messageText(await h.withTranscript(h.audio({ chat }))), '[audio]')
+  groups.push(chat)
+  assert.equal(messageText(await h.withTranscript(h.audio({ chat }))), 'ouvi ogg')
+  for (const m of [h.audio({ chat: '456@g.us' }), h.audio({ chat, ageMs: 11 * 60_000 }), h.audio({ chat, seconds: 121 })]) assert.equal(await h.withTranscript(m), m)
+  assert.equal(h.downloads(), 1)
 })
 
 test('áudio: falha ou silêncio deixam a mensagem como [audio]', async () => {
@@ -4290,7 +4310,7 @@ test('painel dados: toda rota nova exige sessão, e a que grava exige x-painel e
   const { cookie, origin } = own
   const routes = [
     'GET /api/ajustes', 'PATCH /api/ajustes', 'GET /api/assistente', 'PUT /api/assistente', 'GET /api/agentes', 'POST /api/agentes', 'PATCH /api/agentes/a', 'DELETE /api/agentes/a', 'GET /api/avisos', 'PUT /api/avisos',
-    'GET /api/pausas', 'PUT /api/pausas', 'GET /api/contatos', 'GET /api/grupos', 'GET /api/destinos', 'POST /api/destinos', 'DELETE /api/destinos/a', 'GET /api/imagens',
+    'GET /api/pausas', 'PUT /api/pausas', 'GET /api/contatos', 'GET /api/grupos', 'GET /api/grupos/transcritos', 'GET /api/destinos', 'POST /api/destinos', 'DELETE /api/destinos/a', 'GET /api/imagens',
     'GET /api/imagens/a/arquivo', 'POST /api/imagens', 'DELETE /api/imagens/a',
   ]
   for (const route of routes) {
@@ -4626,6 +4646,24 @@ test('painel dados: contatos e grupos vão como dado; sem conexão, os grupos di
   const [status, { erro }] = await api('GET', '/api/grupos?busca=avisos')
   assert.equal(status, 503)
   assert.ok(!erro.includes('interno'))
+})
+
+test('painel dados: grupos com áudio transcrito entram sem confirmação, valem na hora e só aceitam identificador de grupo', async (t) => {
+  const { api, wire, ajuste } = await openData(t)
+  const outro = '5511900000001-1500000000@g.us'
+  assert.deepEqual(await api('GET', '/api/grupos/transcritos'), [200, []])
+  assert.equal((await api('PATCH', '/api/ajustes', { audioGroups: [FAMILIA.jid, outro, outro] }))[0], 200, 'não é trava: sem 409')
+  assert.deepEqual(config.audioGroups, [FAMILIA.jid, outro])
+  assert.deepEqual(await api('GET', '/api/grupos/transcritos'), [200, [{ jid: FAMILIA.jid, nome: FAMILIA.nome }, { jid: outro, nome: null }]])
+  for (const ruim of ['Família', '5511900000001', '5511900000001@s.whatsapp.net', 'x@g.us']) {
+    const [status, { erro }] = await api('PATCH', '/api/ajustes', { audioGroups: [ruim] })
+    assert.deepEqual([status, /@g\.us/.test(erro)], [400, true], ruim)
+  }
+  assert.deepEqual((await ajuste('audioGroups')).valor, [FAMILIA.jid, outro], 'o recusado não muda nada')
+  wire.online = false
+  assert.deepEqual(await api('GET', '/api/grupos/transcritos'), [200, [{ jid: FAMILIA.jid, nome: null }, { jid: outro, nome: null }]], 'sem conexão, sem nome')
+  assert.equal((await api('PATCH', '/api/ajustes', { audioGroups: [] }))[0], 200)
+  assert.deepEqual(config.audioGroups, [])
 })
 
 test('painel dados: destino só é liberado se a mensagem de teste sair, e pode ser revogado', async (t) => {
