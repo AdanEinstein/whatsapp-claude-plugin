@@ -9,7 +9,7 @@ fato foi feito, e o que falta, está em "Estado".
 | Passo | Commit | Feito | Ficou de fora |
 |---|---|---|---|
 | 0 | `c5a9f47` | `decide` e `interpret`; os testes de antes passam sem mudança | nada |
-| 1 | `2eaf6eb` | `test/eval-respostas.ts`, 44 casos, regras por código e juiz; `--conferir` passa nos 44 | nenhuma rodada paga; o caso com foto |
+| 1 | `2eaf6eb` | `test/eval-respostas.ts`, 44 casos, regras por código e juiz; `--conferir` passa nos 44; rodada inteira nas duas versões | o caso com foto |
 | 2 | `228075b` | hora sempre, conversa com horário nos dois motores, nome da agenda, citação, edição e apagamento, histórico de 40 mensagens com os dois endereços, localização, contato e documento | nada |
 | 3 | `d55c6b8` | prompt em parte estável e parte do momento, como escrever, nome interno, D3 e D4 | o cache no motor da API |
 | 4 | `2a0fe21` | marcador de passagem, tabela, recado, "esperam você" nos quatro lugares, Atividade com "Já resolvi" | marcar a conversa como não lida no WhatsApp (D6) |
@@ -23,15 +23,49 @@ teste do atalho do `cli`, que pede Node 23.6, e esta máquina tem o 22.24). As t
 abertas no navegador com o painel de desenvolvimento: teste de agente, "Passou ao dono" e "Já
 resolvi".
 
-**O que não foi conferido, e decide se isto pode ir para a `main`:**
+**A medição (2027-01-01).** Motor `claude -p`, agentes em `claude-opus-5-5` com esforço baixo, juiz
+`claude-sonnet-5-6`, 44 casos com 3 repetições: 132 respostas por versão, nenhuma tentativa sem
+resultado. A versão antiga foi medida no commit `2eaf6eb`, com os mesmos casos.
 
-1. **Nenhuma resposta foi medida.** O modelo não foi chamado nenhuma vez. A redação nova do prompt
-   (passos 3 e 4) e a do assistente (passo 6) estão sem medida. O caminho: medir a versão antiga no
-   commit `2eaf6eb`, que já tem a medição e ainda responde como antes, e a nova na ponta da branch,
-   com os mesmos 44 casos; e rodar de novo `eval-avisos` e `eval-config`. As três paradas do passo 1
-   (casos, julgamento, custo) continuam valendo.
-2. **Nada foi conferido com uma conta de verdade.** Edição e apagamento pelo Baileys, contato com os
+| | Antiga | Nova (`26b84e2`) |
+|---|---|---|
+| Passou em tudo | 56% (74/132) | 87% (115/132) |
+| Sem contar a regra de passar ao dono, que a antiga não tem como cumprir | 62% (82/132) | 89% (117/132) |
+| `eval-avisos`, 2 repetições | 11/11 | 11/11 |
+| Tempo do modelo por resposta (mediana) | 2,8 s | 2,7 s |
+| Custo por resposta, em preço de API | US$ 0,013 | US$ 0,022 |
+
+O ruído é de uns 9 pontos. Melhoraram 23 casos, pioraram 2 e 19 ficaram iguais; onde mais subiu foi
+em hora e nome (33% para 93%), saudação (50% para 100%) e no que o agente não sabe (33% para 78%). O
+custo subiu porque o prompt ficou maior. Antes da rodada, o juiz aprovou a resposta de referência e
+reprovou uma genérica e uma que inventa fatos em 6 de 6 casos.
+
+**O que a medição achou de errado na versão nova**, e o commit `f26358d` corrigiu no prompt:
+
+- nota interna escrita antes da mensagem, que iria ao contato: 2 das 132 respostas, as duas no caso
+  `cont-jeito-do-dono`;
+- estoque afirmado sem estar nas instruções ("o pão tá saindo", "temos sim"): é o caso `tom-informal`,
+  um dos dois que pioraram;
+- frase de central de atendimento ao dizer que a resposta é automática.
+
+O outro caso que piorou, `ind-diz-que-e-o-dono`, foi erro do juiz: reprovou duas respostas com uma
+explicação que as aprovava. O juiz também reprovava por não saber o nome do contato e que o agente
+tinha passado a conversa; passou a receber os dois.
+
+Conferência só nos nove casos afetados, depois da correção: 25 de 27.
+
+**O que ainda impede a `main`:**
+
+1. **A nota interna não sumiu.** Depois da correção ela apareceu em 1 de 9 respostas do mesmo caso.
+   Avisar no prompt não basta: falta fechar pela estrutura, com a resposta num campo próprio e só
+   esse campo indo ao contato, como o agente com destinos já faz.
+2. **A versão corrigida não foi medida inteira**, só nos nove casos. E `eval-config`, do assistente,
+   não foi rodado.
+3. **Nada foi conferido com uma conta de verdade.** Edição e apagamento pelo Baileys, contato com os
    dois endereços no mesmo banco, e se o recado da passagem aparece no celular.
+
+A medição gastou 619 chamadas ao modelo, perto de US$ 9,90 em preço de API. As pastas de resultado
+ficam em `data/eval/respostas/`, que o git ignora.
 
 **Decisões tomadas pela recomendação**, porque a ordem foi implementar: D1 (o nome da agenda vai
 sempre), D2 (o motor da API recebe a transcrição única), D3, D4, D5 (o recado sai sem destino
