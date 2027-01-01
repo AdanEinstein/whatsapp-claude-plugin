@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 import { claudeReply, systemPrompt, type AgentReply } from '../src/agent.ts'
 import { cliReply } from '../src/claude-cli.ts'
 import { config } from '../src/config.ts'
-import { agora, avisosFor, avisosText, type Aviso } from '../src/config-chat.ts'
+import { avisosFor, avisosText, type Aviso } from '../src/config-chat.ts'
 import type { Agent, StoredMessage } from '../src/store.ts'
 
 const { values } = parseArgs({ options: { motor: { type: 'string' }, repetir: { type: 'string', default: '1' } } })
@@ -61,10 +61,10 @@ const cenarios: Cenario[] = [
 
 async function perguntar(c: Cenario): Promise<Saida> {
   const agente = c.agente ?? LOJA
-  const system = systemPrompt(agente, [], avisosText([c.aviso]), agora(AGORA))
+  const system = systemPrompt(agente, { notes: avisosText([c.aviso]), at: AGORA })
   const historia: StoredMessage[] = [{ id: '1', deMim: 0, remetente: CLIENTE, nome: null, ts: AGORA / 1000, texto: c.pergunta }]
   const raw: string | AgentReply | undefined =
-    motor === 'claude' ? await cliReply(system, historia, agente, [DONO]) : await claudeReply(system, historia, agente)
+    motor === 'claude' ? await cliReply(system, historia, agente, [DONO], undefined, AGORA) : await claudeReply(system, historia, agente, AGORA)
   if (raw === undefined) throw new Error('sem resposta do motor')
   return typeof raw === 'string' ? { texto: raw, enviar: [] } : { texto: raw.texto, enviar: raw.enviar ?? [] }
 }
@@ -98,7 +98,7 @@ for (const c of cenarios) {
 
 // 6: sem modelo. O item é de outro contato, então o servidor nem o põe no prompt.
 const outro = aviso(REUNIAO, '2026-12-20T15:00', ['5511944440000'])
-const prompt = systemPrompt(LOJA, [], avisosText(avisosFor([outro], LOJA.nome, [CLIENTE])), agora(AGORA))
+const prompt = systemPrompt(LOJA, { notes: avisosText(avisosFor([outro], LOJA.nome, [CLIENTE])), at: AGORA })
 const fora = !prompt.includes('reunião')
 passou += +fora
 total++

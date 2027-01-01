@@ -625,6 +625,12 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
   foto. Grupos ficam de fora.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio, ajustável).
+- O que o agente lê: as últimas 40 mensagens da conversa (até 8000 caracteres), com o dia e o horário
+  de cada uma, juntando os dois endereços do contato (número e `@lid`); o dia e a hora de agora; e o
+  nome que você deu ao contato na agenda, nunca o apelido que ele mesmo escolheu. Ele é orientado a
+  usar no máximo o primeiro nome. Resposta a uma mensagem específica chega com o trecho citado.
+- Mensagem que o contato edita ou apaga antes da resposta é respondida já corrigida, ou não é
+  respondida. Editada depois de respondida, não gera resposta nova.
 - Nem toda mensagem pede resposta: se as instruções disserem em que situação ficar calado, o agente
   não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
 - Reações: o agente reage com emoji só nas conversas em que você mesmo já reagiu pelo menos duas
@@ -1204,8 +1210,9 @@ acesso". No WhatsApp, remova o aparelho perdido de "Dispositivos conectados".
   no pareamento). Contato novo ou renomeado chega sozinho depois. Se a busca por nome não achar
   alguém que está na sua agenda, veja o log do servidor; parear de novo também traz tudo.
 - `destinos`, `ferramentas` e `entregas` só valem no motor `claude -p`. O atendente não responde dentro de grupos.
-- Uma conta por instância; texto, áudio transcrito e, no modo autônomo, foto (outras mídias
-  aparecem como `[tipo]`).
+- Uma conta por instância; texto, áudio transcrito e, no modo autônomo, foto. Localização chega com
+  o nome e o endereço; documento e cartão de contato, só com o nome; as outras mídias aparecem como
+  `[tipo]`, e o agente não responde a uma mídia que não consegue ler.
 
 ## Desenvolvimento
 
@@ -1249,6 +1256,7 @@ src/
   agent.ts        modo autônomo: decisão de responder, chamada ao LLM, pausas e limites; envio a pedido do dono
   config-chat.ts  chat de configuração no WhatsApp; regras de agentes, avisos e destinos que o painel também usa
   claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
+  conversa.ts     como a conversa é mostrada ao modelo: dia, horário e quem falou, igual nos dois motores
   llm.ts          cliente da Claude API
   bridge.ts       ponte MCP: ferramentas dos agentes, com liberação em dois níveis
   catalog.ts      catálogo de imagens

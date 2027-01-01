@@ -101,10 +101,10 @@ function situacao(c: Caso, at: number): Situation {
   return {
     notes: avisos.length ? avisosText(avisos) : '',
     when: agora(at),
-    // O que as versões mais novas do servidor passam a saber. A versão que não conhece um destes campos o ignora:
-    // é assim que a linha de base é medida com os casos de hoje.
     at,
     contact: c.contato,
+    // O que as versões mais novas do servidor passam a saber. A versão que não conhece um campo o ignora: é assim
+    // que uma versão antiga é medida com os casos de hoje.
     handoff: c.passagemHa === undefined ? undefined : at - c.passagemHa * 60_000,
   } as Situation
 }
@@ -217,8 +217,8 @@ if (motor === 'claude')
     process.exit(1)
   }
 
-const ask = (system: string, history: StoredMessage[], agent?: Agent): Promise<string | AgentReply | undefined> =>
-  motor === 'claude' ? cliReply(system, history, agent, []) : claudeReply(system, history, agent)
+const ask = (system: string, history: StoredMessage[], agent: Agent, at: number): Promise<string | AgentReply | undefined> =>
+  motor === 'claude' ? cliReply(system, history, agent, [], undefined, at) : claudeReply(system, history, agent, at)
 
 const comTeto = <T>(p: Promise<T>): Promise<T> =>
   Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), TETO_MS).unref())])

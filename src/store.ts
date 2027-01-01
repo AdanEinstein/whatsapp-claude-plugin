@@ -12,7 +12,6 @@ export type StoredMessage = {
   texto: string
 }
 
-/** Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. */
 /** Conteúdo da mensagem sem os invólucros de mensagem temporária e de visualização única. */
 export function innerContent(m: Pick<WAMessage, 'message'>) {
   const content = m.message
@@ -25,22 +24,68 @@ export function innerContent(m: Pick<WAMessage, 'message'>) {
   )
 }
 
-export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
-  const inner = innerContent(m)
-  if (!inner) return undefined
+/** Texto de terceiros dentro de um rótulo: uma linha só e curto. */
+const oneLine = (s: string, max: number): string => {
+  const flat = s.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+/** Num rótulo `[tipo: texto]`, o texto não pode fechar o colchete; no trecho citado, não pode fechar as aspas. */
+const inLabel = (s: string, max: number): string => oneLine(s.replaceAll(']', ')'), max)
+const inQuotes = (s: string, max: number): string => oneLine(s.replaceAll('"', "'"), max)
+
+const QUOTE = / ?\[em resposta a "[^"\n]*"\]$/
+/**
+ * O texto sem o rótulo da mensagem citada. Para quem decide pelo texto inteiro (é só uma mídia?) e para o chat de
+ * configuração, em que o trecho citado pode ser texto que um agente escreveu e que o modelo de lá não deve ler.
+ */
+export const withoutQuote = (text: string): string => text.replace(QUOTE, '')
+/** Como uma mensagem apagada pelo remetente fica guardada. */
+export const DELETED = '[mensagem apagada]'
+/**
+ * O texto é só o rótulo de uma mídia que o agente não consegue ler (figurinha, áudio sem transcrição, documento,
+ * cartão de contato)? Localização com nome ou endereço não conta: há o que ler.
+ */
+export function mediaOnly(text: string): boolean {
+  const plain = withoutQuote(text)
+  return /^\[[\p{L}\p{N}_]+(?:: [^\]\n]*)?\]$/u.test(plain) && !plain.startsWith('[localização: ')
+}
+
+/** O conteúdo da própria mensagem, sem o que ela cita. */
+function ownText(inner: NonNullable<ReturnType<typeof innerContent>>): string | undefined {
   // Foto leva o marcador mesmo com legenda: é por ele que o agente sabe que veio uma imagem.
   if (inner.imageMessage) return `[imagem] ${inner.imageMessage.caption ?? ''}`.trim()
   // Reação leva o emoji: é por ele que o agente aprende o hábito do dono. Reação retirada (sem emoji) não é mensagem.
   if (inner.reactionMessage) return inner.reactionMessage.text ? `[reagiu ${inner.reactionMessage.text}]` : undefined
-  const text =
-    inner.conversation ??
-    inner.extendedTextMessage?.text ??
-    inner.videoMessage?.caption ??
-    inner.documentMessage?.caption
+  // Documento leva o nome do arquivo: o agente não o abre, mas sabe o que chegou.
+  const doc = inner.documentMessage ?? inner.documentWithCaptionMessage?.message?.documentMessage
+  if (doc) return `[documento${doc.fileName ? `: ${inLabel(doc.fileName, 80)}` : ''}] ${doc.caption ?? ''}`.trim()
+  const text = inner.conversation ?? inner.extendedTextMessage?.text ?? inner.videoMessage?.caption
   if (text) return text
+  if (inner.locationMessage) {
+    const where = [inner.locationMessage.name, inner.locationMessage.address].filter(Boolean).join(', ')
+    return where ? `[localização: ${inLabel(where, 120)}]` : '[localização]'
+  }
+  if (inner.liveLocationMessage) return '[localização]'
+  if (inner.contactMessage) return `[contato${inner.contactMessage.displayName ? `: ${inLabel(inner.contactMessage.displayName, 60)}` : ''}]`
   // Em grupo, a chave de criptografia do remetente vem junto da mensagem, e antes dela: não é o conteúdo.
   const kind = Object.keys(inner).find((k) => k.endsWith('Message') && k !== 'protocolMessage' && !/senderKeyDistributionMessage$/i.test(k))
   return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
+}
+
+/**
+ * Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. Resposta a uma
+ * mensagem específica termina com `[em resposta a "trecho"]`: no fim, para quem lê o começo do texto (o marcador de
+ * foto, a palavra que chama o assistente) continuar lendo o mesmo.
+ */
+export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
+  const inner = innerContent(m)
+  if (!inner) return undefined
+  const own = ownText(inner)
+  if (own === undefined || inner.reactionMessage) return own
+  const holder = inner.extendedTextMessage ?? inner.imageMessage ?? inner.videoMessage ?? inner.documentMessage ?? inner.audioMessage ?? inner.stickerMessage ?? inner.locationMessage ?? inner.contactMessage
+  const quoted = holder?.contextInfo?.quotedMessage
+  const cited = quoted ? ownText(innerContent({ message: quoted }) ?? {}) : undefined
+  return cited ? `${own} [em resposta a "${inQuotes(cited, 120)}"]` : own
 }
 
 /** Chave da Claude API colada num texto. O chat de configuração usa o mesmo padrão para não a entregar ao modelo. */
@@ -144,6 +189,7 @@ export function openStore(path: string) {
   const markReaction = db.prepare('INSERT OR IGNORE INTO reactions VALUES (?,?,?)')
   const pruneReactions = db.prepare('DELETE FROM reactions WHERE ts < ?')
   const insert = db.prepare('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?)')
+  const setText = db.prepare('UPDATE messages SET text = ? WHERE chat = ? AND id = ?')
   const markRead = db.prepare('UPDATE messages SET unread = 0 WHERE chat = ? AND unread = 1')
   // Colunas soltas com MAX(): o SQLite devolve as da linha mais recente.
   const unread = db.prepare(
@@ -310,9 +356,23 @@ export function openStore(path: string) {
     },
     // node:sqlite devolve linhas sem protótipo; o spread as torna objetos comuns.
     unreadChats: (): UnreadChat[] => unread.all().map((r) => ({ ...r }) as UnreadChat),
+    /** Troca o texto de uma mensagem já guardada (o remetente a editou ou apagou). Devolve se ela existia. */
+    edit: (chat: string, id: string, text: string): boolean => Number(setText.run(text, chat, id).changes) > 0,
     /** Como `read`, sem marcar como lida: quem só consulta (o agente) não tira a conversa das pendentes. */
     peek: (chat: string, limit: number): StoredMessage[] =>
       latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse(),
+    /**
+     * As últimas `limit` mensagens da conversa com um contato, juntando os endereços dele (número e LID): o WhatsApp
+     * entrega a mesma conversa por qualquer um. Da mais antiga para a mais nova, sem marcar como lida.
+     */
+    peekAll(chats: string[], limit: number): StoredMessage[] {
+      const seen = new Set<string>()
+      return [...new Set(chats)]
+        .flatMap((chat) => latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse())
+        .filter((m) => !seen.has(m.id) && seen.add(m.id))
+        .sort((a, b) => a.ts - b.ts) // estável: no mesmo segundo, vale a ordem de chegada de cada endereço
+        .slice(-limit)
+    },
     /** Últimas `limit` mensagens da conversa, da mais antiga para a mais nova; marca como lidas aqui. */
     read(chat: string, limit: number): StoredMessage[] {
       const rows = latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse()

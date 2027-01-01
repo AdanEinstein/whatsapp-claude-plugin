@@ -80,7 +80,9 @@ export function makeAudioTranscriber(d: AudioDeps) {
       if (!text) return m
       if (audioIds.size > 1000) audioIds.clear()
       if (m.key.id) audioIds.add(m.key.id)
-      return { ...m, message: { conversation: text } }
+      // A mensagem que o áudio cita segue junto: é contexto da conversa, como em qualquer resposta.
+      const quoted = audio.contextInfo?.quotedMessage
+      return { ...m, message: quoted ? { extendedTextMessage: { text, contextInfo: { quotedMessage: quoted } } } : { conversation: text } }
     } catch (e) {
       logger.error(e) // sem whisper/ffmpeg, download falhou: a mensagem segue como `[audio]`
       return m

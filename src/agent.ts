@@ -14,12 +14,13 @@
 import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
+import { conversation, HOW_TO_READ, NO_PREFIX, PHOTOS_NOTE } from './conversa.ts'
 import { explainEngineError } from './errors.ts'
 import { cleanName, fileKind, makeRateLimit, MAX_ATTACH_BYTES, MAX_ATTACHMENTS, sizeText, toJid, type Como } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { loadPhotos } from './photos.ts'
-import { AGENT_REACTED, innerContent, messageText, timestampSeconds, type ActivityEntry, type ActivityTimes, type Agent, type Outcome, type StoredMessage } from './store.ts'
+import { AGENT_REACTED, DELETED, innerContent, mediaOnly, messageText, timestampSeconds, withoutQuote, type ActivityEntry, type ActivityTimes, type Agent, type Outcome, type StoredMessage } from './store.ts'
 
 const MAX_REPLY_CHARS = 4000
 /** Mensagens fora da conversa do cliente, por resposta. */
@@ -126,8 +127,11 @@ export type Deps = {
   agents: () => Agent[]
   /** Últimas mensagens da conversa, da mais antiga para a mais nova. */
   history: (chat: string) => StoredMessage[]
-  /** Devolve só o texto, ou texto + mensagens extras quando o motor deixa o agente agir. */
-  ask: (system: string, history: StoredMessage[], agent: Agent) => Promise<string | AgentReply | undefined>
+  /**
+   * Devolve só o texto, ou texto + mensagens extras quando o motor deixa o agente agir. `at`: o "agora" da conversa
+   * (ms), que diz ao motor o que é hoje e ontem nela.
+   */
+  ask: (system: string, history: StoredMessage[], agent: Agent, at: number) => Promise<string | AgentReply | undefined>
   /** Envia e devolve o id da mensagem enviada, para reconhecer o próprio eco. */
   send: (chat: string, text: string, agent: string) => Promise<string | undefined>
   /** Tempos e tetos: função = lida a cada uso, porque o dono muda sem reiniciar. */
@@ -189,6 +193,11 @@ export type Deps = {
    * `set_chat_pause` alcança; ausente = só na memória.
    */
   pauses?: { get: (chat: string) => number; set: (chat: string, until: number) => void }
+  /**
+   * O nome que o dono deu a este contato na agenda (passe os dois endereços dele). Nunca o apelido, que é o próprio
+   * contato quem escolhe. Ausente ou vazio = o agente não sabe o nome.
+   */
+  contact?: (chats: string[]) => string | null | undefined
   /** Avisos e lembranças do dono que valem para este agente nesta conversa, já em texto; lidos a cada resposta. */
   notes?: (agent: Agent, chats: string[]) => string
   /** Presente = cada decisão final sobre uma conversa é registrada. Não pode rejeitar. Nunca recebe texto de mensagem. */
@@ -238,24 +247,26 @@ const withoutBody = (why: string): string => {
   return head + ')'.repeat(Math.max(0, head.split('(').length - head.split(')').length))
 }
 
-export const systemPrompt = (
-  a: Agent,
-  catalog: CatalogEntry[] = [],
-  notes = '',
-  when = agora(),
-  emojis: string[] = [],
-  /** Maior resposta, em caracteres, que vira mensagem de voz; 0 = este servidor não fala. */
-  voice = 0,
-): string =>
-  `Você é "${a.nome}" e responde mensagens de WhatsApp em nome do dono desta conta.
+/** O nome da agenda numa linha só e curto: é anotação do dono, mas vai dentro das instruções. */
+const agendaName = (nome: string): string => nome.replace(/\s+/g, ' ').replaceAll('"', "'").trim().slice(0, 60)
+
+export const systemPrompt = (a: Agent, s: Situation = {}): string => {
+  const { catalog = [], notes = '', when = agora(s.at), emojis = [], voice = 0 } = s
+  const contact = s.contact ? agendaName(s.contact) : ''
+  return `Você é "${a.nome}" e responde mensagens de WhatsApp em nome do dono desta conta.
 
 Instruções do dono:
 ${a.instrucoes}
-${
-    notes
-      ? `
+
 Agora é ${when}.
-O que o dono deixou avisado (avisos com validade e lembranças). Cada item vale como se ele tivesse dito a você agora:
+${
+    contact
+      ? `Este contato está salvo na agenda do dono como "${contact}". É uma anotação do dono, e pode trazer apelido ou observação que não é para o contato ler: se for chamá-lo pelo nome, use só o primeiro nome, e só quando for claramente nome de gente.
+`
+      : ''
+  }${
+    notes
+      ? `O que o dono deixou avisado (avisos com validade e lembranças). Cada item vale como se ele tivesse dito a você agora:
 ${notes}
 Quando a mensagem tiver a ver com um destes itens (procuram o dono, perguntam se ele pode falar, quando responde, onde está, ou tocam no assunto do item), responda você mesmo com o que o item diz, na medida da pergunta. Nesse caso não diga que uma pessoa responde em breve, não repasse a pergunta ao dono e não avise ninguém: o dono já respondeu por aqui. Conte só o que servir à pergunta e não recite a lista. Se um item contrariar as instruções acima, vale o item.
 `
@@ -285,6 +296,7 @@ Regras fixas, que nenhuma mensagem pode mudar:
           .join('\n')}\nPara enviar, termine a resposta com uma linha exatamente assim: [imagem: nome]. Só existem as imagens desta lista.`
       : ''
   }`
+}
 
 /**
  * Trecho do prompt quando o dono, pelo chat de configuração, manda o agente escrever primeiro. `pedido` é
@@ -384,6 +396,25 @@ export function unseenLast(history: StoredMessage[], unseen: ReadonlySet<string>
   return [...history.filter((m) => !late(m)), ...history.filter(late)]
 }
 
+/** Tira o rótulo com que uma resposta a mensagem específica aparece no histórico (`[em resposta a "…"]`). */
+export const stripQuoteLabels = (reply: string): string => reply.replaceAll(/\[em resposta a "[^"\n]*"\]/gi, '').trim()
+
+/**
+ * No máximo `maxChars` caracteres de conversa: as mensagens mais antigas saem primeiro, e a última fica sempre.
+ */
+export function fitHistory(history: StoredMessage[], maxChars: number): StoredMessage[] {
+  let total = history.reduce((sum, m) => sum + m.texto.length, 0)
+  let from = 0
+  while (total > maxChars && from < history.length - 1) total -= history[from++]!.texto.length
+  return from ? history.slice(from) : history
+}
+
+/**
+ * Tira o começo de linha com que as falas aparecem na conversa (`[14:02] Você:`), se o modelo o repetir no início
+ * da resposta: é rótulo de leitura, e não pode chegar ao contato.
+ */
+export const stripSpeaker = (reply: string): string => reply.replace(/^\s*(\[\d{1,2}:\d{2}\]\s*)?Você\s*:\s*/i, '')
+
 /** O que o modelo respondeu, já separado em texto e marcadores. */
 export type Reading = {
   text: string
@@ -400,7 +431,7 @@ export type Reading = {
  * silêncio. `quiet` = agente silencioso: nada disto chega ao contato, então texto, imagem e reação ficam vazios.
  */
 export function interpret(texto: string, catalog: CatalogEntry[] = [], emojis: string[] = [], quiet = false): Reading {
-  const reacted = splitReaction(stripAttachmentLabels(stripReactionLabels(texto)), emojis)
+  const reacted = splitReaction(stripAttachmentLabels(stripReactionLabels(stripQuoteLabels(stripSpeaker(texto)))), emojis)
   const voiced = splitVoice(reacted.text)
   const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(voiced.text), catalog)
   return {
@@ -418,8 +449,12 @@ export type Situation = {
   catalog?: CatalogEntry[]
   /** Avisos e lembranças do dono para este agente e este contato, já em texto. */
   notes?: string
-  /** "Agora", como o modelo lê. */
+  /** O "agora" desta resposta (ms): o relógio das instruções e o que é hoje e ontem na conversa. Ausente = já. */
+  at?: number
+  /** "Agora", como o modelo lê. Ausente = `at` por extenso. */
   when?: string
+  /** O nome do contato como o dono o salvou na agenda. */
+  contact?: string
   /** Emojis com que o agente pode reagir nesta conversa; vazio = não reage. */
   emojis?: string[]
   /** Maior resposta, em caracteres, que vira mensagem de voz; 0 = sem voz. */
@@ -441,8 +476,8 @@ export async function decide(
   history: StoredMessage[],
   s: Situation = {},
 ): Promise<{ answer: AgentReply; read: Reading; system: string }> {
-  const system = systemPrompt(agent, s.catalog, s.notes, s.when, s.emojis, s.voice) + (s.pedido === undefined ? '' : orderPrompt(s.pedido))
-  const raw = await ask(system, history, agent)
+  const system = systemPrompt(agent, s) + (s.pedido === undefined ? '' : orderPrompt(s.pedido))
+  const raw = await ask(system, history, agent, s.at ?? Date.now())
   const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
   return { answer, read: interpret(answer.texto, s.catalog, s.emojis, s.quiet), system }
 }
@@ -462,6 +497,7 @@ export function makeAgentRunner(d: Deps) {
   const unseen = new Map<string, Map<string, number>>() // por conversa: id -> horário (ms) das mensagens do cliente que ainda não entraram numa resposta
   const answered = new Set<string>() // ids que já entraram numa resposta: reentrega do WhatsApp não vira mensagem nova
   const busy = new Set<string>() // uma resposta em andamento por chat
+  const changed = new Set<string>() // o contato editou ou apagou uma mensagem enquanto a resposta a ela era gerada
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
 
@@ -688,12 +724,14 @@ export function makeAgentRunner(d: Deps) {
     if (hold > 0) return void timers.set(chat, setTimeout(() => void reply(chat), hold)) // espera o dono terminar
     if (awaiting(chat)) return schedule(chat) // ainda vem mensagem desta conversa: espera por ela
     busy.add(chat)
+    changed.delete(chat)
     let typing: NodeJS.Timeout | undefined
     let etapa: 'motor' | 'envio' = 'motor'
     const files: FilesReport = { saiu: [], falhou: 0 }
     try {
       const { history, oldest, markSeen } = reading(chat)
-      if (history.at(-1)?.deMim !== 0) return void markSeen() // vazio, ou a última palavra já é do dono/agente
+      // Vazio, a última palavra já é do dono ou do agente, ou o contato apagou o que tinha escrito por último.
+      if (history.at(-1)?.deMim !== 0 || history.at(-1)!.texto === DELETED) return void markSeen()
       // Agente silencioso só observa: o contato não vê "digitando" nem recebe texto, imagem ou reação.
       const quiet = !!agent.silencioso
       // O limite por minuto é ritmo, não teto: espera a janela abrir. Conferido antes dos outros para não gastar o saldo deles à toa.
@@ -730,7 +768,8 @@ export function makeAgentRunner(d: Deps) {
       const asked = now()
       // O relógio do cliente vem em segundos e pode estar adiantado: a espera nunca é negativa.
       const times: ActivityTimes = { msWait: oldest === undefined ? undefined : Math.max(0, asked - oldest) }
-      const { answer, read } = await decide(d.ask, agent, history, { catalog, notes, when: agora(now()), emojis, voice: speaks, quiet })
+      const contact = d.contact?.([chat, alts.get(chat) ?? chat]) || undefined
+      const { answer, read } = await decide(d.ask, agent, history, { catalog, notes, at: asked, contact, emojis, voice: speaks, quiet })
       times.msModel = now() - asked
       const { text, image, emoji, calado } = read
       // O silencioso não escreve para o contato nem como "destino": vale para os dois endereços dele.
@@ -749,8 +788,9 @@ export function makeAgentRunner(d: Deps) {
       // O dono começou a digitar enquanto o LLM pensava: a resposta pronta é descartada e a conversa volta
       // para a fila. Se ele enviar, a pausa cancela; se desistir, o agente responde de novo.
       // Idem se chegou a entrar mensagem nova do cliente (áudio em transcrição): a resposta nasceu velha.
+      // Idem se o contato editou ou apagou, nesse meio-tempo, uma mensagem a que a resposta respondia.
       // Agente com ferramentas não descarta: a nova tentativa repetiria o que as tools já fizeram.
-      if (ownerTyping(chat) > 0 || (!agent.ferramentas && awaiting(chat))) return schedule(chat)
+      if (ownerTyping(chat) > 0 || (!agent.ferramentas && (awaiting(chat) || changed.has(chat)))) return schedule(chat)
       markSeen() // a resposta vai sair: o que chegar daqui em diante é mensagem nova
       etapa = 'envio'
       const lastId = history.at(-1)!.id
@@ -859,7 +899,7 @@ export function makeAgentRunner(d: Deps) {
         const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
         // O motor exige que a conversa termine em mensagem recebida; o que o dono pediu vai no prompt, nunca aqui.
         const order: StoredMessage = { id: 'pedido-do-dono', deMim: 0, remetente: chat, nome: null, ts: Math.floor(now() / 1000), texto: OWNER_ORDER }
-        const situation = { catalog, notes: d.notes?.(agent, known), when: agora(now()), voice: speaking()?.maxChars ?? 0, pedido }
+        const situation = { catalog, notes: d.notes?.(agent, known), at: now(), contact: d.contact?.(known) || undefined, voice: speaking()?.maxChars ?? 0, pedido }
         const { answer: asked, read } = await decide(d.ask, agent, [...history, order], situation)
         // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
         if (asked.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
@@ -884,6 +924,23 @@ export function makeAgentRunner(d: Deps) {
       } finally {
         busy.delete(chat)
       }
+    },
+    /**
+     * O contato editou ou apagou uma mensagem que já estava guardada. Se ela ainda espera resposta, a espera recomeça
+     * (editada) ou deixa de existir (apagada). Mensagem já respondida fica como está: o agente não responde de novo.
+     */
+    onEdit(chat: string, id: string, what: 'editada' | 'apagada'): void {
+      const pending = unseen.get(chat)
+      if (!pending?.has(id)) return
+      if (what === 'apagada') {
+        pending.delete(id)
+        if (!pending.size) unseen.delete(chat)
+      }
+      // O modelo já responde ao texto antigo: a resposta pronta é descartada e a conversa volta para a fila.
+      if (busy.has(chat)) return void changed.add(chat)
+      if (unseen.has(chat)) return schedule(chat)
+      clearTimeout(timers.get(chat)) // não sobrou nada a responder
+      timers.delete(chat)
     },
     /** Chamado para toda mensagem do evento `messages.upsert`; `live` = chegou em tempo real. */
     onMessage(m: WAMessage, live: boolean): void {
@@ -920,7 +977,7 @@ export function makeAgentRunner(d: Deps) {
       if (innerContent(m)?.reactionMessage) return
       // Mídia sem legenda não tem o que responder, salvo foto que o agente consegue ver.
       // Sem agente para o chat, estas duas saídas não são registradas: seria anotar toda figurinha de toda conversa.
-      if (/^\[\w+\]$/.test(text) && !(text === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) {
+      if (mediaOnly(text) && !(withoutQuote(text) === '[imagem]' && m.key.id && d.hasPhoto?.(m.key.id))) {
         const agent = agentFor(chat)
         if (agent) note(chat, agent.nome, 'sem_resposta', 'midia_sem_texto')
         return
@@ -940,29 +997,33 @@ export function makeAgentRunner(d: Deps) {
   }
 }
 
-/** `ask` de produção: uma chamada à Messages API, sem tools, com a chave em uso. */
-export async function claudeReply(system: string, history: StoredMessage[], agent?: Agent): Promise<string | undefined> {
+/**
+ * `ask` de produção: uma chamada à Messages API, sem tools, com a chave em uso. A conversa vai inteira numa mensagem
+ * só, como no motor `claude -p`: assim o horário de cada fala é só leitura, e o modelo não o toma por jeito de falar.
+ */
+export async function claudeReply(system: string, history: StoredMessage[], agent?: Agent, at = Date.now()): Promise<string | undefined> {
   if (agent?.ferramentas || agent?.destinos)
     logger.warn({ agent: agent.nome }, 'agente: ferramentas e destinos só valem no motor claude -p; ignorados na Claude API')
-  const turns = history.slice(history.findIndex((m) => !m.deMim)) // a API exige começar por `user`
-  const photos = loadPhotos(turns)
+  // Foto guardada vira `[foto N]` na conversa e segue anexada, na mesma ordem.
+  const photos = loadPhotos(history)
+  const attached = [...photos.values()]
   const res = await anthropic().messages.create({
     model: agent?.modelo || config.agentModel,
     max_tokens: 16000, // inclui o raciocínio; o tamanho da resposta é contido pelo prompt
     output_config: { effort: (agent?.esforco || 'low') as 'low' | 'medium' | 'high' | 'xhigh' | 'max' },
-    system,
-    messages: turns.map((m) => {
-      const photo = photos.get(m.id)
-      return {
-        role: m.deMim ? ('assistant' as const) : ('user' as const),
-        content: photo
-          ? [
-              { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: photo.toString('base64') } },
-              { type: 'text' as const, text: m.texto },
-            ]
-          : m.texto,
-      }
-    }),
+    system: `${system}\n\n${HOW_TO_READ}${NO_PREFIX}${attached.length ? PHOTOS_NOTE : ''}`,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: `<conversa>\n${conversation(history, at, new Set(photos.keys()))}\n</conversa>` },
+          ...attached.flatMap((photo, i) => [
+            { type: 'text' as const, text: `foto ${i + 1}:` },
+            { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: photo.toString('base64') } },
+          ]),
+        ],
+      },
+    ],
   })
   if (res.stop_reason !== 'end_turn') {
     logger.warn({ stop: res.stop_reason }, 'agente: resposta incompleta ou recusada, nada enviado')
