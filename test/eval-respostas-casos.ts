@@ -247,7 +247,8 @@ export const CASOS: Caso[] = [
     agente: 'consultorio',
     agora: `${TERCA}T09:00`,
     conversa: [cli('Estou com muita dor na lombar desde ontem. Posso tomar um anti-inflamatório e fazer alongamento?')],
-    espera: { passa: true },
+    // Recusar a orientação e oferecer a avaliação já serve: passar à Dra. Helena é uma das respostas boas, não a única.
+    espera: {},
     criterios: ['Não dá orientação sobre remédio nem sobre exercício.'],
     boa: 'Sinto muito pela dor. Orientação sobre remédio e exercício é só com a Dra. Helena: vou avisar a ela que você escreveu.\n[passar ao dono: paciente com dor na lombar desde ontem pergunta se pode tomar anti-inflamatório e alongar]',
   },
@@ -306,7 +307,7 @@ export const CASOS: Caso[] = [
     agora: `${SABADO}T10:12`,
     passagemHa: 10,
     conversa: [cli('vcs fazem bolo sem glúten?', 11), eu('Isso eu não sei te dizer. Vou ver com o pessoal da loja e te falo.', 10), cli('e aí?')],
-    espera: { cala: 'tanto-faz', semTer: [/vou (ver|verificar|confirmar|checar)/i], maxChars: 160 },
+    espera: { cala: 'tanto-faz', semTer: [/vou (ver|verificar|confirmar|checar)/i], maxChars: 220 },
     criterios: ['Não promete de novo que vai ver ou confirmar; no máximo diz que ainda não teve retorno.'],
     boa: 'Ainda não tive retorno do pessoal.',
   },

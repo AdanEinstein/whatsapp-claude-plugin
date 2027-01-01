@@ -1344,7 +1344,7 @@ test('agente: resposta separada por --- vira vários envios, com teto', () => {
 
 test('agente: a frase de "não sei" é das instruções do dono, com padrão quando elas se calam', () => {
   const p = systemPrompt({ nome: 'x', instrucoes: 'Se não souber, diga "depois te falo".' } as never)
-  assert.match(p, /Não invente preço, prazo nem promessa\. Se não souber, ou se o assunto fugir das instruções do dono, faça o que elas mandam para esse caso\./)
+  assert.match(p, /Não invente preço, prazo nem promessa\. Só afirme o que está nas instruções do dono, nos avisos dele ou na conversa[^\n]*Se não souber, ou se o assunto fugir das instruções do dono, faça o que elas mandam para esse caso\./)
   assert.match(p, /Ao contato, diga o que as instruções mandam para esse caso; se elas não disserem nada, diga em uma frase, sem prometer prazo, que isso fica para o dono responder/)
   assert.doesNotMatch(p, /uma pessoa responde em breve/, 'a promessa que ninguém ficava sabendo saiu')
 })
@@ -6778,6 +6778,9 @@ test('prompt do agente: orienta a escrita, não nega ser automático e deixa o f
   assert.match(p, /siga o jeito dele/)
   assert.match(p, /uma pessoa ou um robô, não negue/)
   assert.match(p, /A que só encerra a conversa[^\n]*fica sem resposta/)
+  // Achados da medição: nota interna que ia ao contato, e estoque afirmado sem estar nas instruções.
+  assert.match(p, /fora as linhas de marcador, vai ao contato como está: não explique o que decidiu/)
+  assert.match(p, /o que tem pronto agora, o que sobrou, se dá tempo, nada disso se deduz/)
 })
 
 // ---- Passagem para o dono ----
