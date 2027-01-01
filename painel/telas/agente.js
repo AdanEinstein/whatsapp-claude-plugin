@@ -5,13 +5,14 @@ import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, f
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { SUGESTOES } from './ajustes-lib.js'
-import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
 const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens', ferramentas: 'ferramentas', entregas: 'entrega de arquivos' }
 const RASCUNHO = 'rascunho-do-agente'
+const PRAZO_DO_TESTE = 150_000 // o motor tem até dois minutos para responder
 const ENTREGA = {
   texto: ['Texto', 'O conteúdo de um arquivo de texto, como mensagem.'],
   documento: ['Documento', 'PDF, Word, Excel, PowerPoint, texto e CSV.'],
@@ -67,7 +68,69 @@ export const tela = {
     let salva = criarOuSalvar('Salvar')
     const acoes = el('div', { className: 'barra-acoes' }, el('div', {}, situacao, resposta.no), salva)
     const barra = el('div', { className: 'barra-salvar', hidden: true }, pergunta, acoes)
-    raiz.append(el('header', { className: 'tela-topo' }, el('a', { className: 'voltar', href: '#/agentes' }, icone('voltar'), 'Agentes'), titulo), topo, corpo, barra)
+
+    // ---- Testar: o dono escreve como se fosse um contato e vê o que o agente responderia. Nada é enviado. ----
+    // Fica fora do formulário: `desenhar()` refaz os blocos a cada salvar, e a conversa de teste não pode sumir com eles.
+    let falas = [] // [{ de: 'contato' | 'agente', texto }]
+    let largar // desiste de esperar o teste em curso
+    const LARGOU = Symbol('largou')
+    const falasDoTeste = el('ol', { className: 'agente-teste-falas', 'aria-live': 'polite', hidden: true })
+    const notasNoTeste = el('p', { className: 'nota', role: 'status', hidden: true })
+    const legendaDoTeste = el('p', { className: 'nota', hidden: true }, 'Teste: nada foi enviado a ninguém.')
+    const mensagemDoTeste = campo({
+      rotulo: 'Mensagem do contato',
+      ajuda: 'Escreva como ele escreveria.',
+      controle: el('textarea', { rows: 2, maxLength: MAX_TEXTO_DE_TESTE }),
+    })
+    const respostaDoTeste = recado()
+    const verResposta = botao('Ver a resposta', testar, { ocupado: 'Esperando a resposta…' })
+    const desistir = Object.assign(botao('Parar de esperar', () => largar?.(), { discreto: true }), { hidden: true })
+    const recomecar = Object.assign(botao('Recomeçar a conversa', () => {
+      falas = []
+      respostaDoTeste.limpar()
+      mostrarTeste()
+      mensagemDoTeste.controle.focus()
+    }, { discreto: true }), { hidden: true })
+    const teste = bloco({
+      titulo: 'Testar',
+      ajuda: 'Veja o que ele responderia, com o que está na tela agora, mesmo sem salvar. Cada teste é uma chamada ao modelo.',
+      filhos: [falasDoTeste, notasNoTeste, legendaDoTeste, mensagemDoTeste.no, el('div', { className: 'acoes' }, verResposta, desistir, recomecar), respostaDoTeste.no],
+    })
+    teste.no.classList.add('agente-teste')
+    teste.no.hidden = true // aparece com o formulário
+    function mostrarTeste(notas = []) {
+      falasDoTeste.replaceChildren(...falas.map((fala) => el('li', { className: 'agente-teste-fala' }, el('span', { className: 'agente-teste-quem' }, fala.de === 'contato' ? 'Contato' : 'Agente'), el('p', {}, fala.texto))))
+      notasNoTeste.textContent = notas.join(' ')
+      notasNoTeste.hidden = !notas.length
+      falasDoTeste.hidden = legendaDoTeste.hidden = recomecar.hidden = !falas.length
+    }
+    async function testar() {
+      const texto = mensagemDoTeste.controle.value.trim()
+      respostaDoTeste.limpar()
+      mensagemDoTeste.erro('')
+      if (!f.instrucoes.trim()) return respostaDoTeste.erro('Escreva as instruções dele antes de testar.')
+      if (!texto) {
+        mensagemDoTeste.erro('Escreva a mensagem do contato.')
+        return mensagemDoTeste.controle.focus()
+      }
+      const conversa = [...falas, { de: 'contato', texto }]
+      desistir.hidden = false
+      try {
+        const largou = new Promise((_, recusar) => (largar = () => recusar(LARGOU)))
+        const r = await Promise.race([api('/api/agentes/testar', { corpo: pedidoDeTeste(agente?.nome ?? f.nome.trim(), f, conversa), prazoMs: PRAZO_DO_TESTE }), largou])
+        // O que ele disse entra na conversa: a próxima mensagem continua dela.
+        falas = [...conversa, ...(r.mensagens.length ? [{ de: 'agente', texto: r.mensagens.join('\n\n') }] : [])].slice(-MAX_FALAS_DE_TESTE + 1)
+        mensagemDoTeste.controle.value = ''
+        mostrarTeste(notasDoTeste(r))
+      } catch (e) {
+        if (e !== LARGOU) respostaDoTeste.erro(e)
+      } finally {
+        largar = undefined
+        desistir.hidden = true
+      }
+    }
+
+    raiz.append(el('header', { className: 'tela-topo' }, el('a', { className: 'voltar', href: '#/agentes' }, icone('voltar'), 'Agentes'), titulo), topo, corpo, teste.no, barra)
 
     // ---- O que mudou ----
 
@@ -88,7 +151,7 @@ export const tela = {
 
     // ---- Perguntas, presas à barra de baixo: o dono as vê esteja onde estiver na tela ----
 
-    const parar = (sim) => (corpo.inert = topo.inert = sim)
+    const parar = (sim) => (corpo.inert = topo.inert = teste.no.inert = sim)
     function perguntar(no, voltarPara = salva) {
       pergunta.replaceChildren(no)
       pergunta.voltarPara = voltarPara
@@ -501,6 +564,7 @@ export const tela = {
       blocos = {}
       resumir = []
       corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoFerramentas(), blocoAvancado(), agente && blocoApagar()].filter(Boolean))
+      teste.no.hidden = false
       const rotulo = agente ? 'Salvar' : 'Criar agente'
       if (salva.rotulo !== rotulo) {
         const tinhaFoco = salva === document.activeElement

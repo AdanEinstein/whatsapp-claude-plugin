@@ -55,7 +55,8 @@ estrutura escolhida é "Lista de tarefas"; a atividade mostra só situação e m
 - **Amplitude:** conexão e QR; agentes (criar, editar, ligar, desligar, apagar); destinatários
   permitidos; modo autônomo; motor e modelos; assistente de configuração (modelo e esforço);
   limites de envio; destinos de aviso; MCPs e ferramentas por agente; voz; transcrição; catálogo de
-  imagens; avisos e lembranças; pausas por conversa; nome do assistente; retenção; atividade.
+  imagens; avisos e lembranças; pausas por conversa; nome do assistente; retenção; atividade; teste
+  de um agente (o dono escreve como contato e vê o que o agente responderia, sem enviar nada).
 - **Fica de fora:** ler conversas (decisão do dono: a atividade mostra só nome, hora, agente,
   situação e motivo; nenhum texto de mensagem chega ao navegador); escrever a contatos pelo painel;
   publicar Status; várias contas.

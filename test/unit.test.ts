@@ -18,7 +18,9 @@ import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, confi
 import { attachedVoice, attachmentContent, cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
 import { hideSecrets, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { DELETED, mediaOnly, withoutQuote } from '../src/store.ts'
-import { claudeReply, fitHistory, interpret, MOMENT, splitHandoff } from '../src/agent.ts'
+import { claudeReply, fitHistory, guardPreview, interpret, MOMENT, preview, PreviewRefused, splitHandoff, type Preview, type TestTurn } from '../src/agent.ts'
+import { applyTest } from '../src/claude-cli.ts'
+import { previewText } from '../src/config-chat.ts'
 import { conversation } from '../src/conversa.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
@@ -3237,7 +3239,7 @@ const BEARER = 't'.repeat(64)
 type Reply = { status: number; headers: IncomingHttpHeaders; body: string }
 
 /** O painel de verdade atrás do `serve` de verdade, com dependências falsas e o banco em memória. */
-async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string); dir?: string; voz?: PainelVoz; bridge?: ReturnType<typeof makeBridge>; dados?: Omit<PainelDados, 'store'>; autonomo?: Parameters<typeof makePainel>[0]['autonomo'] } = {}) {
+async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string); dir?: string; voz?: PainelVoz; testar?: (agent: Agent, turns: TestTurn[]) => Promise<Preview>; bridge?: ReturnType<typeof makeBridge>; dados?: Omit<PainelDados, 'store'>; autonomo?: Parameters<typeof makePainel>[0]['autonomo'] } = {}) {
   const store = openStore(':memory:')
   const server = await openPort(0, '127.0.0.1')
   const { port } = server.address() as AddressInfo
@@ -3261,6 +3263,7 @@ async function openPanel(t: TestContext, o: { publicUrl?: string | (() => string
     now: () => world.now,
     dados: o.dados && { ...o.dados, store },
     voz: o.voz,
+    testar: o.testar,
   })
   serve(server, { token: BEARER, buildServer: noMcp, painel: painel.handle })
   t.after(() => {
@@ -6914,4 +6917,109 @@ test('painel passagens: a conversa que um agente passou espera o dono até ele d
   // Pelo número, fecha a passagem guardada no outro endereço do contato.
   assert.deepEqual(await api('PUT', '/api/passagens', { chat, aberta: false }), [200, []])
   assert.deepEqual(store.handoffs(), [])
+})
+
+// ---- Testar um agente sem enviar nada ----
+
+const SEM_NADA: Preview = { mensagens: [], emAudio: false, calado: true, avisos: 0, semFerramentas: false, ms: 0 }
+
+test('teste de agente: responde pelo caminho de produção, sem ferramentas, e só conta o que faria', async () => {
+  const visto: { agent: Agent; history: StoredMessage[]; system: string }[] = []
+  const deps = {
+    ask: async (system: string, history: StoredMessage[], agent: Agent) => {
+      visto.push({ agent, history, system })
+      return { texto: 'O bolo é R$ 40.\n---\nQuer encomendar?\n[passar ao dono: quer bolo]', enviar: [{ destino: '5511988880000', texto: 'x' }, { destino: '5511977770000', texto: 'y' }] }
+    },
+    notes: () => '- Fechado dia 24.',
+    targets: ['5511988880000'],
+    now: () => 1_800_000_000_000,
+  }
+  const agente = { ...AGENT, ferramentas: 'mcp__agenda__criar', entregas: 'documento', destinos: '5511988880000,5511977770000' }
+  const r = await preview(deps, agente, [{ de: 'contato', texto: 'oi' }, { de: 'agente', texto: 'olá' }, { de: 'contato', texto: 'quanto é o bolo?' }])
+  assert.deepEqual(r, { mensagens: ['O bolo é R$ 40.', 'Quer encomendar?'], emAudio: false, calado: false, passaria: 'quer bolo', avisos: 1, semFerramentas: true, ms: 0 })
+  assert.deepEqual([visto[0]!.agent.ferramentas, visto[0]!.agent.entregas], ['', ''], 'no teste, ferramenta nenhuma roda')
+  assert.deepEqual(visto[0]!.history.map((m) => [m.deMim, m.texto]), [[0, 'oi'], [1, 'olá'], [0, 'quanto é o bolo?']])
+  assert.match(visto[0]!.system, /Fechado dia 24/, 'os avisos do dono valem no teste')
+  await assert.rejects(preview(deps, AGENT, [{ de: 'agente', texto: 'x' }]), (e: unknown) => e instanceof PreviewRefused && !e.limite)
+  // Silencioso não escreve ao contato; calado por decisão é dito como tal.
+  const quieto = await preview({ ...deps, ask: async () => 'texto que não sai' }, { ...AGENT, silencioso: 1 }, [{ de: 'contato', texto: 'oi' }])
+  assert.deepEqual([quieto.mensagens, quieto.passaria], [[], undefined])
+  assert.equal((await preview({ ...deps, ask: async () => '[sem resposta]' }, AGENT, [{ de: 'contato', texto: 'ok' }])).calado, true)
+})
+
+test('teste de agente: um por vez e seis por minuto', async () => {
+  let agora = 0
+  let soltar!: () => void
+  const trava = new Promise<void>((r) => (soltar = r))
+  let n = 0
+  const testar = guardPreview(async () => {
+    if (++n === 1) await trava
+    return SEM_NADA
+  }, () => agora)
+  const primeiro = testar()
+  await assert.rejects(testar(), (e: unknown) => e instanceof PreviewRefused && e.limite && /andamento/.test(e.message))
+  soltar()
+  await primeiro
+  for (let i = 0; i < 5; i++) await testar()
+  await assert.rejects(testar(), /Muitos testes seguidos/)
+  agora = 61_000
+  assert.equal(await testar(), SEM_NADA)
+})
+
+test('painel teste de agente: devolve o que o agente faria, confere o pedido e não mostra erro cru', async (t) => {
+  const pedidos: { agent: Agent; turns: TestTurn[] }[] = []
+  let falha: Error | undefined
+  const feito: Preview = { mensagens: ['R$ 40.'], emAudio: false, calado: false, avisos: 0, semFerramentas: false, ms: 12 }
+  const p = await openPanel(t, {
+    testar: async (agent, turns) => {
+      pedidos.push({ agent, turns })
+      if (falha) throw falha
+      return feito
+    },
+  })
+  const { cookie } = await p.enter()
+  const own = { cookie, origin: p.origin, 'x-painel': '1' }
+  const post = async (data: unknown): Promise<[number, unknown]> => {
+    const r = await p.ask('/api/agentes/testar', own, 'POST', JSON.stringify(data))
+    return [r.status, JSON.parse(r.body)]
+  }
+  const agente = { nome: 'loja', instrucoes: 'Atenda.', ativo: false }
+  const conversa = [{ de: 'contato', texto: 'quanto é?' }]
+  assert.equal((await p.ask('/api/agentes/testar', { origin: p.origin, 'x-painel': '1' }, 'POST', '{}')).status, 401)
+  assert.equal((await p.ask('/api/agentes/testar', { cookie, origin: p.origin }, 'POST', '{}')).status, 403)
+  assert.deepEqual(await post({ agente, conversa }), [200, feito])
+  assert.deepEqual([pedidos[0]!.agent.nome, pedidos[0]!.agent.ativo, pedidos[0]!.agent.silencioso, pedidos[0]!.turns], ['loja', 0, 0, conversa])
+  // Pedido malformado não chega ao modelo: ferramenta nativa, fala de quem não existe, campo a mais, conversa vazia.
+  const ruins = [{ agente, conversa: [] }, { agente: { nome: 'x' }, conversa }, { agente, conversa: [{ de: 'dono', texto: 'x' }] }, { agente, conversa, extra: 1 }, { agente: { ...agente, ferramentas: 'Bash' }, conversa }]
+  for (const ruim of ruins) assert.equal((await post(ruim))[0], 400, JSON.stringify(ruim))
+  assert.equal(pedidos.length, 1)
+  falha = new PreviewRefused('Muitos testes seguidos. Espere um minuto.', true)
+  assert.deepEqual(await post({ agente, conversa }), [429, { erro: 'Muitos testes seguidos. Espere um minuto.' }])
+  falha = new PreviewRefused('A conversa de teste precisa terminar numa mensagem do contato.')
+  assert.equal((await post({ agente, conversa }))[0], 400)
+  falha = new Error('claude -p falhou: TEXTO-DO-TESTE')
+  assert.deepEqual(await post({ agente, conversa }), [502, { erro: 'O Claude deu erro antes de responder.' }])
+})
+
+test('chat de configuração: testar um agente mostra a resposta só ao dono, e ela não volta ao modelo do chat', async () => {
+  const s = openStore(':memory:')
+  s.setAgent(AGENT)
+  const feito = (texto: string): Preview => ({ mensagens: [`re: ${texto}`], emAudio: false, calado: false, passaria: 'quer desconto', avisos: 0, semFerramentas: true, ms: 1 })
+  // Com o modo autônomo desligado (`on` falso): testar não depende dele.
+  const wire: SendWire = { on: () => false, contact: () => ({ nome: null, jids: [] }), write: async () => ({ erro: 'não usado' }), test: async (_agent, turns) => feito(turns.at(-1)!.texto) }
+  const shown: string[] = []
+  const acoes = configTools(s, undefined, undefined, { wire, show: (x) => void shown.push(x) })
+  const testar = acoes.find((a) => a.name === 'testar_agente')!
+  const dito = await testar.run({ agente: 'loja', mensagem: 'tem desconto?' })
+  assert.match(dito, /^Teste feito com o agente "loja"\. Nada foi enviado a ninguém\./)
+  assert.ok(!dito.includes('re: '), dito)
+  assert.deepEqual(shown, ['Teste do agente "loja" (nada foi enviado). Ele responderia:\nre: tem desconto?\n\nPassaria a conversa a você: quer desconto. As ferramentas do agente não rodam no teste.'])
+  assert.match(await testar.run({ agente: 'outro', mensagem: 'x' }), /não existe agente "outro"/)
+  assert.equal(shown.length, 1)
+  // Sem a dependência, a ação não existe. E o motor sem tools faz o mesmo pelo campo da saída.
+  assert.equal(configTools(s, undefined, undefined, { wire: { ...wire, test: undefined }, show: () => undefined }).some((a) => a.name === 'testar_agente'), false)
+  const aplicado = await applyTest({ resposta: 'ok', testar_agente: [{ agente: 'loja', mensagem: 'oi' }] }, s, wire)
+  assert.match(aplicado.done, /^Teste feito/)
+  assert.deepEqual(aplicado.shown, ['Teste do agente "loja" (nada foi enviado). Ele responderia:\nre: oi\n\nPassaria a conversa a você: quer desconto. As ferramentas do agente não rodam no teste.'])
+  assert.equal(previewText(SEM_NADA), '(ficaria calado: para ele, esta mensagem não pede resposta)')
 })

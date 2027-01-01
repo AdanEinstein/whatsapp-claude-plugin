@@ -113,6 +113,27 @@ export const paraEnvio = (f) => ({
   esforco: f.esforco,
 })
 
+export const MAX_FALAS_DE_TESTE = 20 // o teto do servidor
+export const MAX_TEXTO_DE_TESTE = 2000
+
+/**
+ * O pedido de um teste: o agente como está na tela, salvo ou não, e a conversa que o dono digitou. Agente novo ainda
+ * sem nome vai com um nome qualquer: o contato nunca o vê.
+ */
+export const pedidoDeTeste = (nome, f, falas) => ({ agente: { nome: nome || 'teste', ativo: false, ...paraEnvio(f) }, conversa: falas.slice(-MAX_FALAS_DE_TESTE) })
+
+/** O que mais aconteceria num teste além do texto que iria ao contato, em frases. */
+export function notasDoTeste(r) {
+  return [
+    !r.mensagens.length && (r.calado ? 'Ele ficaria calado: para ele, esta mensagem não pede resposta.' : r.passaria === undefined && 'Ele não escreveria nada ao contato.'),
+    r.emAudio && 'Iria como mensagem de voz.',
+    r.imagem && `Mandaria a imagem "${r.imagem}" do catálogo.`,
+    r.passaria !== undefined && `Passaria a conversa a você${r.passaria ? `: ${r.passaria}` : ''}.`,
+    r.avisos > 0 && `Mandaria ${plural(r.avisos, 'aviso', 'avisos')} aos lugares em que ele avisa.`,
+    r.semFerramentas && 'As ferramentas dele não rodam no teste.',
+  ].filter(Boolean)
+}
+
 /** Só o que mudou entre o agente carregado e o formulário. Os dois lados passam pela mesma volta: escrita diferente do mesmo valor não é mudança. */
 export function mudancas(agente, formulario) {
   const antes = paraEnvio(paraFormulario(agente))

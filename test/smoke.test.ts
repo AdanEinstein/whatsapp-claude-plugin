@@ -26,6 +26,7 @@ const TOOLS = [
   'list_status',
   'list_unread_chats',
   'post_status',
+  'preview_agent_reply',
   'read_messages',
   'remove_aviso',
   'save_image',

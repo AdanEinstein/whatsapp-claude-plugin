@@ -15,7 +15,7 @@ import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
 import { conversation, HOW_TO_READ, NO_PREFIX, PHOTOS_NOTE } from './conversa.ts'
-import { explainEngineError } from './errors.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { cleanName, fileKind, makeRateLimit, MAX_ATTACH_BYTES, MAX_ATTACHMENTS, sizeText, toJid, type Como } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
@@ -531,6 +531,94 @@ export async function decide(
   const raw = await ask(system, history, agent, s.at ?? Date.now())
   const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
   return { answer, read: interpret(answer.texto, s.catalog, s.emojis, s.quiet), system }
+}
+
+/** Uma fala de uma conversa de teste: o que o dono digitou como se fosse o contato, ou o que o agente respondeu antes. */
+export type TestTurn = { de: 'contato' | 'agente'; texto: string }
+/** O que o agente faria com uma conversa de teste. Nada disto foi enviado, guardado nem registrado. */
+export type Preview = {
+  /** As mensagens que iriam ao contato, na ordem. */
+  mensagens: string[]
+  /** A resposta iria como mensagem de voz. */
+  emAudio: boolean
+  /** A imagem do catálogo que iria junto. */
+  imagem?: string
+  /** Ele decidiu não responder. */
+  calado: boolean
+  /** Passaria a conversa ao dono; o texto é o motivo, que pode vir vazio. */
+  passaria?: string
+  /** Quantos avisos mandaria a outros destinos. */
+  avisos: number
+  /** O agente tem ferramentas, e no teste elas não rodam. */
+  semFerramentas: boolean
+  /** Quanto o modelo levou (ms). */
+  ms: number
+}
+export type PreviewDeps = Pick<Deps, 'ask' | 'notes' | 'targets'> & {
+  images?: { list: () => CatalogEntry[] }
+  voice?: { on?: () => boolean; maxChars: number }
+  now?: () => number
+}
+const TEST_CHAT = 'teste@s.whatsapp.net'
+/** Respostas em voz: acima disto a resposta vai em texto, porque sintetizar demora. */
+export const VOICE_MAX_CHARS = 500
+export { PreviewRefused }
+const PREVIEWS_PER_MINUTE = 6
+
+/**
+ * Um teste por vez, e poucos por minuto: cada um é uma chamada paga ao modelo, e quem pede pode ser uma sessão do
+ * painel roubada. `run` é o teste já com as dependências; o limite vale para todas as portas que o usam.
+ */
+export function guardPreview<A extends unknown[]>(run: (...args: A) => Promise<Preview>, now: () => number = Date.now): (...args: A) => Promise<Preview> {
+  const pace = makeRateLimit(PREVIEWS_PER_MINUTE, 60_000, now)
+  let running = false
+  return async (...args) => {
+    if (running) throw new PreviewRefused('Já há um teste em andamento. Espere ele terminar.', true)
+    if (!pace()) throw new PreviewRefused('Muitos testes seguidos. Espere um minuto.', true)
+    running = true
+    try {
+      return await run(...args)
+    } finally {
+      running = false
+    }
+  }
+}
+
+/**
+ * O que um agente responderia a uma conversa digitada pelo dono, pelo mesmo caminho de uma resposta de verdade
+ * (`decide`). Não envia, não guarda e não registra nada. As ferramentas do agente não rodam: uma que cria um evento
+ * criaria de verdade. Os avisos a outros destinos só são contados.
+ */
+export async function preview(d: PreviewDeps, agent: Agent, turns: TestTurn[]): Promise<Preview> {
+  if (turns.at(-1)?.de !== 'contato') throw new PreviewRefused('A conversa de teste precisa terminar numa mensagem do contato.')
+  const at = (d.now ?? Date.now)()
+  // Uma fala a cada meio minuto, terminando agora: o agente lê uma conversa em andamento.
+  const history = turns.map((turn, i): StoredMessage => ({
+    id: `teste-${i}`,
+    deMim: +(turn.de === 'agente'),
+    remetente: TEST_CHAT,
+    nome: null,
+    ts: Math.floor((at - (turns.length - 1 - i) * 30_000) / 1000),
+    texto: turn.texto,
+  }))
+  const quiet = !!agent.silencioso
+  const bare: Agent = { ...agent, ferramentas: '', entregas: '' }
+  const catalog = !quiet && agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
+  const voice = !quiet && d.voice && (d.voice.on?.() ?? true) ? d.voice.maxChars : 0
+  const { answer, read } = await decide(d.ask, bare, history, { catalog, notes: d.notes?.(agent, []), at, voice, quiet })
+  const mensagens = splitParts(read.text.slice(0, MAX_REPLY_CHARS))
+  const permitted = jidSet(current(d.targets ?? []))
+  return {
+    mensagens,
+    // Sem áudio recebido no teste, só vai em voz se as instruções mandarem; e voz é uma mensagem só, e curta.
+    emAudio: !!voice && read.voice === true && mensagens.length === 1 && mensagens[0]!.length <= voice,
+    ...(read.image ? { imagem: read.image } : {}),
+    calado: read.calado,
+    ...(read.handoff === undefined ? {} : { passaria: read.handoff }),
+    avisos: extraSends(agent, answer.enviar, permitted).length,
+    semFerramentas: !!agent.ferramentas,
+    ms: (d.now ?? Date.now)() - at,
+  }
 }
 
 export function makeAgentRunner(d: Deps) {

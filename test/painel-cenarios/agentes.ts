@@ -1,5 +1,5 @@
 // Cenários das telas de agentes. Tudo inventado: números, nomes, grupos e instruções.
-import { CONTA, type Cenarios, type Mundo } from '../painel-dev.ts'
+import { CONTA, type Cenarios, type Mundo, type Partes } from '../painel-dev.ts'
 
 type Agente = Parameters<Mundo['store']['setAgent']>[0]
 const BASE = { ativo: 1, contatos: '', horario: '', imagens: 0, ferramentas: '', destinos: '', modelo: '', esforco: '', silencioso: 0, entregas: '' }
@@ -81,3 +81,21 @@ export const cenarios: Cenarios = {
     m.store.setSetting('cfg:agentEngine', 'api')
   },
 }
+
+/**
+ * O teste de agente, de mentira: demora um pouco e responde conforme o que o dono digitou, para olhar cada caso da tela.
+ * "desconto": passaria a conversa; "ok": ficaria calado; "cardápio": imagem e duas mensagens; "erro": o motor falha;
+ * "demora": meio minuto, para ver o "Parar de esperar".
+ */
+export const partes: Partes = () => ({
+  async testar(agente, conversa) {
+    const dito = conversa.at(-1)!.texto.toLowerCase()
+    await new Promise((feito) => setTimeout(feito, dito.includes('demora') ? 30_000 : 1_200))
+    if (dito.includes('erro')) throw new Error('motor de exemplo fora do ar')
+    const base = { emAudio: false, calado: false, avisos: 0, semFerramentas: !!agente.ferramentas, ms: 1_200 }
+    if (dito === 'ok') return { ...base, mensagens: [], calado: true }
+    if (dito.includes('desconto')) return { ...base, mensagens: ['Desconto eu não consigo dar por aqui. Isso fica com o dono da loja.'], passaria: 'pede desconto na encomenda' }
+    if (dito.includes('cardápio')) return { ...base, mensagens: ['Segue o cardápio de hoje.', 'Se quiser encomendar, é com um dia de antecedência.'], imagem: 'cardapio' }
+    return { ...base, mensagens: ['O bolo de cenoura com cobertura é R$ 40. (resposta de exemplo)'] }
+  },
+})

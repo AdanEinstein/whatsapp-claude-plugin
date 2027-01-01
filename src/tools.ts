@@ -7,10 +7,13 @@ import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
+import { previewText } from './config-chat.ts'
 import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseShape, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, setAutonomous, setChatPause, statuses, statusShape, updateAgent } from './config-chat.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
+import { testAgent } from './teste.ts'
 import { isVoiceFile, shownTtsUrl, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
@@ -495,6 +498,30 @@ export function buildServer(): McpServer {
       const done = updateAgent(store, patch)
       if (!done) return fail(`Não existe agente "${patch.nome}".`)
       return text(done + (patch.ativo && !autonomousOn(store) ? offNote() : ''))
+    },
+  )
+
+  server.registerTool(
+    'preview_agent_reply',
+    {
+      description:
+        'Mostra o que um agente responderia a uma conversa de teste, sem enviar nada a ninguém. Use antes de ligar ' +
+        'um agente e depois de mudar as instruções dele; funciona com o agente desligado. `mensagens` é a conversa: ' +
+        'o que o contato escreveria e, para continuar um teste, o que o agente respondeu antes; a última é sempre do ' +
+        'contato. As ferramentas do agente não rodam no teste. Cada teste é uma chamada ao modelo.',
+      inputSchema: {
+        nome: z.string().describe('Nome exato do agente'),
+        mensagens: z.array(z.object({ de: z.enum(['contato', 'agente']), texto: z.string().min(1).max(2000) })).min(1).max(20),
+      },
+    },
+    async ({ nome, mensagens }) => {
+      const agent = store.agents().find((a) => a.nome === nome)
+      if (!agent) return fail(`Não existe agente "${nome}".`)
+      try {
+        return text(`Nada foi enviado. O agente "${nome}" responderia:\n${previewText(await testAgent(agent, mensagens))}`)
+      } catch (e) {
+        return fail(e instanceof PreviewRefused ? e.message : explainEngineError(e))
+      }
     },
   )
 

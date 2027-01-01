@@ -25,6 +25,11 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
    ativo. Espere o usuário aprovar.
 4. **Salvar**: agente novo com `set_agent`; mudança em agente existente com `update_agent`. Confira com
    `list_agents`.
+5. **Testar antes de ligar**: chame `preview_agent_reply` com três mensagens que um contato típico
+   mandaria e uma fora do que o agente sabe, uma por chamada, e mostre ao usuário o que o agente
+   responderia em cada uma. Nada é enviado, e funciona com o agente desligado. Se alguma resposta
+   não servir, ajuste as instruções com `update_agent` e teste de novo. As ferramentas do agente
+   não rodam no teste; o limite é de seis testes por minuto.
 
 ## Campos de `set_agent`
 

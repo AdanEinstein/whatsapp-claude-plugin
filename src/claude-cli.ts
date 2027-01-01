@@ -37,6 +37,8 @@ import {
   statuses,
   statusShape,
   systemPrompt,
+  testShape,
+  testViaAgent,
   updateAgent,
   withoutKeys,
   withServerQuestion,
@@ -331,6 +333,11 @@ const configOutput = z.object({
     .max(3)
     .default([])
     .describe('Pedidos para o agente de um contato escrever a ele agora; vazio na maioria das vezes'),
+  testar_agente: z
+    .array(z.object(testShape))
+    .max(2)
+    .default([])
+    .describe('Testes de agente: o servidor mostra ao dono o que cada um responderia, e nada é enviado; vazio na maioria das vezes'),
 })
 
 const CLI_RULES = `
@@ -338,6 +345,7 @@ Nesta execução você não tem tools. A lista atual de agentes vem em <agentes>
 Status: os que estão no ar vêm em <status>. Para publicar, "status_publicar"; para apagar, os ids em "status_apagar".
 Destinos: no lugar de procurar_destino, ponha em "destino_procurar" o nome do grupo como o dono falou (ou "eu") e o nome do agente; no lugar de revogar_destino, os nomes em "destino_revogar". Os identificadores já liberados vêm em <destinos>. A busca é feita depois da sua resposta, e a pergunta de confirmação do servidor vai junto dela. Um agente novo e o destino dele podem ir na mesma resposta ("salvar" é aplicado antes).
 Escrever a um contato: no lugar da tool enviar_pelo_agente, ponha em "enviar_pelo_agente" o contato, o pedido e, se o dono disse, o agente. O envio é feito depois da sua resposta, e o resultado e o texto enviado vão junto dela: diga só que pediu ao agente; nunca que a mensagem já chegou, nem qual foi o texto.
+Testar um agente: no lugar da tool testar_agente, ponha em "testar_agente" o nome do agente e a mensagem. O teste é feito depois da sua resposta, e o que o agente responderia vai junto dela: diga só que pediu o teste.
 Ajustes gerais: nesta execução ver_ajustes e mudar_ajuste não existem, e nenhum campo da resposta os substitui: você não vê nem muda ajuste nenhum. Se o dono pedir, diga que neste modo do servidor o chat não muda ajustes, e que ele pode mudar com o comando \`ajuste\` no terminal (\`ajuste\` sozinho lista todos). Chave de API também é por lá: neste modo pode não haver painel.`
 
 /** Publica e apaga o Status que o Claude pediu; devolve o que aconteceu, para ir junto da resposta. */
@@ -386,6 +394,19 @@ export async function applySend(output: unknown, store: AgentStore, wire: SendWi
   const shown: string[] = []
   for (const ask of parsed.success ? parsed.data.enviar_pelo_agente : []) {
     const out = await sendViaAgent(store, wire, ask)
+    done.push(out.dizer)
+    if (out.mostrar) shown.push(out.mostrar)
+  }
+  return { done: done.join(' '), shown }
+}
+
+/** Faz os testes de agente que o Claude pediu. `done`: o que aconteceu; `shown`: o que cada agente responderia, que só o dono lê. */
+export async function applyTest(output: unknown, store: AgentStore, wire: SendWire): Promise<{ done: string; shown: string[] }> {
+  const parsed = configOutput.safeParse(output)
+  const done: string[] = []
+  const shown: string[] = []
+  for (const ask of parsed.success ? parsed.data.testar_agente : []) {
+    const out = await testViaAgent(store, wire, ask)
     done.push(out.dizer)
     if (out.mostrar) shown.push(out.mostrar)
   }
@@ -525,7 +546,8 @@ export const cliConfig =
     // O modelo fala das ações como feitas; o resultado real vai junto, para o dono ver o id ou a falha.
     // Por último, e depois de "salvar": o agente que vai escrever pode ter sido criado ou ligado nesta mesma resposta.
     const sent = sender ? await applySend(out, store, sender) : { done: '', shown: [] }
-    const done = [status ? await applyStatus(out, store, status) : '', targets ? await applyTargets(out, store, targets) : '', sent.done].filter(Boolean)
+    const tested = sender ? await applyTest(out, store, sender) : { done: '', shown: [] }
+    const done = [status ? await applyStatus(out, store, status) : '', targets ? await applyTargets(out, store, targets) : '', sent.done, tested.done].filter(Boolean)
     const full = done.length ? `${reply}\n\n(${done.join(' ')})` : reply
-    return withShown(targets ? withTargetQuestion(store, full) : full, sent.shown)
+    return withShown(targets ? withTargetQuestion(store, full) : full, [...sent.shown, ...tested.shown])
   })

@@ -8,10 +8,12 @@ import { extname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import QRCode from 'qrcode'
 import { z } from 'zod'
+import type { Preview, TestTurn } from './agent.ts'
 import { BridgeError, type Bridge } from './bridge.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, assistantName, assistantNameShape, autonomousOn, avisos, avisosShape, listPauses, loosens, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import type { Causa } from './reconnect.ts'
@@ -109,6 +111,11 @@ export type PainelDeps = {
   state: () => PainelState
   /** Resumo para a faixa de situação: modo autônomo e quantas conversas pedem o dono. */
   summary: () => { modoAutonomo: boolean; pedemODono: number }
+  /**
+   * O que um agente responderia a uma conversa digitada pelo dono, sem enviar nada. É a única porta do painel que
+   * chama o modelo, e já vem com o limite de testes. Ausente, a rota não existe.
+   */
+  testar?: (agent: Agent, turns: TestTurn[]) => Promise<Preview>
   /** Liga ou pausa o modo autônomo; ligar liga também a permissão. Ausente, a rota responde 404. */
   autonomo?: (ligado: boolean) => { modoAutonomo: boolean; permitido: boolean; ativos: number }
   pair: () => Promise<void>
@@ -260,6 +267,11 @@ function valid<T>(work: () => T): T {
   }
 }
 const agentBody = agentInput.strict()
+// O agente como está na tela, salvo ou não, e a conversa que o dono digitou: nunca a conversa de um contato.
+const testBody = z.strictObject({
+  agente: agentBody,
+  conversa: z.array(z.strictObject({ de: z.enum(['contato', 'agente']), texto: z.string().min(1).max(2000) })).min(1).max(20),
+})
 const agentPatchBody = z.object(agentPatchShape).omit({ nome: true }).strict()
 const avisosBody = z.strictObject({ avisos: avisosShape })
 const pauseBody = z.strictObject(pauseShape)
@@ -652,6 +664,28 @@ async function textField(req: IncomingMessage, name: string): Promise<string | u
   return value.trim()
 }
 
+/** O teste de um agente. Não grava nada, e o que volta é a resposta a um texto que o próprio dono digitou. */
+function testRoutes(testar: NonNullable<PainelDeps['testar']>): Route[] {
+  return [
+    {
+      method: 'POST',
+      path: /^\/api\/agentes\/testar$/,
+      async run({ req, res }) {
+        const data = await readJson(req)
+        const { agente, conversa } = valid(() => testBody.parse(data))
+        try {
+          sendJson(res, 200, await testar({ ...agente, ativo: +agente.ativo, imagens: +agente.imagens, silencioso: +!!agente.silencioso }, conversa))
+        } catch (e) {
+          if (e instanceof PreviewRefused) throw new HttpError(e.limite ? 429 : 400, e.message)
+          logger.error(e)
+          // O erro que ninguém reconheceu vem cru do motor e pode repetir o que foi enviado: fica no servidor.
+          throw new HttpError(502, explainEngineError(e).replace(/^Erro do motor:[^]*$/, 'O Claude deu erro antes de responder.'))
+        }
+      },
+    },
+  ]
+}
+
 /** As rotas de /api/voz. Nenhuma devolve a chave do servidor de voz nem aceita caminho de arquivo. */
 function voiceRoutes(v: PainelVoz, now: () => number): Route[] {
   const samples = makeRateLimit(6, 60_000, now)
@@ -989,6 +1023,7 @@ export function makePainel(d: PainelDeps) {
       },
     },
     ...(d.voz ? voiceRoutes(d.voz, now) : []),
+    ...(d.testar ? testRoutes(d.testar) : []),
     ...(d.dados ? dataRoutes(d.dados, now) : []),
   ]
 

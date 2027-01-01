@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { serverInfo } from './brand.ts'
 import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
-import { claudeReply, fitHistory, makeAgentRunner } from './agent.ts'
+import { claudeReply, fitHistory, makeAgentRunner, VOICE_MAX_CHARS } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
@@ -17,6 +17,7 @@ import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
+import { testAgent } from './teste.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, shownTtsUrl, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
 import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendAttachment, sendImage, sendReaction, sendText, sendVoice, sentByTool, setEditHook, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
@@ -113,6 +114,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
     resume: ensureConnected,
     version: serverInfo.version,
     dados: { store, targets: targetWire, catalog },
+    testar: testAgent,
     voz: {
       config: () => ({
         ligada: voiceOn(),
@@ -218,13 +220,13 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
       on: voiceOn,
       wasAudio,
       send: sendSpoken,
-      maxChars: 500,
+      maxChars: VOICE_MAX_CHARS,
       // Falha ao ligar é engolida aqui de propósito: aparece no envio, pelo `guardVoice`.
       warm: () => void ensureSpeechServer().catch(() => undefined),
     },
   })
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
-  const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
+  const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write, test: testAgent }
   const askCli = cliConfig(store, statusWire, targetWire, sendWire, assistantPort)
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({

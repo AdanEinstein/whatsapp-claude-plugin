@@ -1,5 +1,14 @@
 // Erros do motor em português, para o dono. Sem dependências do projeto: função pura.
 
+/** O teste de um agente não foi feito por algo que o dono resolve: a frase é para ele. `limite`: foi teste demais, e não pedido errado. */
+export class PreviewRefused extends Error {
+  readonly limite: boolean
+  constructor(message: string, limite = false) {
+    super(message)
+    this.limite = limite
+  }
+}
+
 /** O que deu errado ao falar com o modelo, em uma frase que o dono entende e sem pedir que ele leia o log. */
 export function explainEngineError(e: unknown): string {
   const { message: raw, name, code, status } = (typeof e === 'object' && e ? e : {}) as { message?: unknown; name?: unknown; code?: unknown; status?: unknown }

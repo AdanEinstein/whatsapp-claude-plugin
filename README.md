@@ -365,6 +365,13 @@ jeitos:
   ```
 
 - **Pelo painel**: em "Agentes". Você liga, desliga e edita na mesma tela.
+
+**Testar antes de ligar.** Escreva como se fosse um contato e veja o que o atendente responderia,
+sem nada sair: na tela do agente, no painel, em "Testar" (vale o que está na tela, mesmo sem
+salvar); no chat com você mesmo, `agente, testa o atendente padaria: quanto custa o bolo?`; ou
+pedindo ao Claude da sua sessão. O teste diz também o que mais aconteceria: se ele ficaria calado,
+passaria a conversa a você, mandaria uma imagem ou um aviso. As ferramentas do agente não rodam no
+teste, e cada teste é uma chamada ao modelo (seis por minuto, um de cada vez).
 - **Pelo Claude**: peça "cria um atendente para a padaria" numa sessão com o plugin.
 
 Cada atendente tem nome, instruções, contatos que atende (vazio = todos), horário e se pode
@@ -1043,6 +1050,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
 | `update_agent` | Muda só os campos informados de um agente que já existe. |
+| `preview_agent_reply` | O que um agente responderia a uma conversa de teste, sem enviar nada. |
 | `delete_agent` | Apaga um agente de vez. |
 | `list_avisos` | Avisos e lembranças que os agentes conhecem. |
 | `add_aviso` | Acrescenta um aviso ou lembrança, sem mexer nos outros. |
@@ -1077,9 +1085,9 @@ qualquer um.
 | Início | Vê se o WhatsApp está conectado e se os agentes estão respondendo, o que pede você, e as tarefas. |
 | Conexão | Lê o QR code, que se renova sozinho; vê por que a conexão caiu e retoma. |
 | Modo autônomo | Liga e pausa todos os agentes de uma vez. |
-| Atividade | Vê, ao vivo, o que os agentes fizeram com cada conversa e por quê, com filtro por situação; pausa e retoma uma conversa. |
+| Atividade | Vê, ao vivo, o que os agentes fizeram com cada conversa e por quê, com filtro por situação; pausa e retoma uma conversa; marca como resolvida a que um agente passou a você. |
 | Avisos e lembranças | Guarda, edita e tira o que os agentes devem saber, com prazo e para quem. |
-| Agentes | Cria, edita, liga, desliga e apaga. |
+| Agentes | Cria, edita, liga, desliga e apaga; testa o que o agente responderia, sem enviar nada. |
 | Voz | Escolhe a voz ou envia o arquivo, ouve uma amostra, vê a última falha. |
 | Catálogo de imagens | Guarda, descreve, troca e apaga as imagens que os agentes podem enviar. |
 | Ferramentas | Liga servidores MCP, libera ferramentas e fixa argumentos. |
@@ -1095,8 +1103,9 @@ O que não é igual nos dois:
 - **Em nenhum dos dois:** o que só vale na subida e os caminhos de programa
   ([configuração geral](#configuração-geral)).
 
-O painel não mostra texto de mensagem: para ler as conversas, use o celular ou o Claude. Uma exceção
-possível: o "Erro completo" da tela Voz repete o que o servidor de voz respondeu.
+O painel não mostra texto de mensagem: para ler as conversas, use o celular ou o Claude. Duas
+exceções: o "Erro completo" da tela Voz repete o que o servidor de voz respondeu; e o teste de um
+agente mostra a resposta a uma mensagem que você mesmo digitou ali, nunca a conversa de um contato.
 
 ### Segurança
 
