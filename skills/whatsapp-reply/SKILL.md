@@ -19,9 +19,27 @@ Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta orde
    `passadaPor` é uma que um agente autônomo passou ao usuário por não saber responder: diga qual
    agente passou e trate primeiro. Ela sai da lista quando o usuário responde nela.
 4. **Ler**: para cada conversa que o usuário quiser tratar, chame `read_messages` com o `chat`
-   exatamente como veio da lista.
-5. **Rascunhar**: escreva a resposta e mostre ao usuário: destinatário e texto completo.
+   exatamente como veio da lista. Se a conversa vier cortada no meio de um assunto, leia mais
+   (`limit` até 100) antes de rascunhar.
+5. **Rascunhar**: escreva a resposta e mostre ao usuário: destinatário e texto completo. Veja
+   "Como rascunhar", abaixo.
 6. **Enviar**: só depois de o usuário aprovar aquele rascunho, chame `send_message`.
+
+## Como rascunhar
+
+O rascunho sai em nome do usuário: tem de parecer escrito por ele, para aquela pessoa.
+
+- **Siga o jeito dele naquela conversa.** As mensagens com `deMim: 1` são dele: repare no tamanho,
+  no tratamento ("você", "vc", "senhor"), na pontuação e nos emojis, e escreva igual. Sem mensagens
+  dele na conversa, acompanhe o registro do contato.
+- **Responda ao que foi perguntado, no tamanho da pergunta.** Mensagem de WhatsApp é curta: sem
+  saudação repetida no meio da conversa, sem fecho de e-mail, sem markdown.
+- **Use o que a conversa diz.** `[em resposta a "..."]` no fim de uma mensagem mostra a que ela
+  responde; `[imagem]`, `[documento: nome]` e `[localização: ...]` dizem o que chegou e você não vê.
+- **Não invente fato.** Preço, prazo, endereço, disponibilidade ou compromisso que o usuário não
+  disse e a conversa não mostra: pergunte a ele antes de escrever.
+- **Tom em dúvida, duas versões.** Assunto delicado, ou pessoa com quem você não sabe como ele
+  fala: ofereça duas versões curtas e deixe ele escolher.
 
 ## Servidor parado
 

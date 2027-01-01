@@ -90,6 +90,14 @@ async function tellOwner(chat: string, agente: string, motivo: string): Promise<
   return true
 }
 
+/** O recado de quando o servidor esteve fora e mensagens chegaram velhas demais para os agentes responderem. */
+async function tellLate(conversas: number): Promise<void> {
+  const me = selfJid()
+  if (!me) return
+  const [quantas, onde] = conversas === 1 ? ['Uma conversa ficou', 'Ela está'] : [`${conversas} conversas ficaram`, 'Elas estão']
+  await sendText(me, `${BOT_PREFIX}${quantas} sem resposta: as mensagens chegaram com mais de 10 minutos de atraso, e os agentes não respondem mensagem antiga. ${onde} entre as que esperam você.`, 'config')
+}
+
 const fileServers = () => readMcpFile(config.agentMcpConfig)
 /** O portão MCP, um por processo. Só atende depois que server.ts o liga à porta. */
 export const bridge = makeBridge({ fileServers, store, connect: makeConnect({ fileServers, store }) })
@@ -194,6 +202,7 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
       get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
     },
+    late: tellLate,
     // A passagem ao dono fica no banco: sobrevive a reinício, e o painel e list_unread_chats a contam.
     handoff: {
       since: (chats) => store.handoffs().find((h) => chats.includes(h.chat))?.ts,

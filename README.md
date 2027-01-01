@@ -645,7 +645,9 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
 - A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem
   tools. A exceção é o agente em que você preencheu `destinos` ou `ferramentas` (abaixo).
 - Só conversa individual, com mensagem recebida há menos de 10 minutos: texto, áudio transcrito ou
-  foto. Grupos ficam de fora.
+  foto. Grupos ficam de fora. Quando o servidor volta e chegam mensagens mais velhas que isso, os
+  agentes não as respondem, e você recebe um recado só no chat com você mesmo, dizendo quantas
+  conversas ficaram sem resposta.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio, ajustável).
 - O que o agente lê: as últimas 40 mensagens da conversa (até 8000 caracteres), com o dia e o horário
@@ -1058,7 +1060,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `delete_status` | Apaga para todos um Status publicado por aqui. |
 | `find_contacts` | Procura contatos pelo nome ou número e devolve os JIDs. |
 | `find_groups` | Procura grupos seus pelo nome e devolve os JIDs. Não libera destino. |
-| `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
+| `list_agents` | Agentes autônomos cadastrados, se o modo autônomo está ligado, e como cada agente andou nos últimos 7 dias. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
 | `update_agent` | Muda só os campos informados de um agente que já existe. |

@@ -35,7 +35,7 @@ import { ASSISTANT_PATH, bearerCheck, loopbackPort, openAssistantSession, openPo
 import { answerPanelAsk, COMO_ENTRAR, isPanelAsk, makePainel, readJson, requestAccessLink, type PainelDados, type PainelState, type PainelVoz } from '../src/painel.ts'
 import { readOrCreateToken } from '../src/token.ts'
 import { adjust, decide, nodeSupported, PLUGIN_OPTIONS, readHealth, serverEnv, serverFile } from '../src/cli.ts'
-import { explainEngineError } from '../src/errors.ts'
+import { EngineStop, explainEngineError } from '../src/errors.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, MAX_VOICE_BYTES, savedVoiceId, speak, storeVoiceFile, synthesize, voiceFilePath, voiceHint } from '../src/voice.ts'
 import { describeWait, nextReconnect } from '../src/reconnect.ts'
 import { bridgeBase, cutLines, expandEnv, filterResult, makeBridge, makeConnect, readMcpFile, writeRunConfig, type FileServer, type Upstream } from '../src/bridge.ts'
@@ -7088,4 +7088,41 @@ test('painel agentes: cada agente vem com os números dos últimos 7 dias, e nen
   const [, lista] = await api('GET', '/api/agentes')
   assert.deepEqual(lista.agentes[0].qualidade, { respostas: 1, assumidas: 1, passadas: 0 })
   assert.equal((await api('GET', '/api/atividade?situacao=dono_assumiu'))[1].linhas.length, 1)
+})
+
+// ---- Recusa e corte do modelo, e mensagens que chegam atrasadas ----
+
+test('motor api: recusa e corte têm motivo próprio, e a frase é para o dono', async (t) => {
+  let parada = 'refusal'
+  t.mock.method(anthropic().messages, 'create', (async () => ({ stop_reason: parada, content: [{ type: 'text', text: 'pela metade' }] })) as never)
+  const historia = [fala('1', em(20, 9, 0), 'oi')]
+  await assert.rejects(claudeReply('S', historia, AGENT, 0), (e: unknown) => e instanceof EngineStop && e.reason === 'motor_recusou')
+  parada = 'max_tokens'
+  await assert.rejects(claudeReply('S', historia, AGENT, 0), (e: unknown) => e instanceof EngineStop && e.reason === 'motor_cortou')
+  parada = 'pause_turn'
+  assert.equal(await claudeReply('S', historia, AGENT, 0), undefined)
+  assert.equal(explainEngineError(new EngineStop({ reason: 'motor_recusou' })), 'O Claude se recusou a responder a esta mensagem.')
+})
+
+test('atividade: a recusa do modelo fica registrada com o motivo, e nada é enviado', async (t) => {
+  const h = logged(t, { ask: async () => Promise.reject(new EngineStop({ reason: 'motor_recusou' })) })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual([h.sent.length, h.outcomes()], [0, ['sem_resposta/motor_recusou']])
+})
+
+test('agente: mensagens que chegam velhas demais viram um recado só ao dono, com quantas conversas foram', async (t) => {
+  const recados: number[] = []
+  const h = logged(t, { late: async (conversas) => void recados.push(conversas) })
+  const outra = 'b@s.whatsapp.net'
+  h.receive({ text: 'atrasada', ageMs: 11 * 60_000 })
+  h.receive({ text: 'atrasada também', ageMs: 12 * 60_000, chat: outra })
+  h.receive({ text: 'e mais uma', ageMs: 11 * 60_000 })
+  assert.deepEqual(recados, [], 'espera a leva inteira')
+  t.mock.timers.tick(30_000)
+  await new Promise(setImmediate)
+  assert.deepEqual(recados, [2])
+  assert.equal(h.sent.length, 0, 'ao contato, nada: mensagem antiga não é respondida')
+  t.mock.timers.tick(60_000)
+  assert.deepEqual(recados, [2], 'sem leva nova, sem recado novo')
 })

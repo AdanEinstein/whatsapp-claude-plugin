@@ -49,6 +49,8 @@ const MOTIVOS = {
   limite_dia: 'Os agentes já tinham chegado ao limite de respostas do dia.',
   anexo_nao_entregue: 'A resposta era um arquivo, e ele não pôde ser entregue.',
   motor_vazio: 'O Claude terminou sem escrever uma resposta.',
+  motor_recusou: 'O Claude se recusou a responder a esta mensagem.',
+  motor_cortou: 'A resposta do Claude foi cortada antes do fim, e nada foi enviado.',
   erro_motor: (detalhe) => frase(String(detalhe).replace(/\s*Tente mais tarde\.$/, '')) || 'O Claude deu erro antes de responder.',
   erro_envio: 'A resposta ficou pronta, mas o envio pelo WhatsApp falhou.',
   midia_sem_texto: 'Chegou só uma mídia, sem texto que o agente consiga ler.',

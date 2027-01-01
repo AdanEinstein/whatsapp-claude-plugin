@@ -15,7 +15,7 @@ import type { WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { agora, BOT_PREFIX } from './config-chat.ts'
 import { conversation, HOW_TO_READ, NO_PREFIX, PHOTOS_NOTE } from './conversa.ts'
-import { explainEngineError, PreviewRefused } from './errors.ts'
+import { EngineStop, explainEngineError, PreviewRefused } from './errors.ts'
 import { cleanName, fileKind, makeRateLimit, MAX_ATTACH_BYTES, MAX_ATTACHMENTS, sizeText, toJid, type Como } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
@@ -33,6 +33,8 @@ const MAX_PARTS = 10
 const MAX_AGE_MS = 10 * 60_000
 // A presença "digitando" expira em ~10 s no WhatsApp: renova antes disso enquanto o LLM pensa.
 const TYPING_REFRESH_MS = 8_000
+// Mensagens velhas demais chegam juntas, quando o servidor volta: o recado ao dono espera a leva inteira.
+const STALE_NOTICE_MS = 30_000
 // Minuto cheio: a conversa tenta de novo depois disto, em vez de ficar sem resposta.
 const MINUTE_RETRY_MS = 15_000
 // Teto da espera por mensagem em preparo: um pouco mais que uma transcrição inteira (1 min de ffmpeg + 5 de whisper).
@@ -219,6 +221,11 @@ export type Deps = {
     /** O recado ao dono, no chat dele consigo mesmo. `true` = saiu. Ausente = a conversa só fica pendente. */
     tell?: (chat: string, agent: string, motivo: string) => Promise<boolean>
   }
+  /**
+   * Presente = quando mensagens chegam velhas demais para responder (o servidor esteve fora), o dono recebe um recado
+   * só, com quantas conversas ficaram sem resposta. Sem isto elas só aparecem entre as que esperam o dono.
+   */
+  late?: (conversas: number) => Promise<unknown>
   /** Avisos e lembranças do dono que valem para este agente nesta conversa, já em texto; lidos a cada resposta. */
   notes?: (agent: Agent, chats: string[]) => string
   /** Presente = cada decisão final sobre uma conversa é registrada. Não pode rejeitar. Nunca recebe texto de mensagem. */
@@ -850,6 +857,24 @@ export function makeAgentRunner(d: Deps) {
     return out
   }
 
+  // As conversas cujas mensagens chegaram velhas demais nesta leva.
+  const stale = new Set<string>()
+  let staleTimer: NodeJS.Timeout | undefined
+  /** Uma conversa ficou sem resposta por atraso: entra no recado desta leva. Sem saldo de envio, o recado não sai. */
+  function lateFor(chat: string): void {
+    if (!d.late) return
+    stale.add(chat)
+    staleTimer ??= setTimeout(() => {
+      staleTimer = undefined
+      const conversas = stale.size
+      stale.clear()
+      if (!perMinute.left() || !perDay.left()) return logger.warn('agente: limite de envio atingido, recado de mensagens atrasadas não enviado')
+      perMinute()
+      perDay()
+      d.late!(conversas).catch((e) => logger.error(e))
+    }, STALE_NOTICE_MS)
+  }
+
   /** O recado da passagem, no chat do dono consigo mesmo. Devolve por que não saiu; vazio = saiu. */
   async function tellOwner(chat: string, agent: Agent, motivo: string): Promise<string> {
     if (!d.handoff?.tell) return ''
@@ -1014,7 +1039,8 @@ export function makeAgentRunner(d: Deps) {
       note(chat, agent.nome, passa ? 'passou_ao_dono' : 'respondida', semVoz ? 'sem_voz' : '', detalhe, times)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
-      note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', [filesDetail(files), explainEngineError(e)].filter(Boolean).join('; '))
+      if (e instanceof EngineStop) note(chat, agent.nome, 'sem_resposta', e.reason)
+      else note(chat, agent.nome, 'sem_resposta', etapa === 'motor' ? 'erro_motor' : 'erro_envio', [filesDetail(files), explainEngineError(e)].filter(Boolean).join('; '))
     } finally {
       busy.delete(chat) // antes de tudo: nada abaixo pode deixar o chat travado
       if (typing) {
@@ -1169,7 +1195,10 @@ export function makeAgentRunner(d: Deps) {
       }
       if (now() - ts > MAX_AGE_MS) {
         const agent = agentFor(chat)
-        if (agent) note(chat, agent.nome, 'sem_resposta', 'mensagem_antiga')
+        if (agent) {
+          note(chat, agent.nome, 'sem_resposta', 'mensagem_antiga')
+          lateFor(chat)
+        }
         return
       }
       const choice = choose(chat)
@@ -1210,8 +1239,11 @@ export async function claudeReply(system: string, history: StoredMessage[], agen
       },
     ],
   })
+  // Recusa e corte não são resposta vazia: cada um vai para o registro com o seu motivo, e nada é enviado.
+  if (res.stop_reason === 'refusal') throw new EngineStop({ reason: 'motor_recusou' })
+  if (res.stop_reason === 'max_tokens') throw new EngineStop({ reason: 'motor_cortou' })
   if (res.stop_reason !== 'end_turn') {
-    logger.warn({ stop: res.stop_reason }, 'agente: resposta incompleta ou recusada, nada enviado')
+    logger.warn({ stop: res.stop_reason }, 'agente: resposta incompleta, nada enviado')
     return undefined
   }
   return res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')

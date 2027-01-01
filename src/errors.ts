@@ -9,11 +9,25 @@ export class PreviewRefused extends Error {
   }
 }
 
+/**
+ * O modelo parou sem dar uma resposta que se possa enviar, e não por falha: recusou-se, ou foi cortado antes do fim.
+ * `reason` é o motivo que vai para o registro de atividade; a mensagem é para o dono.
+ */
+export class EngineStop extends Error {
+  readonly reason: 'motor_recusou' | 'motor_cortou'
+  constructor({ reason }: { reason: EngineStop['reason'] }) {
+    super(reason === 'motor_recusou' ? 'o Claude se recusou a responder a esta mensagem' : 'a resposta do Claude foi cortada antes do fim')
+    this.reason = reason
+  }
+}
+
 /** O que deu errado ao falar com o modelo, em uma frase que o dono entende e sem pedir que ele leia o log. */
 export function explainEngineError(e: unknown): string {
   const { message: raw, name, code, status } = (typeof e === 'object' && e ? e : {}) as { message?: unknown; name?: unknown; code?: unknown; status?: unknown }
   const message = typeof raw === 'string' ? raw : String(e)
   const says = (pattern: RegExp) => pattern.test(message)
+
+  if (e instanceof EngineStop) return `${message[0]!.toUpperCase()}${message.slice(1)}.`
 
   if (code === 'ENOENT' || code === 'EPIPE' || says(/ENOENT/i))
     return 'Claude Code não encontrado neste servidor (comando "claude"). Instale-o ou defina a chave da Claude API.'
