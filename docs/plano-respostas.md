@@ -1,7 +1,44 @@
 # Plano: respostas melhores dos agentes
 
-Proposto em 2027-01-01, sobre a versão 0.3.4. **Nada de `src/` mudou.** Este arquivo é o plano
-inteiro; cada passo abaixo cabe num plano numerado e num merge próprio, como os anteriores.
+Proposto em 2027-01-01, sobre a versão 0.3.4, e implementado no mesmo dia na branch
+`claude/fervent-euler-eiqf5b`, um commit por passo. O plano abaixo fica como foi escrito; o que de
+fato foi feito, e o que falta, está em "Estado".
+
+## Estado
+
+| Passo | Commit | Feito | Ficou de fora |
+|---|---|---|---|
+| 0 | `c5a9f47` | `decide` e `interpret`; os testes de antes passam sem mudança | nada |
+| 1 | `2eaf6eb` | `test/eval-respostas.ts`, 44 casos, regras por código e juiz; `--conferir` passa nos 44 | nenhuma rodada paga; o caso com foto |
+| 2 | `228075b` | hora sempre, conversa com horário nos dois motores, nome da agenda, citação, edição e apagamento, histórico de 40 mensagens com os dois endereços, localização, contato e documento | nada |
+| 3 | `d55c6b8` | prompt em parte estável e parte do momento, como escrever, nome interno, D3 e D4 | o cache no motor da API |
+| 4 | `2a0fe21` | marcador de passagem, tabela, recado, "esperam você" nos quatro lugares, Atividade com "Já resolvi" | marcar a conversa como não lida no WhatsApp (D6) |
+| 5 | `0f2d6c3` | `preview`, rota e bloco "Testar", ação no chat, tool MCP, passo na skill | nada |
+| 6 | `0eb0fe1` | roteiro no assistente e no painel, `list_agent_replies`, skill `whatsapp-review` | subir o limite das instruções (D8: fica em 8000) |
+| 7 | `22285b5` | situação "Dono assumiu", números por agente, frase no painel | nada |
+| 8 | `5abb19b` | motivos de recusa e corte, recado das mensagens atrasadas, orientação de rascunho | comparar modelo e esforço; modelo reserva para recusa |
+
+**O que foi conferido.** `npm run typecheck`, `npm run build` e `npm test` (533 de 534; a falha é o
+teste do atalho do `cli`, que pede Node 23.6, e esta máquina tem o 22.24). As telas novas foram
+abertas no navegador com o painel de desenvolvimento: teste de agente, "Passou ao dono" e "Já
+resolvi".
+
+**O que não foi conferido, e decide se isto pode ir para a `main`:**
+
+1. **Nenhuma resposta foi medida.** O modelo não foi chamado nenhuma vez. A redação nova do prompt
+   (passos 3 e 4) e a do assistente (passo 6) estão sem medida. O caminho: medir a versão antiga no
+   commit `2eaf6eb`, que já tem a medição e ainda responde como antes, e a nova na ponta da branch,
+   com os mesmos 44 casos; e rodar de novo `eval-avisos` e `eval-config`. As três paradas do passo 1
+   (casos, julgamento, custo) continuam valendo.
+2. **Nada foi conferido com uma conta de verdade.** Edição e apagamento pelo Baileys, contato com os
+   dois endereços no mesmo banco, e se o recado da passagem aparece no celular.
+
+**Decisões tomadas pela recomendação**, porque a ordem foi implementar: D1 (o nome da agenda vai
+sempre), D2 (o motor da API recebe a transcrição única), D3, D4, D5 (o recado sai sem destino
+configurado), D7 (juiz padrão `claude-sonnet-5-6`, trocável por `--juiz`) e D8. Qualquer uma se
+desfaz num commit pequeno.
+
+A versão não foi mudada: continua 0.3.4. A página de divulgação (`site/`) também não.
 
 ## Objetivo
 
