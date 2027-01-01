@@ -365,6 +365,13 @@ jeitos:
   ```
 
 - **Pelo painel**: em "Agentes". Você liga, desliga e edita na mesma tela.
+
+**Testar antes de ligar.** Escreva como se fosse um contato e veja o que o atendente responderia,
+sem nada sair: na tela do agente, no painel, em "Testar" (vale o que está na tela, mesmo sem
+salvar); no chat com você mesmo, `agente, testa o atendente padaria: quanto custa o bolo?`; ou
+pedindo ao Claude da sua sessão. O teste diz também o que mais aconteceria: se ele ficaria calado,
+passaria a conversa a você, mandaria uma imagem ou um aviso. As ferramentas do agente não rodam no
+teste, e cada teste é uma chamada ao modelo (seis por minuto, um de cada vez).
 - **Pelo Claude**: peça "cria um atendente para a padaria" numa sessão com o plugin.
 
 Cada atendente tem nome, instruções, contatos que atende (vazio = todos), horário e se pode
@@ -442,7 +449,23 @@ por 30 dias.
 **Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo, mas
 pode escrever num grupo que você liberar, por exemplo para avisar a equipe de um pedido.
 
-**O atendente me avisa quando precisa de mim?** Sim. No chat com você mesmo, peça "agente, faz o
+**As respostas do atendente não estão boas. O que eu faço?** Quase sempre falta algo nas instruções
+dele. Três caminhos: no chat com você mesmo, diga o que ele errou ("agente, o loja andou oferecendo
+entrega e a gente não entrega") e o assistente põe a regra nas instruções; numa sessão do Claude com
+o plugin, peça "revisa as respostas do atendente loja", e ele lê as conversas recentes, aponta o que
+não serviu e propõe a mudança para você aprovar; ou edite as instruções no painel. Nos três, teste
+antes de confiar: o teste mostra a resposta nova sem enviar nada.
+
+**E quando o atendente não sabe responder?** Ele passa a conversa a você. Ao contato ele diz o que
+as suas instruções mandam para esse caso (sem isso, que a resposta fica com você, sem prometer
+prazo). A conversa entra em "esperam você", no painel e em `list_unread_chats`, e você recebe um
+recado no chat com você mesmo: `🤖 atendente: Fulano (+55...) precisa de você. <o que ele quer>`.
+O recado sai da sua própria conta, então o celular não toca: é um bilhete, não um alerta. A
+conversa espera até você escrever nela, tocar em "Já resolvi" na Atividade, ou passarem três dias.
+Enquanto isso o atendente segue respondendo o que sabe, sem repetir a promessa. Vale nos dois
+motores e não precisa de destino liberado.
+
+**O atendente me avisa de outras coisas?** Sim. No chat com você mesmo, peça "agente, faz o
 atendente loja me avisar no grupo Pedidos": ele acha o grupo pelo nome, confirma com você, manda
 uma mensagem de teste e libera. Diga nas instruções em que situação avisar. Veja
 [agente aberto](#agente-aberto-tools-e-outros-destinos).
@@ -622,11 +645,30 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
 - A resposta vai só para a conversa que escreveu; o modelo não escolhe destinatário e não tem
   tools. A exceção é o agente em que você preencheu `destinos` ou `ferramentas` (abaixo).
 - Só conversa individual, com mensagem recebida há menos de 10 minutos: texto, áudio transcrito ou
-  foto. Grupos ficam de fora.
+  foto. Grupos ficam de fora. Quando o servidor volta e chegam mensagens mais velhas que isso, os
+  agentes não as respondem, e você recebe um recado só no chat com você mesmo, dizendo quantas
+  conversas ficaram sem resposta.
 - Você respondeu pelo celular: o agente sai daquela conversa pelo tempo de pausa.
 - Várias mensagens seguidas viram uma resposta só (espera 8 s de silêncio, ajustável).
-- Nem toda mensagem pede resposta: se as instruções disserem em que situação ficar calado, o agente
-  não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- O que o agente lê: as últimas 40 mensagens da conversa (até 8000 caracteres), com o dia e o horário
+  de cada uma, juntando os dois endereços do contato (número e `@lid`); o dia e a hora de agora; e o
+  nome que você deu ao contato na agenda, nunca o apelido que ele mesmo escolheu. Ele é orientado a
+  usar no máximo o primeiro nome. Resposta a uma mensagem específica chega com o trecho citado.
+- Mensagem que o contato edita ou apaga antes da resposta é respondida já corrigida, ou não é
+  respondida. Editada depois de respondida, não gera resposta nova.
+- Nem toda mensagem pede resposta: a que só encerra a conversa ("ok", "obrigado") fica sem resposta
+  ou leva um fecho de poucas palavras, e se as instruções disserem em que situação ficar calado, o
+  agente não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- Quando só você pode resolver (ele não sabe, a decisão é sua, ou as instruções mandam chamar
+  você), o agente passa a conversa: ela fica em "esperam você" e sai um recado no seu chat com você
+  mesmo. O motivo vai só nesse recado; o registro de atividade e o painel não o guardam.
+- Quando você escreve numa conversa até 15 minutos depois de o agente responder, a Atividade
+  registra "Dono assumiu". Isso não prova que a resposta foi ruim, mas com volume é sinal: se em
+  sete dias você assumiu um quarto das respostas de um agente, ou ele passou a você quatro em cada
+  dez conversas, o painel sugere rever as instruções dele, na lista de agentes e na tela do agente.
+- O nome do agente é só seu: ele não se apresenta com esse nome. Como ele se identifica ao contato
+  (como você, ou como alguém que atende por você) vai nas instruções. Perguntado a sério se é uma
+  pessoa ou um robô, ele não nega que a resposta é automática.
 - Reações: o agente reage com emoji só nas conversas em que você mesmo já reagiu pelo menos duas
   vezes no período guardado, só com os emojis que você usa ali, e nunca em duas vezes seguidas.
   Para proibir, escreva "não reaja" nas instruções do agente.
@@ -1004,8 +1046,9 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `set_chat_pause` | Tira o agente de uma conversa por um tempo, ou devolve antes da hora. |
 | `set_assistant_name` | Troca a palavra que chama o assistente de configuração (padrão `agente`). |
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
-| `list_unread_chats` | Conversas com mensagens não lidas. |
+| `list_unread_chats` | Conversas que esperam você: com mensagens não lidas, ou que um agente passou a você. |
 | `read_messages` | Últimas mensagens de uma conversa. |
+| `list_agent_replies` | As conversas em que um agente respondeu, com o que veio antes e depois, para rever como ele responde. |
 | `list_activity` | O que os agentes fizeram com cada conversa e por quê, sem texto de mensagem. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |
 | `send_image` | Envia imagem com legenda; mesmas travas do texto. |
@@ -1017,10 +1060,11 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `delete_status` | Apaga para todos um Status publicado por aqui. |
 | `find_contacts` | Procura contatos pelo nome ou número e devolve os JIDs. |
 | `find_groups` | Procura grupos seus pelo nome e devolve os JIDs. Não libera destino. |
-| `list_agents` | Agentes autônomos cadastrados e se o modo autônomo está ligado. |
+| `list_agents` | Agentes autônomos cadastrados, se o modo autônomo está ligado, e como cada agente andou nos últimos 7 dias. |
 | `set_agent` | Cria ou substitui um agente autônomo. |
 | `set_agent_active` | Liga ou desliga um agente pelo nome, sem mexer no resto. |
 | `update_agent` | Muda só os campos informados de um agente que já existe. |
+| `preview_agent_reply` | O que um agente responderia a uma conversa de teste, sem enviar nada. |
 | `delete_agent` | Apaga um agente de vez. |
 | `list_avisos` | Avisos e lembranças que os agentes conhecem. |
 | `add_aviso` | Acrescenta um aviso ou lembrança, sem mexer nos outros. |
@@ -1055,9 +1099,9 @@ qualquer um.
 | Início | Vê se o WhatsApp está conectado e se os agentes estão respondendo, o que pede você, e as tarefas. |
 | Conexão | Lê o QR code, que se renova sozinho; vê por que a conexão caiu e retoma. |
 | Modo autônomo | Liga e pausa todos os agentes de uma vez. |
-| Atividade | Vê, ao vivo, o que os agentes fizeram com cada conversa e por quê, com filtro por situação; pausa e retoma uma conversa. |
+| Atividade | Vê, ao vivo, o que os agentes fizeram com cada conversa e por quê, com filtro por situação; pausa e retoma uma conversa; marca como resolvida a que um agente passou a você. |
 | Avisos e lembranças | Guarda, edita e tira o que os agentes devem saber, com prazo e para quem. |
-| Agentes | Cria, edita, liga, desliga e apaga. |
+| Agentes | Cria, edita, liga, desliga e apaga; testa o que o agente responderia, sem enviar nada. |
 | Voz | Escolhe a voz ou envia o arquivo, ouve uma amostra, vê a última falha. |
 | Catálogo de imagens | Guarda, descreve, troca e apaga as imagens que os agentes podem enviar. |
 | Ferramentas | Liga servidores MCP, libera ferramentas e fixa argumentos. |
@@ -1073,8 +1117,9 @@ O que não é igual nos dois:
 - **Em nenhum dos dois:** o que só vale na subida e os caminhos de programa
   ([configuração geral](#configuração-geral)).
 
-O painel não mostra texto de mensagem: para ler as conversas, use o celular ou o Claude. Uma exceção
-possível: o "Erro completo" da tela Voz repete o que o servidor de voz respondeu.
+O painel não mostra texto de mensagem: para ler as conversas, use o celular ou o Claude. Duas
+exceções: o "Erro completo" da tela Voz repete o que o servidor de voz respondeu; e o teste de um
+agente mostra a resposta a uma mensagem que você mesmo digitou ali, nunca a conversa de um contato.
 
 ### Segurança
 
@@ -1204,8 +1249,9 @@ acesso". No WhatsApp, remova o aparelho perdido de "Dispositivos conectados".
   no pareamento). Contato novo ou renomeado chega sozinho depois. Se a busca por nome não achar
   alguém que está na sua agenda, veja o log do servidor; parear de novo também traz tudo.
 - `destinos`, `ferramentas` e `entregas` só valem no motor `claude -p`. O atendente não responde dentro de grupos.
-- Uma conta por instância; texto, áudio transcrito e, no modo autônomo, foto (outras mídias
-  aparecem como `[tipo]`).
+- Uma conta por instância; texto, áudio transcrito e, no modo autônomo, foto. Localização chega com
+  o nome e o endereço; documento e cartão de contato, só com o nome; as outras mídias aparecem como
+  `[tipo]`, e o agente não responde a uma mídia que não consegue ler.
 
 ## Desenvolvimento
 
@@ -1216,6 +1262,20 @@ npm run typecheck   # tsc estrito, sem emitir
 npm test            # unidade: sem rede
 npm run check       # smoke: sobe o servidor e pede um QR real (precisa de internet)
 ```
+
+As medições chamam o modelo de verdade, custam uso e não entram no `npm test`. Rode antes e depois de
+mexer num prompt, no que o agente recebe de contexto ou no modelo:
+
+```bash
+node test/eval-respostas.ts --conferir   # confere as regras dos casos, sem chamar o modelo
+node test/eval-respostas.ts              # respostas dos agentes: conversas de exemplo, julgadas por código e por um modelo juiz
+node test/eval-avisos.ts                 # o agente usa o aviso do dono em vez de repassar a pergunta
+node test/eval-config.ts                 # o assistente de configuração faz o que o dono pediu
+```
+
+Cada rodada de `eval-respostas` fica numa pasta de `data/eval/respostas/` (`--variante baseline`, `v1`, ...),
+com uma linha por resposta e a conversa inteira de cada uma, para comparar antes e depois. Caso tirado de
+conversa de verdade vai em `data/eval-respostas.local.json`, que o git ignora.
 
 ```
 src/
@@ -1235,6 +1295,7 @@ src/
   agent.ts        modo autônomo: decisão de responder, chamada ao LLM, pausas e limites; envio a pedido do dono
   config-chat.ts  chat de configuração no WhatsApp; regras de agentes, avisos e destinos que o painel também usa
   claude-cli.ts   motor `claude -p`: respostas pelo Claude Code instalado, sem chave
+  conversa.ts     como a conversa é mostrada ao modelo: dia, horário e quem falou, igual nos dois motores
   llm.ts          cliente da Claude API
   bridge.ts       ponte MCP: ferramentas dos agentes, com liberação em dois níveis
   catalog.ts      catálogo de imagens
@@ -1248,7 +1309,7 @@ painel/          telas do painel: HTML, CSS e JavaScript de módulo, sem build
 hooks/           hook que liga o servidor quando uma sessão do Claude começa
 site/            página de divulgação
 test/            unit.test.ts, painel*.test.js, smoke.test.ts; painel-dev.ts abre o painel com dados de exemplo
-skills/          skills whatsapp-reply, whatsapp-agents e whatsapp-config
+skills/          skills whatsapp-reply, whatsapp-agents, whatsapp-config e whatsapp-review
 assets/logo/     logo, ícone e guia de uso (assets/logo/README.md)
 docs/            plano, desenho da ponte MCP e histórico de decisões
 ```

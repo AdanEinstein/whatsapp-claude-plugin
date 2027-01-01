@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, mostrarEndereco, mudancas, notaDoHorario, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaQualidade, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, MAX_FALAS_DE_TESTE, mostrarEndereco, mudancas, notaDoHorario, notasDoTeste, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, pedidoDeTeste, ROTEIRO, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -153,4 +153,45 @@ test('uma linha por pessoa: o número e o LID do mesmo contato não viram dois',
   assert.equal(resumo(agente({ contatos: `${NUMERO},${LID}` }), { nomes: ['Bruno Lima'], pessoas: 1 }), 'Atende Bruno Lima, sempre')
   assert.equal(fraseDoCalado({ cala: 'loja', contatos: [NUMERO, LID] }, ['Bruno Lima']), 'Enquanto ele observa, "loja" não responde a Bruno Lima.')
   assert.match(fraseDoCalado({ cala: 'loja', contatos: ['1', '2', '3', '4'] }, ['A', 'B', 'C']), /a 3 contatos\./)
+})
+
+test('testar: o pedido leva o agente como está na tela, e o servidor o aceita', () => {
+  const f = { ...paraFormulario(agente({ instrucoes: 'Atende a padaria.', destinos: '5511988880000' })), instrucoes: 'Atende a padaria, sem salvar ainda.' }
+  const falas = Array.from({ length: 25 }, (_, i) => ({ de: i % 2 ? 'agente' : 'contato', texto: `fala ${i}` }))
+  const pedido = pedidoDeTeste('loja', f, falas)
+  assert.equal(agentInput.strict().safeParse(pedido.agente).success, true)
+  assert.deepEqual([pedido.agente.nome, pedido.agente.ativo, pedido.agente.instrucoes], ['loja', false, 'Atende a padaria, sem salvar ainda.'])
+  assert.deepEqual([pedido.conversa.length, pedido.conversa.at(-1).texto], [MAX_FALAS_DE_TESTE, 'fala 24'])
+  assert.equal(pedidoDeTeste('', f, []).agente.nome, 'teste', 'agente novo ainda sem nome')
+})
+
+test('testar: o que mais aconteceria, em frases', () => {
+  const r = (mais = {}) => ({ mensagens: ['oi'], emAudio: false, calado: false, avisos: 0, semFerramentas: false, ms: 1, ...mais })
+  assert.deepEqual(notasDoTeste(r()), [])
+  assert.deepEqual(notasDoTeste(r({ mensagens: [], calado: true })), ['Ele ficaria calado: para ele, esta mensagem não pede resposta.'])
+  assert.deepEqual(notasDoTeste(r({ mensagens: [] })), ['Ele não escreveria nada ao contato.'])
+  assert.deepEqual(notasDoTeste(r({ mensagens: [], passaria: '' })), ['Passaria a conversa a você.'])
+  assert.deepEqual(notasDoTeste(r({ emAudio: true, imagem: 'cardapio', passaria: 'quer desconto', avisos: 2, semFerramentas: true })), [
+    'Iria como mensagem de voz.',
+    'Mandaria a imagem "cardapio" do catálogo.',
+    'Passaria a conversa a você: quer desconto.',
+    'Mandaria 2 avisos aos lugares em que ele avisa.',
+    'As ferramentas dele não rodam no teste.',
+  ])
+})
+
+test('roteiro das instruções: as seis partes, e o servidor o aceita como instruções', () => {
+  for (const parte of ['Quem você é para o contato:', 'Como fala:', 'O que você sabe:', 'O que você não pode prometer:', 'Quando não souber:', 'Quando ficar calado:']) assert.ok(ROTEIRO.includes(parte), parte)
+  assert.equal(agentInput.safeParse(agente({ instrucoes: ROTEIRO })).success, true)
+  assert.equal(validar({ ...paraFormulario(agente()), instrucoes: ROTEIRO }, false).instrucoes, undefined)
+})
+
+test('como o agente anda: só fala com volume, e sugere rever as instruções', () => {
+  const q = (respostas, assumidas, passadas = 0) => fraseDaQualidade({ respostas, assumidas, passadas })
+  assert.equal(q(4, 4), '', 'com poucas respostas, nada a dizer')
+  assert.equal(q(20, 4), '', 'abaixo de um quarto')
+  assert.equal(q(20, 6), 'Nos últimos 7 dias você assumiu a conversa depois de 6 das 20 respostas dele. Vale rever as instruções.')
+  assert.equal(q(20, 0, 8), 'Nos últimos 7 dias ele passou a você 8 das 20 conversas que atendeu. Pode faltar informação nas instruções.')
+  assert.equal(q(20, 0, 7), '')
+  assert.equal(fraseDaQualidade(undefined), '', 'servidor antigo, sem os números')
 })

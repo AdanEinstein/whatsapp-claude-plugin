@@ -2,10 +2,10 @@
 import { appendFile, chmod, mkdir, rm } from 'node:fs/promises'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, getAudioDuration, jidNormalizedUser, useSqliteAuthState, type WAMessage } from 'baileys'
+import makeWASocket, { areJidsSameUser, DisconnectReason, downloadMediaMessage, generateMessageIDV2, getAudioDuration, jidNormalizedUser, useSqliteAuthState, WAMessageStubType, type WAMessage } from 'baileys'
 import { config } from './config.ts'
 import { logger } from './logger.ts'
-import { AGENT_REACTED, hideSecrets, openStore, type ContactInput } from './store.ts'
+import { AGENT_REACTED, DELETED, hideSecrets, messageText, openStore, type ContactInput } from './store.ts'
 import { keepPhoto } from './photos.ts'
 import { attachedVoice, attachmentContent, loadImage } from './guard.ts'
 import type { Attachment } from './agent.ts'
@@ -87,6 +87,12 @@ export const setOwnerTypingHook = (hook: (chat: string, typing: boolean) => void
 export const setUpsertHook = (hook: UpsertHook): void => {
   upsertHook = hook
 }
+type EditHook = (chat: string, id: string, what: 'editada' | 'apagada') => void
+let editHook: EditHook | undefined
+/** Avisado quando uma mensagem já guardada é editada ou apagada por quem a mandou. */
+export const setEditHook = (hook: EditHook): void => {
+  editHook = hook
+}
 
 /**
  * A agenda (o nome que o dono salvou em cada contato) vem numa coleção de sincronização que o
@@ -147,6 +153,24 @@ export async function connect(): Promise<void> {
         const left = (arriving.get(chat) ?? 1) - 1
         if (left > 0) arriving.set(chat, left)
         else arriving.delete(chat)
+      }
+    }
+  })
+  // Edição e apagamento chegam como atualização de uma mensagem já entregue. O histórico passa a dizer o que o
+  // contato quis dizer, e o agente não responde ao que foi corrigido ou retirado.
+  s.ev.on('messages.update', (updates) => {
+    for (const u of updates) {
+      try {
+        const chat = u.key?.remoteJid
+        const id = u.key?.id
+        if (!chat || !id) continue
+        const edited = u.update.message?.editedMessage?.message
+        const revoked = u.update.message === null && u.update.messageStubType === WAMessageStubType.REVOKE
+        const text = edited ? messageText({ message: edited }) : revoked ? DELETED : undefined
+        if (text === undefined || !store.edit(chat, id, hideSecrets(text))) continue // confirmação de entrega, ou mensagem que não está no banco
+        editHook?.(chat, id, edited ? 'editada' : 'apagada')
+      } catch (e) {
+        logger.error(e) // uma atualização estranha não derruba o servidor
       }
     }
   })

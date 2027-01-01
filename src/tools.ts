@@ -7,10 +7,13 @@ import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
+import { previewText } from './config-chat.ts'
 import { activeShape, addAviso, agentPatchShape, agentShape, approvedTargets, assistantName, assistantNameShape, autonomousOn, avisoFields, avisos, matchGroups, pauseShape, publishStatus, removeAviso, removeStatus, saveAgent, serverTargets, setAgentActive, setAutonomous, setChatPause, statuses, statusShape, updateAgent } from './config-chat.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { loadImage, makeSendGuard, toJid } from './guard.ts'
 import { COMO_ENTRAR } from './painel.ts'
 import { describeSettings } from './settings.ts'
+import { testAgent } from './teste.ts'
 import { isVoiceFile, shownTtsUrl, voiceFilePath, voiceOn } from './voice.ts'
 import { connect, ensureConnected, getState, listGroups, otherSessionActive, sendImage, sendText, statusWire, store, waitForQr } from './whatsapp.ts'
 
@@ -183,10 +186,11 @@ export function buildServer(): McpServer {
     'list_unread_chats',
     {
       description:
-        'Conversas com mensagens recebidas ainda não lidas, da mais recente para a mais antiga. ' +
-        'Só enxerga mensagens que chegaram com o servidor ligado.',
+        'Conversas que esperam o usuário, da mais recente para a mais antiga: as que têm mensagens recebidas ainda ' +
+        'não lidas e as que um agente autônomo passou a ele por não saber responder (`passadaPor` traz o nome do ' +
+        'agente; essas podem vir com `naoLidas` 0). Só enxerga mensagens que chegaram com o servidor ligado.',
     },
-    async () => untrusted(store.unreadChats()),
+    async () => untrusted(store.waitingChats()),
   )
 
   server.registerTool(
@@ -194,7 +198,7 @@ export function buildServer(): McpServer {
     {
       description:
         'O que os agentes autônomos fizeram com as mensagens recebidas, da mais recente para a mais antiga: hora, ' +
-        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono) e ' +
+        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono, passou_ao_dono, dono_assumiu) e ' +
         'motivo. Use para responder "por que o agente não respondeu". Não traz texto de mensagem.',
       inputSchema: {
         limite: z.number().int().min(1).max(200).default(50),
@@ -213,6 +217,40 @@ export function buildServer(): McpServer {
           situacao: a.outcome,
           motivo: a.reason,
           detalhe: a.detail,
+        })),
+      )
+    },
+  )
+
+  server.registerTool(
+    'list_agent_replies',
+    {
+      description:
+        'As conversas em que um agente autônomo respondeu ou passou a conversa ao usuário, da mais recente para a ' +
+        'mais antiga, cada uma com as mensagens em volta da resposta e o que veio depois (`deMim` 1 = saiu da conta ' +
+        'do usuário: o agente ou o próprio usuário). Serve para rever como um agente anda respondendo. Não marca ' +
+        'nada como lido. Uma linha por conversa.',
+      inputSchema: {
+        agente: z.string().optional().describe('Nome exato do agente; vazio = todos'),
+        limite: z.number().int().min(1).max(20).default(8).describe('Quantas conversas'),
+      },
+    },
+    async ({ agente, limite }) => {
+      const seen = new Set<string>()
+      const rows = store
+        .activity(1_000)
+        .filter((a) => (a.outcome === 'respondida' || a.outcome === 'passou_ao_dono') && (!agente || a.agent === agente))
+        // Uma linha por conversa: a decisão mais recente, e a conversa em volta já mostra as anteriores.
+        .filter((a) => !seen.has(a.chat) && seen.add(a.chat))
+        .slice(0, limite)
+      return untrusted(
+        rows.map((a) => ({
+          quando: new Date(a.ts).toISOString(),
+          agente: a.agent,
+          situacao: a.outcome,
+          chat: a.chat,
+          nome: store.contactOf(a.chat).nome,
+          conversa: store.around(a.chat, Math.floor(a.ts / 1000) + 1, 12, 4).map((m) => ({ deMim: m.deMim, quando: new Date(m.ts * 1000).toISOString(), texto: m.texto })),
         })),
       )
     },
@@ -387,18 +425,22 @@ export function buildServer(): McpServer {
     {
       description:
         'Agentes autônomos cadastrados e se o modo autônomo está ligado neste servidor (WHATSAPP_AGENT=on). ' +
-        'Um agente ativo responde sozinho, sem aprovação, às conversas individuais do seu escopo.',
+        'Um agente ativo responde sozinho, sem aprovação, às conversas individuais do seu escopo. `ultimos7Dias` ' +
+        'diz como cada um anda: quantas vezes respondeu, em quantas o usuário assumiu a conversa logo depois, e ' +
+        'quantas conversas o agente passou a ele por não saber responder.',
     },
-    async () =>
-      text(
+    async () => {
+      const quality = store.agentQuality(Date.now() - 7 * 86_400_000)
+      return text(
         JSON.stringify({
           modoAutonomoLigado: autonomousOn(store),
           motor: config.agentEngine,
           mcpDosAgentesConfigurado: !!config.agentMcpConfig,
           destinosPermitidosNoServidor: serverTargets(store).map((s) => s.trim()).filter(Boolean),
-          agentes: store.agents(),
+          agentes: store.agents().map((a) => ({ ...a, ultimos7Dias: quality[a.nome] ?? { respostas: 0, assumidas: 0, passadas: 0 } })),
         }),
-      ),
+      )
+    },
   )
 
   server.registerTool(
@@ -494,6 +536,30 @@ export function buildServer(): McpServer {
       const done = updateAgent(store, patch)
       if (!done) return fail(`Não existe agente "${patch.nome}".`)
       return text(done + (patch.ativo && !autonomousOn(store) ? offNote() : ''))
+    },
+  )
+
+  server.registerTool(
+    'preview_agent_reply',
+    {
+      description:
+        'Mostra o que um agente responderia a uma conversa de teste, sem enviar nada a ninguém. Use antes de ligar ' +
+        'um agente e depois de mudar as instruções dele; funciona com o agente desligado. `mensagens` é a conversa: ' +
+        'o que o contato escreveria e, para continuar um teste, o que o agente respondeu antes; a última é sempre do ' +
+        'contato. As ferramentas do agente não rodam no teste. Cada teste é uma chamada ao modelo.',
+      inputSchema: {
+        nome: z.string().describe('Nome exato do agente'),
+        mensagens: z.array(z.object({ de: z.enum(['contato', 'agente']), texto: z.string().min(1).max(2000) })).min(1).max(20),
+      },
+    },
+    async ({ nome, mensagens }) => {
+      const agent = store.agents().find((a) => a.nome === nome)
+      if (!agent) return fail(`Não existe agente "${nome}".`)
+      try {
+        return text(`Nada foi enviado. O agente "${nome}" responderia:\n${previewText(await testAgent(agent, mensagens))}`)
+      } catch (e) {
+        return fail(e instanceof PreviewRefused ? e.message : explainEngineError(e))
+      }
     },
   )
 

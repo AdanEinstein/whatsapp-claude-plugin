@@ -3,6 +3,10 @@ import { DatabaseSync } from 'node:sqlite'
 import type { WAMessage } from 'baileys'
 
 export type UnreadChat = { chat: string; naoLidas: number; ts: number; nome: string | null; ultima: string }
+/** Uma conversa que espera o dono. `passadaPor`: o agente que a passou a ele, quando foi isso. */
+export type WaitingChat = UnreadChat & { passadaPor?: string }
+/** Uma passagem de conversa ao dono vale até ele escrever nela, dizer que resolveu, ou passar este tempo. */
+export const HANDOFF_MS = 3 * 86_400_000
 export type StoredMessage = {
   id: string
   deMim: number
@@ -12,7 +16,6 @@ export type StoredMessage = {
   texto: string
 }
 
-/** Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. */
 /** Conteúdo da mensagem sem os invólucros de mensagem temporária e de visualização única. */
 export function innerContent(m: Pick<WAMessage, 'message'>) {
   const content = m.message
@@ -25,22 +28,68 @@ export function innerContent(m: Pick<WAMessage, 'message'>) {
   )
 }
 
-export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
-  const inner = innerContent(m)
-  if (!inner) return undefined
+/** Texto de terceiros dentro de um rótulo: uma linha só e curto. */
+const oneLine = (s: string, max: number): string => {
+  const flat = s.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+/** Num rótulo `[tipo: texto]`, o texto não pode fechar o colchete; no trecho citado, não pode fechar as aspas. */
+const inLabel = (s: string, max: number): string => oneLine(s.replaceAll(']', ')'), max)
+const inQuotes = (s: string, max: number): string => oneLine(s.replaceAll('"', "'"), max)
+
+const QUOTE = / ?\[em resposta a "[^"\n]*"\]$/
+/**
+ * O texto sem o rótulo da mensagem citada. Para quem decide pelo texto inteiro (é só uma mídia?) e para o chat de
+ * configuração, em que o trecho citado pode ser texto que um agente escreveu e que o modelo de lá não deve ler.
+ */
+export const withoutQuote = (text: string): string => text.replace(QUOTE, '')
+/** Como uma mensagem apagada pelo remetente fica guardada. */
+export const DELETED = '[mensagem apagada]'
+/**
+ * O texto é só o rótulo de uma mídia que o agente não consegue ler (figurinha, áudio sem transcrição, documento,
+ * cartão de contato)? Localização com nome ou endereço não conta: há o que ler.
+ */
+export function mediaOnly(text: string): boolean {
+  const plain = withoutQuote(text)
+  return /^\[[\p{L}\p{N}_]+(?:: [^\]\n]*)?\]$/u.test(plain) && !plain.startsWith('[localização: ')
+}
+
+/** O conteúdo da própria mensagem, sem o que ela cita. */
+function ownText(inner: NonNullable<ReturnType<typeof innerContent>>): string | undefined {
   // Foto leva o marcador mesmo com legenda: é por ele que o agente sabe que veio uma imagem.
   if (inner.imageMessage) return `[imagem] ${inner.imageMessage.caption ?? ''}`.trim()
   // Reação leva o emoji: é por ele que o agente aprende o hábito do dono. Reação retirada (sem emoji) não é mensagem.
   if (inner.reactionMessage) return inner.reactionMessage.text ? `[reagiu ${inner.reactionMessage.text}]` : undefined
-  const text =
-    inner.conversation ??
-    inner.extendedTextMessage?.text ??
-    inner.videoMessage?.caption ??
-    inner.documentMessage?.caption
+  // Documento leva o nome do arquivo: o agente não o abre, mas sabe o que chegou.
+  const doc = inner.documentMessage ?? inner.documentWithCaptionMessage?.message?.documentMessage
+  if (doc) return `[documento${doc.fileName ? `: ${inLabel(doc.fileName, 80)}` : ''}] ${doc.caption ?? ''}`.trim()
+  const text = inner.conversation ?? inner.extendedTextMessage?.text ?? inner.videoMessage?.caption
   if (text) return text
+  if (inner.locationMessage) {
+    const where = [inner.locationMessage.name, inner.locationMessage.address].filter(Boolean).join(', ')
+    return where ? `[localização: ${inLabel(where, 120)}]` : '[localização]'
+  }
+  if (inner.liveLocationMessage) return '[localização]'
+  if (inner.contactMessage) return `[contato${inner.contactMessage.displayName ? `: ${inLabel(inner.contactMessage.displayName, 60)}` : ''}]`
   // Em grupo, a chave de criptografia do remetente vem junto da mensagem, e antes dela: não é o conteúdo.
   const kind = Object.keys(inner).find((k) => k.endsWith('Message') && k !== 'protocolMessage' && !/senderKeyDistributionMessage$/i.test(k))
   return kind ? `[${kind.replace(/Message$/, '')}]` : undefined
+}
+
+/**
+ * Texto legível de uma mensagem; mídia sem legenda vira `[tipo]`; sem conteúdo útil, undefined. Resposta a uma
+ * mensagem específica termina com `[em resposta a "trecho"]`: no fim, para quem lê o começo do texto (o marcador de
+ * foto, a palavra que chama o assistente) continuar lendo o mesmo.
+ */
+export function messageText(m: Pick<WAMessage, 'message'>): string | undefined {
+  const inner = innerContent(m)
+  if (!inner) return undefined
+  const own = ownText(inner)
+  if (own === undefined || inner.reactionMessage) return own
+  const holder = inner.extendedTextMessage ?? inner.imageMessage ?? inner.videoMessage ?? inner.documentMessage ?? inner.audioMessage ?? inner.stickerMessage ?? inner.locationMessage ?? inner.contactMessage
+  const quoted = holder?.contextInfo?.quotedMessage
+  const cited = quoted ? ownText(innerContent({ message: quoted }) ?? {}) : undefined
+  return cited ? `${own} [em resposta a "${inQuotes(cited, 120)}"]` : own
 }
 
 /** Chave da Claude API colada num texto. O chat de configuração usa o mesmo padrão para não a entregar ao modelo. */
@@ -118,7 +167,9 @@ export type McpToolRow = {
 export const mcpToolName = (servidor: string, ferramenta: string): string =>
   `mcp__${servidor.replace(/[^\w-]/g, '_')}__${ferramenta.replace(/[^\w-]/g, '_')}`
 
-export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
+export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono' | 'passou_ao_dono' | 'dono_assumiu'
+/** Como um agente anda: quantas vezes respondeu, em quantas o dono assumiu logo depois, e quantas conversas passou a ele. */
+export type AgentQuality = { respostas: number; assumidas: number; passadas: number }
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
 /** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
 export type ActivityTimes = { msWait?: number | null; msModel?: number | null; msVoice?: number | null; msSend?: number | null }
@@ -144,6 +195,15 @@ export function openStore(path: string) {
   const markReaction = db.prepare('INSERT OR IGNORE INTO reactions VALUES (?,?,?)')
   const pruneReactions = db.prepare('DELETE FROM reactions WHERE ts < ?')
   const insert = db.prepare('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?)')
+  const setText = db.prepare('UPDATE messages SET text = ? WHERE chat = ? AND id = ?')
+  const upTo = db.prepare(
+    `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
+     FROM messages WHERE chat = ? AND ts <= ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+  )
+  const after = db.prepare(
+    `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
+     FROM messages WHERE chat = ? AND ts > ? ORDER BY ts, rowid LIMIT ?`,
+  )
   const markRead = db.prepare('UPDATE messages SET unread = 0 WHERE chat = ? AND unread = 1')
   // Colunas soltas com MAX(): o SQLite devolve as da linha mais recente.
   const unread = db.prepare(
@@ -187,6 +247,13 @@ export function openStore(path: string) {
     `SELECT m.text AS text FROM messages m JOIN reactions r ON r.chat = m.chat AND r.id = m.id
      WHERE m.chat = ? AND m.from_me = 1 AND m.text LIKE '${REACTED}%' ORDER BY m.ts, m.rowid`,
   )
+  // Conversas que um agente passou ao dono e que ele ainda não pegou. Sem o motivo: ele resume o que o contato escreveu,
+  // e texto de mensagem não mora aqui; vai só no recado do WhatsApp.
+  db.exec('CREATE TABLE IF NOT EXISTS handoffs(chat TEXT PRIMARY KEY, ts INTEGER NOT NULL, agent TEXT NOT NULL)')
+  const putHandoff = db.prepare('INSERT INTO handoffs VALUES (?,?,?) ON CONFLICT(chat) DO UPDATE SET ts = excluded.ts, agent = excluded.agent')
+  const dropHandoff = db.prepare('DELETE FROM handoffs WHERE chat = ?')
+  const openHandoffs = db.prepare('SELECT chat, ts, agent FROM handoffs WHERE ts > ? ORDER BY ts DESC')
+  const pruneHandoffs = db.prepare('DELETE FROM handoffs WHERE ts <= ?')
   db.exec('CREATE TABLE IF NOT EXISTS images(name TEXT PRIMARY KEY, description TEXT NOT NULL, file TEXT NOT NULL)')
   const putImage = db.prepare(
     'INSERT INTO images VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET description = excluded.description, file = excluded.file',
@@ -241,6 +308,10 @@ export function openStore(path: string) {
      ORDER BY id DESC LIMIT ?3`,
   )
   const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
+  const qualityRows = db.prepare(
+    `SELECT agent, outcome, COUNT(*) AS n FROM activity
+     WHERE ts >= ? AND outcome IN ('respondida', 'passou_ao_dono', 'dono_assumiu') GROUP BY agent, outcome`,
+  )
   // Ponte MCP: os dois níveis do lado do servidor (servidor ligado, ferramenta liberada). O terceiro é a lista do agente.
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(
     name TEXT PRIMARY KEY, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0)`)
@@ -310,9 +381,50 @@ export function openStore(path: string) {
     },
     // node:sqlite devolve linhas sem protótipo; o spread as torna objetos comuns.
     unreadChats: (): UnreadChat[] => unread.all().map((r) => ({ ...r }) as UnreadChat),
+    /** Um agente passou esta conversa ao dono. `ts` em milissegundos. */
+    openHandoff: (chat: string, agent: string, ts: number): void => void putHandoff.run(chat, ts, agent),
+    /** O dono pegou a conversa (passe os endereços do contato). Devolve quantas passagens fecharam. */
+    closeHandoffs: (chats: string[]): number => [...new Set(chats)].reduce((n, chat) => n + Number(dropHandoff.run(chat).changes), 0),
+    /** As passagens que ainda valem, da mais nova para a mais antiga. */
+    handoffs: (now = Date.now()): { chat: string; ts: number; agent: string }[] =>
+      openHandoffs.all(now - HANDOFF_MS).map((r) => ({ ...r }) as { chat: string; ts: number; agent: string }),
+    /**
+     * As conversas que esperam o dono: as que têm mensagem não lida e as que um agente passou a ele. É a lista que o
+     * painel conta em "pedem o dono" e que `list_unread_chats` devolve.
+     */
+    waitingChats(now = Date.now()): WaitingChat[] {
+      const passed = new Map(openHandoffs.all(now - HANDOFF_MS).map((r) => [String(r.chat), { ts: Number(r.ts), agent: String(r.agent) }]))
+      const unreadNow = unread.all().map((r) => ({ ...r }) as UnreadChat)
+      const both = unreadNow.map((c): WaitingChat => (passed.has(c.chat) ? { ...c, passadaPor: passed.get(c.chat)!.agent } : c))
+      const known = new Set(unreadNow.map((c) => c.chat))
+      const only = [...passed].filter(([chat]) => !known.has(chat)).map(([chat, h]): WaitingChat => ({ chat, naoLidas: 0, ts: Math.floor(h.ts / 1000), nome: null, ultima: '', passadaPor: h.agent }))
+      return [...both, ...only].sort((a, b) => b.ts - a.ts)
+    },
+    /** Troca o texto de uma mensagem já guardada (o remetente a editou ou apagou). Devolve se ela existia. */
+    edit: (chat: string, id: string, text: string): boolean => Number(setText.run(text, chat, id).changes) > 0,
     /** Como `read`, sem marcar como lida: quem só consulta (o agente) não tira a conversa das pendentes. */
     peek: (chat: string, limit: number): StoredMessage[] =>
       latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse(),
+    /**
+     * A conversa em volta de um instante (`ts`, em segundos): as `before` mensagens até ele e as `later` seguintes, da
+     * mais antiga para a mais nova. Para rever o que um agente respondeu e o que veio depois. Não marca como lida.
+     */
+    around(chat: string, ts: number, before: number, later: number): StoredMessage[] {
+      const past = upTo.all(chat, ts, before).map((r) => ({ ...r }) as StoredMessage).reverse()
+      return [...past, ...after.all(chat, ts, later).map((r) => ({ ...r }) as StoredMessage)]
+    },
+    /**
+     * As últimas `limit` mensagens da conversa com um contato, juntando os endereços dele (número e LID): o WhatsApp
+     * entrega a mesma conversa por qualquer um. Da mais antiga para a mais nova, sem marcar como lida.
+     */
+    peekAll(chats: string[], limit: number): StoredMessage[] {
+      const seen = new Set<string>()
+      return [...new Set(chats)]
+        .flatMap((chat) => latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse())
+        .filter((m) => !seen.has(m.id) && seen.add(m.id))
+        .sort((a, b) => a.ts - b.ts) // estável: no mesmo segundo, vale a ordem de chegada de cada endereço
+        .slice(-limit)
+    },
     /** Últimas `limit` mensagens da conversa, da mais antiga para a mais nova; marca como lidas aqui. */
     read(chat: string, limit: number): StoredMessage[] {
       const rows = latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse()
@@ -410,17 +522,33 @@ export function openStore(path: string) {
     prune(beforeSeconds: number): number {
       pruneReactions.run(beforeSeconds)
       pruneActivity.run(beforeSeconds * 1000)
+      pruneHandoffs.run(Date.now() - HANDOFF_MS)
       return Number(pruneOld.run(beforeSeconds).changes)
     },
     recordActivity(e: ActivityEntry): void {
       // ponytail: junta repetições por 10 min; contador de repetições se o dono pedir.
       // Resposta e aviso são fatos distintos: cada um fica na própria linha.
-      if (e.outcome !== 'respondida' && e.outcome !== 'avisou_o_dono') {
+      if (e.outcome !== 'respondida' && e.outcome !== 'avisou_o_dono' && e.outcome !== 'passou_ao_dono') {
         const last = lastActivity.get(e.chat) as { id: number; ts: number; outcome: string; reason: string } | undefined
         if (last && last.outcome === e.outcome && last.reason === e.reason && e.ts - last.ts < SAME_ACTIVITY_MS)
           return void repeatActivity.run(e.ts, e.detail, last.id)
       }
       addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail, e.msWait ?? null, e.msModel ?? null, e.msVoice ?? null, e.msSend ?? null)
+    },
+    /**
+     * Por agente, desde `sinceMs`: as respostas (inclusive as que passaram a conversa ao dono), quantas o dono assumiu
+     * logo em seguida e quantas conversas o agente passou. Só contagem: nenhum texto de mensagem mora no registro.
+     */
+    agentQuality(sinceMs: number): Record<string, AgentQuality> {
+      const out: Record<string, AgentQuality> = {}
+      for (const row of qualityRows.all(sinceMs)) {
+        const q = (out[String(row.agent)] ??= { respostas: 0, assumidas: 0, passadas: 0 })
+        const n = Number(row.n)
+        if (row.outcome === 'dono_assumiu') q.assumidas += n
+        else q.respostas += n
+        if (row.outcome === 'passou_ao_dono') q.passadas += n
+      }
+      return out
     },
     /** As mais recentes primeiro. `before`: só linhas com `id` menor (paginação); `chats`: só esses endereços. */
     activity: (limit = 50, before?: number, chats?: string[]): StoredActivity[] =>

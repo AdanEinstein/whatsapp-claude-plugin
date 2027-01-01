@@ -13,7 +13,7 @@ export const tela = {
     n > 0
       ? [{
           ordem: 50,
-          titulo: `${plural(n, 'conversa', 'conversas')} sem resposta`,
+          titulo: `${plural(n, 'conversa espera', 'conversas esperam')} você`,
           texto: temTela('atividade') ? undefined : 'Responda pelo celular ou peça ao Claude.',
           href: temTela('atividade') && '#/atividade?situacao=sem-resposta',
         }]

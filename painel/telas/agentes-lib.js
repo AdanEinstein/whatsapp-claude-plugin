@@ -113,6 +113,49 @@ export const paraEnvio = (f) => ({
   esforco: f.esforco,
 })
 
+/**
+ * Um começo para as instruções de quem não sabe por onde começar: as seis partes que o assistente de configuração
+ * também segue. O que está entre parênteses é para o dono trocar.
+ */
+export const ROTEIRO = `Quem você é para o contato:
+(fala como eu mesmo, ou como alguém que atende por mim? como se apresenta?)
+
+Como fala:
+(o tom: simpático e direto, mais formal, do meu jeito...)
+
+O que você sabe:
+(preços, endereço, horários, regras)
+
+O que você não pode prometer:
+(desconto, prazo, o que não está na lista acima)
+
+Quando não souber:
+(o que dizer ao contato; a conversa passa para mim)
+
+Quando ficar calado:
+(em que situações não responder)`
+
+export const MAX_FALAS_DE_TESTE = 20 // o teto do servidor
+export const MAX_TEXTO_DE_TESTE = 2000
+
+/**
+ * O pedido de um teste: o agente como está na tela, salvo ou não, e a conversa que o dono digitou. Agente novo ainda
+ * sem nome vai com um nome qualquer: o contato nunca o vê.
+ */
+export const pedidoDeTeste = (nome, f, falas) => ({ agente: { nome: nome || 'teste', ativo: false, ...paraEnvio(f) }, conversa: falas.slice(-MAX_FALAS_DE_TESTE) })
+
+/** O que mais aconteceria num teste além do texto que iria ao contato, em frases. */
+export function notasDoTeste(r) {
+  return [
+    !r.mensagens.length && (r.calado ? 'Ele ficaria calado: para ele, esta mensagem não pede resposta.' : r.passaria === undefined && 'Ele não escreveria nada ao contato.'),
+    r.emAudio && 'Iria como mensagem de voz.',
+    r.imagem && `Mandaria a imagem "${r.imagem}" do catálogo.`,
+    r.passaria !== undefined && `Passaria a conversa a você${r.passaria ? `: ${r.passaria}` : ''}.`,
+    r.avisos > 0 && `Mandaria ${plural(r.avisos, 'aviso', 'avisos')} aos lugares em que ele avisa.`,
+    r.semFerramentas && 'As ferramentas dele não rodam no teste.',
+  ].filter(Boolean)
+}
+
 /** Só o que mudou entre o agente carregado e o formulário. Os dois lados passam pela mesma volta: escrita diferente do mesmo valor não é mudança. */
 export function mudancas(agente, formulario) {
   const antes = paraEnvio(paraFormulario(agente))
@@ -216,6 +259,19 @@ export function fraseDaSobreposicao({ vale, contatos, observa }, nomes = contato
 export const fraseDoCalado = ({ cala, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto ele observa, "${cala}" não responde a ${chamar(contatos, nomes)}.`
 /** A mesma coisa, dita na tela de quem ficou calado. */
 export const fraseDeQuemCala = ({ nome, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto "${nome}" observa, este agente não responde a ${chamar(contatos, nomes)}.`
+
+// ---- Como o agente anda ----
+
+/**
+ * Quando vale o dono rever as instruções, em uma frase; '' = nada a dizer. `q`: os últimos 7 dias do agente, como o
+ * servidor os conta. Assumir uma conversa não prova que a resposta foi ruim: por isso a frase sugere, e só com volume.
+ */
+export function fraseDaQualidade(q) {
+  if (!q || q.respostas < 5) return ''
+  if (q.assumidas / q.respostas >= 0.25) return `Nos últimos 7 dias você assumiu a conversa depois de ${q.assumidas} das ${q.respostas} respostas dele. Vale rever as instruções.`
+  if (q.passadas / q.respostas >= 0.4) return `Nos últimos 7 dias ele passou a você ${q.passadas} das ${q.respostas} conversas que atendeu. Pode faltar informação nas instruções.`
+  return ''
+}
 
 // ---- Avisos do servidor ----
 

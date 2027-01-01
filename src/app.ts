@@ -7,18 +7,19 @@ import { basename, join } from 'node:path'
 import { serverInfo } from './brand.ts'
 import { bindSettings, config } from './config.ts'
 import { logger } from './logger.ts'
-import { claudeReply, makeAgentRunner } from './agent.ts'
+import { claudeReply, fitHistory, makeAgentRunner, VOICE_MAX_CHARS } from './agent.ts'
 import { bridgeBase, makeBridge, makeConnect, readMcpFile, writeRunConfig } from './bridge.ts'
 import { cliConfig, cliReply } from './claude-cli.ts'
 import { startCleanup } from './cleanup.ts'
 import { answerSetting, answerTarget, autonomousOn, avisos, avisosFor, avisosText, BOT_PREFIX, pauseKey, claudeConfig, fixSpokenWake, makeConfigChat, serverTargets, setAutonomous, wakeWords, type SendWire, type TargetWire } from './config-chat.ts'
-import { hideSecrets, innerContent, messageText, timestampSeconds } from './store.ts'
+import { hideSecrets, innerContent, messageText, timestampSeconds, withoutQuote } from './store.ts'
 import { loadImage } from './guard.ts'
 import { answerPanelAsk, makePainel } from './painel.ts'
 import { hasPhoto } from './photos.ts'
 import { resetSetting, seedFromEnv, writeSetting } from './settings.ts'
+import { testAgent } from './teste.ts'
 import { ensureSpeechServer, guardVoice, isVoiceFile, listVoices, makeVoiceId, savedVoiceId, shownTtsUrl, speak, speechServerStarting, speechServerUp, storeVoiceFile, synthesize, voiceFilePath, voiceHint, voiceOn, type VoiceFailure } from './voice.ts'
-import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendAttachment, sendImage, sendReaction, sendText, sendVoice, sentByTool, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
+import { connect, ensureConnected, getState, isSelfChat, hasArriving, listGroups, selfJid, sendAttachment, sendImage, sendReaction, sendText, sendVoice, sentByTool, setEditHook, setTyping, setOwnerTypingHook, setUpsertHook, startConnection, statusWire, store, wasAudio } from './whatsapp.ts'
 
 import { catalog } from './tools.ts'
 export { buildServer } from './tools.ts'
@@ -75,6 +76,28 @@ function lastVoiceFailure(): VoiceFailure | null {
   }
 }
 
+/**
+ * O recado de uma passagem, no chat do dono consigo mesmo. Sai com o prefixo 🤖, como tudo o que o servidor escreve ali:
+ * é por ele que o chat de configuração não o lê como comando. `motivo` é texto do modelo, resumindo o que o contato pediu.
+ */
+async function tellOwner(chat: string, agente: string, motivo: string): Promise<boolean> {
+  const me = selfJid()
+  if (!me) return false
+  const { nome, jids } = store.contactOf(chat)
+  const numero = jids.find((jid) => jid.endsWith('@s.whatsapp.net'))?.split('@')[0]
+  const quem = nome ? `${nome}${numero ? ` (+${numero})` : ''}` : numero ? `+${numero}` : 'Um contato sem nome na agenda'
+  await sendText(me, `${BOT_PREFIX}${agente}: ${quem} precisa de você.${motivo ? ` ${motivo}` : ''}`, agente)
+  return true
+}
+
+/** O recado de quando o servidor esteve fora e mensagens chegaram velhas demais para os agentes responderem. */
+async function tellLate(conversas: number): Promise<void> {
+  const me = selfJid()
+  if (!me) return
+  const [quantas, onde] = conversas === 1 ? ['Uma conversa ficou', 'Ela está'] : [`${conversas} conversas ficaram`, 'Elas estão']
+  await sendText(me, `${BOT_PREFIX}${quantas} sem resposta: as mensagens chegaram com mais de 10 minutos de atraso, e os agentes não respondem mensagem antiga. ${onde} entre as que esperam você.`, 'config')
+}
+
 const fileServers = () => readMcpFile(config.agentMcpConfig)
 /** O portão MCP, um por processo. Só atende depois que server.ts o liga à porta. */
 export const bridge = makeBridge({ fileServers, store, connect: makeConnect({ fileServers, store }) })
@@ -93,12 +116,13 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
       drop: store.dropPanelSession,
     },
     state: getState,
-    summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.unreadChats().length }),
+    summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.waitingChats().length }),
     autonomo: (ligado) => setAutonomous(store, ligado, true),
     pair: connect,
     resume: ensureConnected,
     version: serverInfo.version,
     dados: { store, targets: targetWire, catalog },
+    testar: testAgent,
     voz: {
       config: () => ({
         ligada: voiceOn(),
@@ -153,10 +177,13 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
   const runner = makeAgentRunner({
     // Pausado por set_autonomous_mode: nenhum agente vale, nem para resposta já na fila.
     agents: () => (autonomousOn(store) ? store.agents() : []),
-    history: (chat) => store.peek(chat, 20),
+    // ponytail: 40 mensagens e 8000 caracteres, fixos; viram ajuste se algum agente precisar de mais conversa.
+    history: (chat) => fitHistory(store.peekAll(store.contactOf(chat).jids, 40), 8000),
     // Os destinos liberados no chat de configuração mudam sem reiniciar: lidos a cada resposta.
-    ask: (system, history, agent) =>
-      config.agentEngine === 'claude' ? cliReply(system, history, agent, serverTargets(store), agentBridge) : claudeReply(system, history, agent),
+    ask: (system, history, agent, at) =>
+      config.agentEngine === 'claude' ? cliReply(system, history, agent, serverTargets(store), agentBridge, at) : claudeReply(system, history, agent, at),
+    // Só o nome que o dono salvou: `contactOf` deixa o apelido de fora, porque quem o escolhe é o contato.
+    contact: (chats) => chats.map((chat) => store.contactOf(chat).nome).find(Boolean),
     send: sendText,
     debounceMs: () => config.agentDebounceSeconds * 1000,
     pauseMs: () => config.agentPauseMinutes * 60_000,
@@ -174,6 +201,14 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
     pauses: {
       get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
+    },
+    late: tellLate,
+    // A passagem ao dono fica no banco: sobrevive a reinício, e o painel e list_unread_chats a contam.
+    handoff: {
+      since: (chats) => store.handoffs().find((h) => chats.includes(h.chat))?.ts,
+      open: store.openHandoff,
+      close: (chats) => void store.closeHandoffs(chats),
+      tell: tellOwner,
     },
     // Só os itens que valem para este agente e este contato; os dois endereços do contato vêm da agenda.
     notes: (agent, chats) => avisosText(avisosFor(avisos(store), agent.nome, chats.flatMap((c) => store.contactOf(c).jids))),
@@ -194,13 +229,13 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
       on: voiceOn,
       wasAudio,
       send: sendSpoken,
-      maxChars: 500,
+      maxChars: VOICE_MAX_CHARS,
       // Falha ao ligar é engolida aqui de propósito: aparece no envio, pelo `guardVoice`.
       warm: () => void ensureSpeechServer().catch(() => undefined),
     },
   })
   // O dono pede no chat de configuração; quem escreve ao contato é o agente dele, pelo runner (limites, eco, histórico).
-  const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write }
+  const sendWire: SendWire = { on: () => autonomousOn(store), contact: store.contactOf, write: runner.write, test: testAgent }
   const askCli = cliConfig(store, statusWire, targetWire, sendWire, assistantPort)
   const askApi = claudeConfig(store, statusWire, targetWire, sendWire)
   const configChat = makeConfigChat({
@@ -212,6 +247,9 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
     sessionMs: 10 * 60_000,
   })
   setOwnerTypingHook(runner.onOwnerTyping)
+  setEditHook((chat, id, what) => {
+    if (config.agentEnabled) runner.onEdit(chat, id, what)
+  })
   setUpsertHook((messages, live, receivedAt) => {
     for (const m of messages) {
       const chat = m.key?.remoteJid
@@ -221,7 +259,9 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
         if (sentByTool(m)) continue
         // Reação no chat consigo mesmo (um 👍 na pergunta do assistente) não é comando nem resposta.
         if (innerContent(m)?.reactionMessage) continue
-        const raw = messageText(m)
+        // Sem o trecho citado: ele pode ser texto que um agente escreveu, e o assistente de configuração não o lê.
+        const own = messageText(m)
+        const raw = own && withoutQuote(own)
         const text = raw && wasAudio(m.key.id ?? '') ? fixSpokenWake(raw, wakeWords(store)) : raw
         if (!text) continue
         const ts = timestampSeconds(m.messageTimestamp) * 1000

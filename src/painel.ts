@@ -8,10 +8,12 @@ import { extname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import QRCode from 'qrcode'
 import { z } from 'zod'
+import type { Preview, TestTurn } from './agent.ts'
 import { BridgeError, type Bridge } from './bridge.ts'
 import { deleteCatalogImage, imageShape, saveCatalogImage, type CatalogDeps } from './catalog.ts'
 import { config } from './config.ts'
 import { agentInput, agentPatchShape, agentWarnings, approvedTargets, approveTarget, assistantName, assistantNameShape, autonomousOn, avisos, avisosShape, listPauses, loosens, matchGroups, pauseShape, revokeTarget, saveAgent, saveAvisos, serverLimits, setChatPause, updateAgent, type TargetWire } from './config-chat.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { loadImage, makeRateLimit, toJid } from './guard.ts'
 import { logger } from './logger.ts'
 import type { Causa } from './reconnect.ts'
@@ -109,6 +111,11 @@ export type PainelDeps = {
   state: () => PainelState
   /** Resumo para a faixa de situação: modo autônomo e quantas conversas pedem o dono. */
   summary: () => { modoAutonomo: boolean; pedemODono: number }
+  /**
+   * O que um agente responderia a uma conversa digitada pelo dono, sem enviar nada. É a única porta do painel que
+   * chama o modelo, e já vem com o limite de testes. Ausente, a rota não existe.
+   */
+  testar?: (agent: Agent, turns: TestTurn[]) => Promise<Preview>
   /** Liga ou pausa o modo autônomo; ligar liga também a permissão. Ausente, a rota responde 404. */
   autonomo?: (ligado: boolean) => { modoAutonomo: boolean; permitido: boolean; ativos: number }
   pair: () => Promise<void>
@@ -124,8 +131,11 @@ export type PainelDeps = {
 }
 
 export type PainelDados = {
-  // De `unreadChats` só a conversa: a última mensagem, que vem junto, não é para esta porta.
-  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'> & { unreadChats: () => { chat: string }[] }
+  // De quem espera o dono só a conversa e quem a passou: a última mensagem, que vem junto, não é para esta porta.
+  // Nada que leia texto de mensagem chega aqui.
+  store: Omit<ReturnType<typeof openStore>, 'peek' | 'peekAll' | 'around' | 'read' | 'unreadChats' | 'waitingChats' | 'close'> & {
+    waitingChats: () => { chat: string; passadaPor?: string }[]
+  }
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */
   targets: TargetWire
   catalog: CatalogDeps
@@ -257,6 +267,11 @@ function valid<T>(work: () => T): T {
   }
 }
 const agentBody = agentInput.strict()
+// O agente como está na tela, salvo ou não, e a conversa que o dono digitou: nunca a conversa de um contato.
+const testBody = z.strictObject({
+  agente: agentBody,
+  conversa: z.array(z.strictObject({ de: z.enum(['contato', 'agente']), texto: z.string().min(1).max(2000) })).min(1).max(20),
+})
 const agentPatchBody = z.object(agentPatchShape).omit({ nome: true }).strict()
 const avisosBody = z.strictObject({ avisos: avisosShape })
 const pauseBody = z.strictObject(pauseShape)
@@ -265,7 +280,8 @@ const targetBody = z.strictObject({ destino: z.string().min(1).max(100), agente:
 const imageBody = z.strictObject({ nome: imageShape.nome, descricao: imageShape.descricao, base64: z.string().min(1) })
 const settingsBody = z.record(z.string(), z.unknown())
 const assistantBody = z.strictObject({ nome: z.preprocess((v) => (v === '' ? null : v), assistantNameShape.nullable()) })
-const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1, passou_ao_dono: 1, dono_assumiu: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const handoffBody = z.strictObject({ chat: z.string().min(1).max(100), aberta: z.literal(false) })
 const activityQuery = z.strictObject({
   situacao: z.enum(OUTCOMES).optional(),
   limite: z.coerce.number().int().min(1).max(200).default(50),
@@ -276,6 +292,7 @@ const activityQuery = z.strictObject({
 const MAX_ACTIVITY_ROWS = 20_000
 const MAX_SUGGESTED_GROUPS = 8 // o mesmo teto de `matchGroups`
 const RECENT_ACTIVITY = 1_000 // onde se procura a última decisão de quem espera
+const QUALITY_MS = 7 * 86_400_000 // a janela do sinal de qualidade de cada agente
 const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a cada passada
 
 /**
@@ -351,14 +368,17 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
   return undefined
 }
 
-/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do que foi escrito. */
+/**
+ * As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do
+ * que foi escrito. `passada`: um agente passou a conversa ao dono, e ela espera até ele escrever nela ou dizer que resolveu.
+ */
 function waitingView(store: PainelDados['store']) {
   const last = new Map<string, StoredActivity>()
   for (const a of store.activity(RECENT_ACTIVITY)) if (a.ts > (last.get(a.chat)?.ts ?? -1)) last.set(a.chat, a)
-  return store.unreadChats().map(({ chat }) => {
+  return store.waitingChats().map(({ chat, passadaPor }) => {
     const { nome, jids } = store.contactOf(chat)
     const found = jids.flatMap((jid) => last.get(jid) ?? []).sort((a, b) => b.ts - a.ts)[0]
-    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null }
+    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null, passada: !!passadaPor }
   })
 }
 /** As pausas em curso. `enderecos`: os endereços do contato (número e LID), que podem estar em pausa cada um por si. */
@@ -381,7 +401,9 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       return { chave, rotulo, tipo: kindOf(chave), valor: shown(valor), padrao: shown(padrao), definido, origem: ORIGINS[origem], env: env ?? null, trava, risco: risco ?? null, segredo, caminho }
     })
   }
-  const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)) })
+  // Os últimos 7 dias de cada agente, só em números: o painel diz quando vale rever as instruções.
+  const quality = (nome: string) => store.agentQuality(now() - QUALITY_MS)[nome] ?? { respostas: 0, assumidas: 0, passadas: 0 }
+  const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)), qualidade: quality(a.nome) })
   const agentNamed = (nome: string) => {
     const agent = store.agents().find((a) => a.nome === nome)
     if (!agent) throw new HttpError(404, 'Não existe agente com esse nome.')
@@ -500,6 +522,20 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
           proximo: last && rest.length > page.length ? `${last.ts}.${last.id}` : null,
           esperam: waitingView(store),
         })
+      },
+    },
+
+    {
+      // O dono resolveu por fora (ligou, encontrou a pessoa): a conversa que um agente lhe passou deixa de esperar.
+      method: 'PUT',
+      path: /^\/api\/passagens$/,
+      async run({ req, res }) {
+        const { chat } = await body(req, handoffBody)
+        const jid = toJid(chat)
+        if (!/^[^\s@]{1,60}@[a-z.]{1,20}$/.test(jid)) throw new HttpError(400, 'Campo "chat": informe o número com DDI ou o identificador da conversa.')
+        // A passagem pode estar em qualquer endereço do contato (número ou LID).
+        store.closeHandoffs(store.contactOf(jid).jids)
+        sendJson(res, 200, waitingView(store))
       },
     },
 
@@ -629,6 +665,28 @@ async function textField(req: IncomingMessage, name: string): Promise<string | u
   if (typeof value !== 'string') throw new HttpError(400, `O campo "${name}" precisa ser um texto.`)
   if (value.length > MAX_VOICE_TEXT) throw new HttpError(400, `O campo "${name}" passa de ${MAX_VOICE_TEXT} caracteres.`)
   return value.trim()
+}
+
+/** O teste de um agente. Não grava nada, e o que volta é a resposta a um texto que o próprio dono digitou. */
+function testRoutes(testar: NonNullable<PainelDeps['testar']>): Route[] {
+  return [
+    {
+      method: 'POST',
+      path: /^\/api\/agentes\/testar$/,
+      async run({ req, res }) {
+        const data = await readJson(req)
+        const { agente, conversa } = valid(() => testBody.parse(data))
+        try {
+          sendJson(res, 200, await testar({ ...agente, ativo: +agente.ativo, imagens: +agente.imagens, silencioso: +!!agente.silencioso }, conversa))
+        } catch (e) {
+          if (e instanceof PreviewRefused) throw new HttpError(e.limite ? 429 : 400, e.message)
+          logger.error(e)
+          // O erro que ninguém reconheceu vem cru do motor e pode repetir o que foi enviado: fica no servidor.
+          throw new HttpError(502, explainEngineError(e).replace(/^Erro do motor:[^]*$/, 'O Claude deu erro antes de responder.'))
+        }
+      },
+    },
+  ]
 }
 
 /** As rotas de /api/voz. Nenhuma devolve a chave do servidor de voz nem aceita caminho de arquivo. */
@@ -828,7 +886,7 @@ export function makePainel(d: PainelDeps) {
       const news = seen ? rows.filter((a) => seen!.get(a.id) !== a.ts && (seen!.has(a.id) || a.id > Math.max(0, ...seen!.keys()))) : []
       seen = new Map(rows.map((a) => [a.id, a.ts]))
       for (const a of news.sort((x, y) => x.ts - y.ts)) res.write(event('atividade', activityView(store, a)))
-      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.unreadChats().map((c) => c.chat).sort())]
+      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.waitingChats().map((c) => `${c.chat} ${c.passadaPor ?? ''}`).sort())]
       if (lastLists && lists[0] !== lastLists[0]) res.write(event('pausas', pausesView(store, now())))
       if (lastLists && lists[1] !== lastLists[1]) res.write(event('esperam', waitingView(store)))
       lastLists = lists
@@ -968,6 +1026,7 @@ export function makePainel(d: PainelDeps) {
       },
     },
     ...(d.voz ? voiceRoutes(d.voz, now) : []),
+    ...(d.testar ? testRoutes(d.testar) : []),
     ...(d.dados ? dataRoutes(d.dados, now) : []),
   ]
 

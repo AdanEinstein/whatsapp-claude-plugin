@@ -28,7 +28,15 @@
 .tela-agente .bloco-corpo > .opcao + .opcao { margin-block-start: calc(-1 * var(--e3)); }
 
 /* Com uma pergunta aberta embaixo, o formulário espera. */
-.tela-agente:has(.barra-salvar .confirmacao) :is(.agente-form, .chave) { opacity: 0.55; }
+.tela-agente:has(.barra-salvar .confirmacao) :is(.agente-form, .agente-teste, .chave) { opacity: 0.55; }
+
+/* Testar: a conversa digitada pelo dono e o que o agente responderia. Cada fala numa linha, com quem falou em cima. */
+.tela-agente .agente-teste textarea { min-block-size: 4.5rem; }
+.tela-agente .agente-teste .acoes { margin: 0; }
+.tela-agente .agente-teste-falas { display: grid; gap: var(--e3); margin: 0; padding: 0; list-style: none; }
+.tela-agente .agente-teste-fala { padding-inline-start: var(--e3); border-inline-start: 2px solid var(--rule); }
+.tela-agente .agente-teste-fala p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tela-agente .agente-teste-quem { font-size: var(--t-nota); color: var(--ink-2); }
 .tela-agente .faixa-de-horas { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e4); padding-inline-start: calc(1.5rem + var(--e3)); }
 .tela-agente .faixa-de-horas select { min-block-size: 3rem; margin-inline-start: var(--e1); padding: var(--e2) var(--e3); border: 1px solid var(--ink-2); border-radius: 3px; background: var(--rail); color: var(--ink); font: inherit; }
 

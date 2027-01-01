@@ -59,6 +59,8 @@
 .tela-atividade .situacao { margin-block-start: var(--e1); }
 .tela-atividade .motivo { margin-block-start: var(--e1); line-height: 1.4; }
 .tela-atividade .decisao > .recado { grid-column: 1 / -1; }
+.tela-atividade .passagem { grid-column: 2 / -1; }
+.tela-atividade .passagem .botao { margin-inline-start: calc(-1 * var(--e2)); }
 .tela-atividade .decisao:focus-within { content-visibility: visible; } /* senão o anel de foco sai cortado */
 .tela-atividade .fim { margin-block-start: var(--e5); }
 

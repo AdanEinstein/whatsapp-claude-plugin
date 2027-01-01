@@ -48,6 +48,11 @@ Confirmado no README e no código (versão 0.3.4):
 - Configuração pelo chat do dono consigo mesmo, em texto ou áudio, ou pelo painel local. Vale na hora, sem reiniciar; só pasta de dados, porta e caminhos de programa são lidos na subida.
 - Afrouxar uma trava (mais destinatários, limite maior) pede confirmação, no chat e no painel.
 - Diz por que um agente respondeu ou não, sem mostrar o texto das mensagens.
+- O agente lê a conversa com dia e horário, o trecho citado e o nome que o dono deu ao contato.
+- Quando não sabe, o agente passa a conversa ao dono: ela fica pendente e sai um recado no chat dele.
+- Testa um agente sem enviar nada: no painel, no chat e pelo Claude da sessão.
+- Registra quando o dono assume logo depois de uma resposta, e sugere rever as instruções do agente.
+- Revê as respostas recentes de um agente e propõe mudanças nas instruções (skill `whatsapp-review`).
 - Transcreve áudio recebido na própria máquina (whisper.cpp).
 - Envia imagens de um catálogo.
 - Usa ferramentas MCP que o dono liberou no servidor e escolheu no agente, e entrega ao cliente o arquivo que elas devolvem, se o dono ligar a entrega. Só no motor `claude -p`.

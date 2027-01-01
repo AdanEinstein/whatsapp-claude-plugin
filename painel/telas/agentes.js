@@ -2,7 +2,7 @@
 import { api } from '../api.js'
 import { aviso, el, esqueleto, falha, linha, recado, trocar, vazio } from '../componentes.js'
 import { agendaDaTela } from './agente-contatos.js'
-import { avisoCurto, calados, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, porPessoa, resumo, sobreposicoes } from './agentes-lib.js'
+import { avisoCurto, calados, fraseDaQualidade, fraseDaSobreposicao, fraseDoCalado, horasDe, itens, notaDoHorario, porPessoa, resumo, sobreposicoes } from './agentes-lib.js'
 import { chaveDoAgente, enderecoDoAgente, horaDoServidor } from './agentes-pecas.js'
 
 const criar = (rotulo, principal) => el('a', { className: principal ? 'botao principal' : 'botao', href: '#/agente' }, rotulo)
@@ -126,7 +126,7 @@ export const tela = {
         comuns.replaceChildren(...[...vezes].filter(([, v]) => v > 1).map(([x, v]) => aviso(`${v > 2 ? `Em ${v} agentes` : agentes.filter((a) => a.avisos.map(avisoCurto).includes(x)).map((a) => `"${a.nome}"`).join(' e ')}: ${x}`)))
         for (const a of agentes) {
           textos.get(a.nome).textContent = dizer(a)
-          const frases = [...a.avisos.map(avisoCurto).filter((x) => vezes.get(x) === 1), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome)]
+          const frases = [...a.avisos.map(avisoCurto).filter((x) => vezes.get(x) === 1), ...(horasDe(a.horario).length ? [] : [notaDoHorario(a.horario)]), ...disputasDe(a.nome), ...[fraseDaQualidade(a.qualidade)].filter(Boolean)]
           lugares.get(a.nome)?.replaceChildren(...frases.map((f) => aviso(f)))
         }
       }

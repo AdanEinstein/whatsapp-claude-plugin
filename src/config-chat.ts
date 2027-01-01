@@ -7,13 +7,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { serverInfo } from './brand.ts'
 import { config } from './config.ts'
-import { explainEngineError } from './errors.ts'
+import { explainEngineError, PreviewRefused } from './errors.ts'
 import { COMO, makeRateLimit, toJid } from './guard.ts'
 import { anthropic } from './llm.ts'
 import { logger } from './logger.ts'
 import { checkSetting, describeSettings, E_CAMINHO, readSetting, saveSettings, SETTING_KEYS, SETTINGS, settingValue, voiceServerRefusal, writeSetting, type Setting, type SettingKey } from './settings.ts'
 import { shownTtsUrl, voiceOn } from './voice.ts'
-import type { WriteResult } from './agent.ts'
+import type { Preview, TestTurn, WriteResult } from './agent.ts'
 import { API_KEY, HIDDEN_KEY, mcpToolName, type Agent } from './store.ts'
 
 /** Toda resposta do servidor leva este prefixo: é assim que o próprio eco é reconhecido e ignorado. */
@@ -665,6 +665,8 @@ export type SendWire = {
   contact: (jid: string) => { nome: string | null; jids: string[] }
   /** Pede ao agente que escreva (`write` do runner). Nunca rejeita. */
   write: (chats: string[], pedido: string, agente: string) => Promise<WriteResult>
+  /** O que o agente responderia a uma conversa digitada pelo dono, sem enviar nada. Ausente = este servidor não testa. */
+  test?: (agent: Agent, turns: TestTurn[]) => Promise<Preview>
 }
 export type Recipient = { jids: string[]; rotulo: string }
 
@@ -753,6 +755,43 @@ export async function sendViaAgent(
     }
   } catch (e) {
     return { dizer: `Falhou: ${e instanceof Error ? e.message : e}` }
+  }
+}
+
+export const testShape = {
+  agente: z.string().min(1).max(60).describe('Nome exato do agente a testar'),
+  mensagem: z.string().min(1).max(2000).describe('O que o contato escreveria, como o dono disse'),
+}
+
+/** O resultado de um teste em texto, para o dono ler no WhatsApp ou na sessão do Claude. */
+export function previewText(p: Preview): string {
+  const notas = [
+    p.emAudio && 'Iria como mensagem de voz.',
+    p.imagem && `Mandaria a imagem "${p.imagem}" do catálogo.`,
+    p.passaria !== undefined && `Passaria a conversa a você${p.passaria ? `: ${p.passaria}` : ''}.`,
+    p.avisos > 0 && `Mandaria ${p.avisos === 1 ? '1 aviso' : `${p.avisos} avisos`} aos destinos dele.`,
+    p.semFerramentas && 'As ferramentas do agente não rodam no teste.',
+  ].filter(Boolean)
+  const disse = p.mensagens.length ? p.mensagens.join('\n\n') : p.calado ? '(ficaria calado: para ele, esta mensagem não pede resposta)' : '(não escreveria nada ao contato)'
+  return [disse, ...(notas.length ? [notas.join(' ')] : [])].join('\n\n')
+}
+
+/**
+ * Mostra ao dono o que um agente responderia a uma mensagem, sem enviar nada. Como no envio a pedido do dono, o texto
+ * do agente vai em `mostrar`, à parte: o modelo deste chat, que tem ações, nunca o lê.
+ */
+export async function testViaAgent(store: Pick<AgentStore, 'agents'>, wire: SendWire, ask: { agente: string; mensagem: string }): Promise<SendOutcome> {
+  if (!wire.test) return { dizer: 'Este servidor não testa agentes pelo chat. O teste também está no painel, na tela do agente.' }
+  const agent = store.agents().find((a) => a.nome === ask.agente)
+  if (!agent) return { dizer: `O teste não foi feito: não existe agente "${ask.agente}".` }
+  try {
+    const result = await wire.test(agent, [{ de: 'contato', texto: ask.mensagem }])
+    return {
+      dizer: `Teste feito com o agente "${agent.nome}". Nada foi enviado a ninguém.`,
+      mostrar: `Teste do agente "${agent.nome}" (nada foi enviado). Ele responderia:\n${previewText(result)}`,
+    }
+  } catch (e) {
+    return { dizer: `O teste não foi feito. ${e instanceof PreviewRefused ? e.message : explainEngineError(e)}` }
   }
 }
 
@@ -1285,6 +1324,22 @@ const sendTools = (store: AgentStore, wire: SendWire, show: (text: string) => vo
       return `${out.dizer} O servidor mostra o texto enviado ao dono junto da sua resposta: não repita nem invente o texto.`
     },
   }),
+  ...(wire.test
+    ? [
+        configTool({
+          name: 'testar_agente',
+          description:
+            'Mostra ao dono o que um agente responderia a uma mensagem, sem enviar nada a ninguém. Serve para conferir um agente antes de ligar ou depois de mudar as instruções; funciona com o agente desligado. Você não recebe a resposta do agente: o servidor a mostra ao dono. As ferramentas do agente não rodam no teste.',
+          inputSchema: z.object(testShape),
+          run: async (ask) => {
+            const out = await testViaAgent(store, wire, ask)
+            if (!out.mostrar) return out.dizer
+            show(out.mostrar)
+            return `${out.dizer} O servidor mostra a resposta do agente ao dono junto da sua: não a repita nem invente.`
+          },
+        }),
+      ]
+    : []),
 ]
 const statusTools = (store: AgentStore, wire: StatusWire) => [
   configTool({
@@ -1317,7 +1372,9 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Agente que lista o contato em contatos responde no lugar do agente geral (contatos vazio); dois agentes com o mesmo contato, vale o mais antigo.
 - Para só ligar ou desligar um agente, use set_agent_active: ela não mexe nos outros campos.
 - Para mudar um agente que já existe, use alterar_agente só com os campos que mudam; os outros ficam como estão. set_agent substitui o agente inteiro e serve para criar. Ao mudar um agente que já existe, esvaziar contatos faz ele atender todo mundo: só faça isso se o dono pediu, e confirme antes. Agente novo pode nascer sem contatos, porque nasce desligado; é ligar que pede confirmação.
-- Ao escrever instruções para um agente, inclua o que ele não pode prometer (preço, prazo, desconto) quando o dono não disser.
+- Ao escrever as instruções de um agente, escreva para ele, em segunda pessoa, nesta ordem: quem ele é para o contato (fala como o próprio dono ou como alguém que atende por ele, e como se identifica); como fala; o que sabe (os fatos que o dono deu: preços, endereço, horários, regras); o que não pode prometer (preço, prazo e desconto, quando o dono não disser outra coisa); o que dizer quando não souber; e em que casos fica calado. Só entra fato que o dono disse: não invente preço, endereço nem horário, e não preencha lacuna com suposição.
+- Depois de criar um agente, diga ao dono em uma mensagem só, com até três perguntas objetivas, o que ainda falta para ele atender bem (por exemplo: preços, endereço, como o agente deve se apresentar).
+- Quando o dono corrigir uma resposta de um agente ("ele não devia ter dito isso"), mude as instruções dele com alterar_agente: mande as instruções inteiras de novo, com a regra nova na parte certa e sem tirar o que já estava, e diga o que mudou.
 - Responda curto, em texto simples, sem markdown: a resposta é lida no WhatsApp.
 - O dono também manda áudios: eles chegam a você já transcritos, como texto. Trate como mensagem normal e releve erros de transcrição; nunca diga que não ouve áudio.
 - imagens=true deixa o agente mandar imagens do catálogo aos clientes. Só ligue quando o dono pedir.
@@ -1332,11 +1389,13 @@ Use as tools para listar, criar, alterar e apagar agentes. Regras:
 - Avisar num grupo: quando o dono quiser que um agente avise num grupo, nunca peça ID nem número do grupo. Use procurar_destino com o nome do grupo como o dono falou e o nome do agente (crie o agente antes, se ele ainda não existir). Você não vê os nomes dos grupos: é o servidor que procura, pergunta ao dono qual é e, com o sim dele, manda uma mensagem de teste no grupo, libera o destino e grava no agente. Diga só que a pergunta de confirmação vem a seguir; nunca diga que o destino já está liberado, e não faça outra pergunta ao dono nessa mesma resposta: a próxima mensagem dele responde à pergunta do servidor. Para o dono ser avisado no próprio número, a busca é "eu". Para tirar um destino, revogar_destino com o nome (ou com o identificador de listar_destinos, se o nome não bastar).
 - Agente que só observa: se o dono quer ser avisado e não quer resposta automática ao contato (ex.: "leia as mensagens de Fulano e, se precisar de mim, avise no grupo"), crie o agente com silencioso=true, contatos só com essa pessoa, e escreva nas instruções em que situação avisar e o que pôr no aviso. Agente silencioso nunca escreve para o contato; sem destino liberado, ele não faz nada.
 - Nem toda mensagem pede resposta: se o dono disser em que casos o agente deve ficar calado, escreva isso nas instruções dele; o agente sabe deixar de responder.
+- Quando o agente não sabe responder, ele passa a conversa ao dono: ela fica pendente para ele, e ele recebe um recado neste chat. Não há o que configurar. Se o dono disser o que o agente deve falar ao contato nessa hora, ou em que outras situações quer ser chamado (pedido de desconto, reclamação), escreva nas instruções do agente: "nesse caso, passe a conversa a mim".
 - Respostas em áudio: com a voz ligada neste servidor (está dito no fim deste texto), o agente responde com mensagem de voz, na voz do dono. Por padrão, quem manda áudio recebe áudio e quem escreve recebe texto. Para mudar isso num agente (responder sempre em áudio, nunca em áudio, ou só em certa situação), escreva nas instruções dele: não há campo para isso. Em áudio vai uma mensagem só e curta; resposta longa ou em várias mensagens sai escrita, e gerar o áudio pode levar de segundos a minutos. Para um envio a pedido do dono sair em áudio ("manda um áudio pro João..."), diga isso no pedido que você passa ao agente. Com a voz desligada, diga ao dono que ela se liga na configuração do plugin, com o arquivo de voz (.ovsvoice) exportado do VoiceStudio, e não prometa áudio.
 - Reações com emoji: o agente reage sozinho, de vez em quando, só nas conversas em que o próprio dono costuma reagir e com os emojis que ele usa ali. Não há o que configurar; para proibir, escreva "não reaja" nas instruções do agente.
 - Escrever a um contato: você não escreve a ninguém, mas o agente de um contato escreve. Quando o dono pedir para mandar mensagem a alguém, use enviar_pelo_agente com o contato como ele falou (o nome que está na agenda dele, ou o número), o que ele quer que seja dito e, se ele citou, o nome do agente. Só funciona para quem está na lista de contatos de um agente ligado e que não seja silencioso; quem procura o contato e confere isso é o servidor, então não peça número nem ID antes de tentar. O agente redige no tom dele e envia na hora, sem outra confirmação: só use quando o dono pediu o envio nesta conversa, e passe o pedido fiel ao que ele disse, sem acrescentar preço, prazo ou promessa. Se ficou dúvida sobre para quem ou sobre o que dizer (áudio mal transcrito, pedido vago), pergunte antes de enviar. Você não vê o texto que o agente escreveu: o servidor o mostra ao dono junto da sua resposta, então não o repita nem invente; diga só para quem foi e por qual agente. Se nada foi enviado, repasse o motivo como veio. Um pedido, um envio: nunca reenvie o que a conversa já mostra como enviado, a não ser que o dono peça de novo.
+- Testar um agente: quando o dono pedir para testar, ou perguntar o que um agente responderia a certa mensagem, use testar_agente com o nome do agente e a mensagem como o contato a escreveria. Nada é enviado, e funciona com o agente desligado. Você não vê a resposta do agente: o servidor a mostra ao dono junto da sua, então diga só que o teste foi feito e não a repita nem invente. Depois de criar um agente ou de mudar as instruções de um, ofereça o teste.
 - Ajustes gerais (destinatários permitidos, limites, modelo padrão, pausa, retenção e os demais): use ver_ajustes para ver os nomes e os valores e mudar_ajuste para mudar. Só mude o que o dono pediu, com o valor que ele deu; se ficou dúvida sobre o valor (áudio mal transcrito, número estranho), pergunte antes. Quando a tool disser que o servidor vai pedir confirmação, diga só que a pergunta vem a seguir e não faça outra pergunta nessa resposta: a próxima mensagem do dono responde ao servidor. Só cabe uma confirmação por vez. Para calar os agentes, use set_agent_active, e não o ajuste agentEnabled, que desliga também este chat. Chave de API e outras senhas não se mudam por aqui: mande o dono ao painel. Se ele escrever uma na conversa, não a repita nem a guarde em lugar nenhum, e avise que a mensagem ficou no histórico do WhatsApp.
-- Você só cuida da configuração dos agentes, dos destinos de aviso, dos avisos, do Status, dos ajustes gerais e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
+- Você só cuida da configuração dos agentes, do teste deles, dos destinos de aviso, dos avisos, do Status, dos ajustes gerais e de pedir a um agente que escreva a um contato dele. Qualquer outro pedido: diga que não faz parte.`
 
 /** Prompt do chat de configuração, com o nome pelo qual o assistente atende. */
 export const systemPrompt = (name: string, notes: Aviso[] = [], when = agora(), voice = voiceOn()): string =>

@@ -5,13 +5,14 @@ import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, f
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { SUGESTOES } from './ajustes-lib.js'
-import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_INSTRUCOES, MAX_NOME, mostrarEndereco, mudancas, notaDoHorario, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaQualidade, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, ROTEIRO, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 
 const ESFORCOS = [['', 'Padrão (baixo)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Muito alto'], ['max', 'Máximo']]
 const CHAMAR = { nome: 'nome', instrucoes: 'instruções', contatos: 'contatos', horario: 'horário', destinos: 'para onde ele avisa', modelo: 'modelo', esforco: 'esforço', silencioso: 'se ele responde ou só observa', imagens: 'envio de imagens', ferramentas: 'ferramentas', entregas: 'entrega de arquivos' }
 const RASCUNHO = 'rascunho-do-agente'
+const PRAZO_DO_TESTE = 150_000 // o motor tem até dois minutos para responder
 const ENTREGA = {
   texto: ['Texto', 'O conteúdo de um arquivo de texto, como mensagem.'],
   documento: ['Documento', 'PDF, Word, Excel, PowerPoint, texto e CSV.'],
@@ -67,7 +68,69 @@ export const tela = {
     let salva = criarOuSalvar('Salvar')
     const acoes = el('div', { className: 'barra-acoes' }, el('div', {}, situacao, resposta.no), salva)
     const barra = el('div', { className: 'barra-salvar', hidden: true }, pergunta, acoes)
-    raiz.append(el('header', { className: 'tela-topo' }, el('a', { className: 'voltar', href: '#/agentes' }, icone('voltar'), 'Agentes'), titulo), topo, corpo, barra)
+
+    // ---- Testar: o dono escreve como se fosse um contato e vê o que o agente responderia. Nada é enviado. ----
+    // Fica fora do formulário: `desenhar()` refaz os blocos a cada salvar, e a conversa de teste não pode sumir com eles.
+    let falas = [] // [{ de: 'contato' | 'agente', texto }]
+    let largar // desiste de esperar o teste em curso
+    const LARGOU = Symbol('largou')
+    const falasDoTeste = el('ol', { className: 'agente-teste-falas', 'aria-live': 'polite', hidden: true })
+    const notasNoTeste = el('p', { className: 'nota', role: 'status', hidden: true })
+    const legendaDoTeste = el('p', { className: 'nota', hidden: true }, 'Teste: nada foi enviado a ninguém.')
+    const mensagemDoTeste = campo({
+      rotulo: 'Mensagem do contato',
+      ajuda: 'Escreva como ele escreveria.',
+      controle: el('textarea', { rows: 2, maxLength: MAX_TEXTO_DE_TESTE }),
+    })
+    const respostaDoTeste = recado()
+    const verResposta = botao('Ver a resposta', testar, { ocupado: 'Esperando a resposta…' })
+    const desistir = Object.assign(botao('Parar de esperar', () => largar?.(), { discreto: true }), { hidden: true })
+    const recomecar = Object.assign(botao('Recomeçar a conversa', () => {
+      falas = []
+      respostaDoTeste.limpar()
+      mostrarTeste()
+      mensagemDoTeste.controle.focus()
+    }, { discreto: true }), { hidden: true })
+    const teste = bloco({
+      titulo: 'Testar',
+      ajuda: 'Veja o que ele responderia, com o que está na tela agora, mesmo sem salvar. Cada teste é uma chamada ao modelo.',
+      filhos: [falasDoTeste, notasNoTeste, legendaDoTeste, mensagemDoTeste.no, el('div', { className: 'acoes' }, verResposta, desistir, recomecar), respostaDoTeste.no],
+    })
+    teste.no.classList.add('agente-teste')
+    teste.no.hidden = true // aparece com o formulário
+    function mostrarTeste(notas = []) {
+      falasDoTeste.replaceChildren(...falas.map((fala) => el('li', { className: 'agente-teste-fala' }, el('span', { className: 'agente-teste-quem' }, fala.de === 'contato' ? 'Contato' : 'Agente'), el('p', {}, fala.texto))))
+      notasNoTeste.textContent = notas.join(' ')
+      notasNoTeste.hidden = !notas.length
+      falasDoTeste.hidden = legendaDoTeste.hidden = recomecar.hidden = !falas.length
+    }
+    async function testar() {
+      const texto = mensagemDoTeste.controle.value.trim()
+      respostaDoTeste.limpar()
+      mensagemDoTeste.erro('')
+      if (!f.instrucoes.trim()) return respostaDoTeste.erro('Escreva as instruções dele antes de testar.')
+      if (!texto) {
+        mensagemDoTeste.erro('Escreva a mensagem do contato.')
+        return mensagemDoTeste.controle.focus()
+      }
+      const conversa = [...falas, { de: 'contato', texto }]
+      desistir.hidden = false
+      try {
+        const largou = new Promise((_, recusar) => (largar = () => recusar(LARGOU)))
+        const r = await Promise.race([api('/api/agentes/testar', { corpo: pedidoDeTeste(agente?.nome ?? f.nome.trim(), f, conversa), prazoMs: PRAZO_DO_TESTE }), largou])
+        // O que ele disse entra na conversa: a próxima mensagem continua dela.
+        falas = [...conversa, ...(r.mensagens.length ? [{ de: 'agente', texto: r.mensagens.join('\n\n') }] : [])].slice(-MAX_FALAS_DE_TESTE + 1)
+        mensagemDoTeste.controle.value = ''
+        mostrarTeste(notasDoTeste(r))
+      } catch (e) {
+        if (e !== LARGOU) respostaDoTeste.erro(e)
+      } finally {
+        largar = undefined
+        desistir.hidden = true
+      }
+    }
+
+    raiz.append(el('header', { className: 'tela-topo' }, el('a', { className: 'voltar', href: '#/agentes' }, icone('voltar'), 'Agentes'), titulo), topo, corpo, teste.no, barra)
 
     // ---- O que mudou ----
 
@@ -88,7 +151,7 @@ export const tela = {
 
     // ---- Perguntas, presas à barra de baixo: o dono as vê esteja onde estiver na tela ----
 
-    const parar = (sim) => (corpo.inert = topo.inert = sim)
+    const parar = (sim) => (corpo.inert = topo.inert = teste.no.inert = sim)
     function perguntar(no, voltarPara = salva) {
       pergunta.replaceChildren(no)
       pergunta.voltarPara = voltarPara
@@ -148,16 +211,26 @@ export const tela = {
       const contar = () => (conta.textContent = `${f.instrucoes.length.toLocaleString('pt-BR')} de ${MAX_INSTRUCOES.toLocaleString('pt-BR')} caracteres`)
       const c = campo({
         rotulo: 'Instruções',
-        ajuda: 'Escreva como explicaria a um atendente novo: o que ele sabe, como fala e o que não pode prometer (preço, prazo, desconto).',
+        ajuda: 'Escreva como explicaria a um atendente novo: quem ele é para o contato, como fala, o que sabe e o que não pode prometer (preço, prazo, desconto). No roteiro, troque o que está entre parênteses.',
         controle: el('textarea', {
           rows: 8,
           value: f.instrucoes,
           oninput(e) {
             mudar({ instrucoes: e.target.value }, 'instrucoes')
             contar()
+            comecar.hidden = !!e.target.value.trim()
           },
         }),
       })
+      // Só com o campo vazio: quem não sabe por onde começar ganha as partes que um bom agente precisa ter.
+      const comecar = botao('Começar por um roteiro', () => {
+        c.controle.value = ROTEIRO
+        mudar({ instrucoes: ROTEIRO }, 'instrucoes')
+        contar()
+        comecar.hidden = true
+        c.controle.focus()
+      }, { discreto: true })
+      comecar.hidden = !!f.instrucoes.trim()
       conta.id = `${c.controle.id}-conta`
       c.controle.setAttribute('aria-describedby', `${c.controle.getAttribute('aria-describedby')} ${conta.id}`)
       contar()
@@ -169,7 +242,7 @@ export const tela = {
         campos: ['instrucoes', 'silencioso', 'imagens'],
         resumo: () => `${f.silencioso ? 'Só observa e avisa. ' : ''}${f.imagens ? 'Envia imagens. ' : ''}${f.instrucoes.trim().slice(0, 160)}`,
         filhos: [
-          el('div', {}, c.no, conta),
+          el('div', {}, c.no, conta, comecar),
           el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
             opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }).no,
             opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e avisa nos lugares marcados em "Para onde ele avisa". Enquanto ele observa uma pessoa, nenhum agente responde a ela.', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }).no,
@@ -456,6 +529,9 @@ export const tela = {
       const vale = (c) => !(c in mexidos) && !(c === 'silencioso' && 'destinos' in mexidos)
       const porLugar = new Map([blocos.silencioso, blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
       if (f.silencioso && !f.destinos.length) porLugar.get(blocos.silencioso?.lugar)?.push('Sem um lugar marcado em "Para onde ele avisa", ele não responde ao contato nem avisa ninguém.')
+      // Como ele anda, junto das instruções: é nelas que se conserta. Com as instruções mexidas, a frase já não vale.
+      const anda = !('instrucoes' in mexidos) && fraseDaQualidade(agente?.qualidade)
+      if (anda) porLugar.get(blocos.silencioso?.lugar)?.push(anda)
       for (const texto of agente?.avisos ?? []) {
         const c = campoDoAviso(texto)
         if (c === 'silencioso' && !f.destinos.length) continue // já dito acima, com as palavras da tela
@@ -501,6 +577,7 @@ export const tela = {
       blocos = {}
       resumir = []
       corpo.replaceChildren(...[!agente && blocoNome(), blocoInstrucoes(), blocoContatos(), blocoHorario(), blocoDestinos(), blocoFerramentas(), blocoAvancado(), agente && blocoApagar()].filter(Boolean))
+      teste.no.hidden = false
       const rotulo = agente ? 'Salvar' : 'Criar agente'
       if (salva.rotulo !== rotulo) {
         const tinhaFoco = salva === document.activeElement

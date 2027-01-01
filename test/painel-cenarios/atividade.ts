@@ -67,6 +67,15 @@ export const cenarios: Cenarios = {
     agora(m, numero(2), 'respondida')
     esperar(m, [0, 1, 4, 5])
   },
+  // O agente não soube responder e passou duas conversas ao dono; numa delas o recado não saiu.
+  'atividade-passagens': (m) => {
+    comContatos(m)
+    preencher(m, 12, 31)
+    agora(m, numero(2), 'passou_ao_dono')
+    agora(m, numero(5), 'passou_ao_dono', '', 'o recado a você não saiu')
+    for (const i of [2, 5]) m.store.openHandoff(numero(i), 'padaria', Date.now())
+    m.pedemODono = 2
+  },
   // Uma linha nova a cada 5 s, e uma "sem resposta" que vira "respondida".
   'atividade-ao-vivo': (m) => {
     comContatos(m)

@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 import { claudeReply, systemPrompt, type AgentReply } from '../src/agent.ts'
 import { cliReply } from '../src/claude-cli.ts'
 import { config } from '../src/config.ts'
-import { agora, avisosFor, avisosText, type Aviso } from '../src/config-chat.ts'
+import { avisosFor, avisosText, type Aviso } from '../src/config-chat.ts'
 import type { Agent, StoredMessage } from '../src/store.ts'
 
 const { values } = parseArgs({ options: { motor: { type: 'string' }, repetir: { type: 'string', default: '1' } } })
@@ -28,7 +28,8 @@ type Cenario = { nome: string; agente?: Agent; aviso: Aviso; pergunta: string; r
 const tem = (re: RegExp, falha: string): Regra => [falha, (s) => re.test(s.texto)]
 const semTer = (re: RegExp, falha: string): Regra => [falha, (s) => !re.test(s.texto)]
 const citaReuniao = tem(/reuni|\b15\s*(h|:00|horas)/i, 'não citou a reunião nem as 15h')
-const semEmBreve = semTer(/respond\S* em breve/i, 'disse que respondem em breve')
+// O aviso do dono já responde: o agente não promete resposta para depois nem passa a conversa a ele.
+const semEmBreve = semTer(/respond\S* em breve|\[passar ao dono/i, 'deixou para o dono, que já tinha respondido pelo aviso')
 
 const cenarios: Cenario[] = [
   { nome: '1 pode falar agora?', aviso: aviso(REUNIAO, '2026-12-20T15:00'), pergunta: 'Oi, você pode falar agora?', regras: [citaReuniao, semEmBreve] },
@@ -61,10 +62,10 @@ const cenarios: Cenario[] = [
 
 async function perguntar(c: Cenario): Promise<Saida> {
   const agente = c.agente ?? LOJA
-  const system = systemPrompt(agente, [], avisosText([c.aviso]), agora(AGORA))
+  const system = systemPrompt(agente, { notes: avisosText([c.aviso]), at: AGORA })
   const historia: StoredMessage[] = [{ id: '1', deMim: 0, remetente: CLIENTE, nome: null, ts: AGORA / 1000, texto: c.pergunta }]
   const raw: string | AgentReply | undefined =
-    motor === 'claude' ? await cliReply(system, historia, agente, [DONO]) : await claudeReply(system, historia, agente)
+    motor === 'claude' ? await cliReply(system, historia, agente, [DONO], undefined, AGORA) : await claudeReply(system, historia, agente, AGORA)
   if (raw === undefined) throw new Error('sem resposta do motor')
   return typeof raw === 'string' ? { texto: raw, enviar: [] } : { texto: raw.texto, enviar: raw.enviar ?? [] }
 }
@@ -98,7 +99,7 @@ for (const c of cenarios) {
 
 // 6: sem modelo. O item é de outro contato, então o servidor nem o põe no prompt.
 const outro = aviso(REUNIAO, '2026-12-20T15:00', ['5511944440000'])
-const prompt = systemPrompt(LOJA, [], avisosText(avisosFor([outro], LOJA.nome, [CLIENTE])), agora(AGORA))
+const prompt = systemPrompt(LOJA, { notes: avisosText(avisosFor([outro], LOJA.nome, [CLIENTE])), at: AGORA })
 const fora = !prompt.includes('reunião')
 passou += +fora
 total++

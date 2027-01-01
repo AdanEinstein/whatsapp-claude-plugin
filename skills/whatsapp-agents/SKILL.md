@@ -16,22 +16,33 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
      autônomo, e que dá para cadastrar agentes mesmo assim. Vale na hora: `set_autonomous_mode`, a pedido
      dele, se o servidor permitir; se não, ele liga no painel, em "Modo autônomo".
 2. **Levantar o que falta**, só o que o usuário não disse:
-   - o que o agente atende e o que ele sabe (preços, endereço, horário da loja);
+   - quem o agente é para o contato: fala como o próprio usuário ou como alguém que atende por ele;
+   - o tom;
+   - o que ele atende e o que ele sabe (preços, endereço, horário da loja);
    - o que ele **não** pode prometer;
+   - o que dizer quando não souber, e em que casos ficar calado;
    - para quem responde (`contatos`) e em que horas (`horario`).
+
+   As instruções saem nessa ordem, escritas para o agente em segunda pessoa. Só entra fato que o
+   usuário disse: não invente preço, endereço nem horário.
    - **Contato citado pelo nome** ("minha mãe", "o Alan"): chame `find_contacts` com o nome em vez
      de pedir o número. Veja "Achar o número pelo nome" abaixo.
 3. **Mostrar o rascunho**: nome, instruções completas, contatos, horário, imagens e se nasce
    ativo. Espere o usuário aprovar.
 4. **Salvar**: agente novo com `set_agent`; mudança em agente existente com `update_agent`. Confira com
    `list_agents`.
+5. **Testar antes de ligar**: chame `preview_agent_reply` com três mensagens que um contato típico
+   mandaria e uma fora do que o agente sabe, uma por chamada, e mostre ao usuário o que o agente
+   responderia em cada uma. Nada é enviado, e funciona com o agente desligado. Se alguma resposta
+   não servir, ajuste as instruções com `update_agent` e teste de novo. As ferramentas do agente
+   não rodam no teste; o limite é de seis testes por minuto.
 
 ## Campos de `set_agent`
 
 | Campo | Valor |
 |---|---|
-| `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. |
-| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. O que dizer quando não souber também vai aqui; sem isso, o agente diz que uma pessoa responde em breve. |
+| `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. Só o usuário vê: o agente não se apresenta com ele. |
+| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. O que dizer quando não souber também vai aqui; sem isso, o agente diz que a resposta fica com o dono e passa a conversa a ele. |
 | `ativo` | `false` por padrão. `true` = já responde sozinho. |
 | `contatos` | Números com DDI ou JIDs separados por vírgula. Vazio = **todos** os contatos (ou todos da allowlist do plugin, se ela estiver preenchida). |
 | `horario` | Faixa de horas no fuso do servidor: `8-18` (até 17h59), `22-6` atravessa a meia-noite. Vazio = sempre. |
@@ -130,8 +141,19 @@ evento. O **quando** vai nas instruções, em texto livre ("se pedirem desconto,
 
 ## Resposta opcional, agente silencioso e reações
 
+- **Quando o agente não sabe, ele passa a conversa ao usuário.** A conversa entra em
+  `list_unread_chats` com `passadaPor`, e sai um recado no chat do usuário consigo mesmo. Não há o
+  que configurar, e vale nos dois motores. O que dizer ao contato nesse caso vai nas instruções
+  ("diga que eu retorno ainda hoje"); sem isso, o agente diz só que a resposta fica com o dono.
+  Se o usuário quiser ser chamado em outras situações (pedido de desconto, reclamação), escreva
+  nas instruções "nesse caso, passe a conversa a mim".
+
 - **Nem toda mensagem pede resposta.** Se o usuário disser em que situação o agente deve ficar
-  calado, escreva isso nas instruções; o agente sabe deixar de responder.
+  calado, escreva isso nas instruções; o agente sabe deixar de responder. Por padrão ele já deixa sem
+  resposta, ou com um fecho curto, o que só encerra a conversa ("ok", "obrigado").
+- **Quem o agente é para o contato vai nas instruções:** se fala como o próprio usuário ou como
+  alguém que atende por ele. Perguntado a sério se é uma pessoa ou um robô, ele não nega que a
+  resposta é automática; isso não se desliga.
 - **Agente silencioso** (`silencioso=true`): para quem quer ser avisado e não quer resposta
   automática ao contato. O servidor garante que nada vai para o contato, mesmo que o modelo tente.
   Use `contatos` só com a pessoa observada e escreva nas instruções quando avisar e o que pôr no
