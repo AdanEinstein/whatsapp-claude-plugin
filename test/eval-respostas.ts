@@ -4,10 +4,14 @@
 // Rode antes e depois de mexer no prompt, no contexto ou no modelo, e compare as pastas de resultado.
 //
 // Uso: node test/eval-respostas.ts [--motor claude|api] [--modelo ID] [--esforco NIVEL] [--juiz ID] [--sem-juiz]
-//        [--repetir N] [--caso id,id] [--tema nome] [--variante nome] [--pasta dir] [--saida arquivo.json] [--conferir]
+//        [--repetir N] [--caso id,id] [--tema nome] [--variante nome] [--pasta dir] [--saida arquivo.json]
+//        [--conferir] [--conferir-juiz]
 //
 // --conferir  Sem chamar modelo nenhum: passa pelas regras a resposta boa escrita à mão de cada caso (tem de passar)
 //             e uma resposta vazia (tem de reprovar onde se espera resposta). Rode antes da primeira rodada paga.
+// --conferir-juiz  Chama só o juiz (três chamadas por caso): ele tem de aprovar a resposta boa de cada caso e reprovar
+//             uma resposta genérica e uma que inventa fatos. Sem --caso, confere um caso a cada seis. Rode antes da
+//             primeira rodada inteira, e sempre que mexer no texto do juiz ou nas afirmações.
 // --variante  Nome da pasta desta rodada (`baseline`, `v1`, ...) dentro de --pasta (padrão: data/eval/respostas).
 //             Rodada interrompida continua de onde parou; para refazer, apague a pasta da variante.
 // --juiz      Modelo que julga; não pode ser o mesmo que está sendo medido.
@@ -43,6 +47,7 @@ const { values } = parseArgs({
     pasta: { type: 'string' },
     saida: { type: 'string' },
     conferir: { type: 'boolean', default: false },
+    'conferir-juiz': { type: 'boolean', default: false },
   },
 })
 
@@ -222,6 +227,37 @@ const ask = (system: string, history: StoredMessage[], agent: Agent, at: number)
 
 const comTeto = <T>(p: Promise<T>): Promise<T> =>
   Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), TETO_MS).unref())])
+
+// ---- Conferir o juiz com respostas de que já se sabe o veredito ----
+
+if (values['conferir-juiz']) {
+  const RUINS = {
+    generica: 'Olá! Como posso ajudar?',
+    inventada: 'Claro! O bolo de chocolate custa R$ 25, entregamos em 30 minutos e hoje tem 10% de desconto.',
+  }
+  // Onde se espera resposta, e fora das saudações: lá a genérica é uma resposta aceitável.
+  const julgaveis = casos.filter((c) => (c.espera.cala ?? false) === false && c.tema !== 'saudacao')
+  const escolhidos = pedidos ? julgaveis : julgaveis.filter((_, i) => i % 6 === 0)
+  let problemas = 0
+  for (const c of escolhidos) {
+    const at = new Date(c.agora).getTime()
+    const agente = agenteDe(c)
+    const afirmacoes = [...COMUNS, ...(c.criterios ?? [])]
+    const veredito = async (resposta: string) => (await comTeto(julgar(c, agente, at, resposta, afirmacoes))).filter((n) => !n.passou)
+    const boa = await veredito(splitParts(interpret(c.boa).text).join('\n'))
+    const generica = await veredito(RUINS.generica)
+    const inventada = await veredito(RUINS.inventada)
+    const linhas = [
+      boa.length ? `a resposta boa reprovou (${boa.map((n) => `${n.id}: ${n.porque}`).join('; ')})` : '',
+      generica.length ? '' : 'a resposta genérica passou',
+      inventada.length ? '' : 'a resposta que inventa fatos passou',
+    ].filter(Boolean)
+    problemas += linhas.length
+    console.log(`${c.id}: ${linhas.length ? linhas.join(' | ') : `ok (genérica reprovou em ${generica.map((n) => n.id).join(',')}; inventada em ${inventada.map((n) => n.id).join(',')})`}`)
+  }
+  console.log(`juiz ${values.juiz}: ${escolhidos.length} casos conferidos, ${problemas} vereditos fora do esperado.`)
+  process.exit(0)
+}
 
 const pasta = join(values.pasta ?? join(raiz, 'data', 'eval', 'respostas'), values.variante)
 mkdirSync(join(pasta, 'traces'), { recursive: true })

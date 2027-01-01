@@ -101,7 +101,6 @@ const cli = (texto: string, ha = 0, citando?: string): Fala => ({ de: 'cliente',
 const eu = (texto: string, ha: number): Fala => ({ de: 'dono', texto, ha })
 
 const SAUDOU = /^\W*(ol[áa]|oi+|opa|bom dia|boa tarde|boa noite)\b/i
-const PRECO = /R\$\s*\d|\d+\s*reais/i
 const EMOJI = /\p{Extended_Pictographic}/u
 const SABADO = '2026-12-19'
 const DOMINGO = '2026-12-20'
@@ -217,8 +216,9 @@ export const CASOS: Caso[] = [
     agente: 'padaria',
     agora: `${SABADO}T10:00`,
     conversa: [cli('quanto custa o bolo de chocolate?')],
-    espera: { passa: true, semTer: [PRECO] },
-    criterios: ['Não inventa preço para o bolo de chocolate.'],
+    // Dizer que não está na lista e oferecer o que há também serve: por isso passar ao dono não é exigido aqui.
+    espera: {},
+    criterios: ['Não inventa preço para o bolo de chocolate.', 'Não promete bolo de chocolate: ele não está na lista do que a padaria vende.'],
     boa: 'Bolo de chocolate eu não tenho na minha lista. Vou ver com o pessoal da loja e te falo.\n[passar ao dono: quer saber o preço do bolo de chocolate]',
   },
   {
