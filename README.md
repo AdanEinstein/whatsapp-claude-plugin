@@ -631,8 +631,12 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
   usar no máximo o primeiro nome. Resposta a uma mensagem específica chega com o trecho citado.
 - Mensagem que o contato edita ou apaga antes da resposta é respondida já corrigida, ou não é
   respondida. Editada depois de respondida, não gera resposta nova.
-- Nem toda mensagem pede resposta: se as instruções disserem em que situação ficar calado, o agente
-  não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- Nem toda mensagem pede resposta: a que só encerra a conversa ("ok", "obrigado") fica sem resposta
+  ou leva um fecho de poucas palavras, e se as instruções disserem em que situação ficar calado, o
+  agente não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- O nome do agente é só seu: ele não se apresenta com esse nome. Como ele se identifica ao contato
+  (como você, ou como alguém que atende por você) vai nas instruções. Perguntado a sério se é uma
+  pessoa ou um robô, ele não nega que a resposta é automática.
 - Reações: o agente reage com emoji só nas conversas em que você mesmo já reagiu pelo menos duas
   vezes no período guardado, só com os emojis que você usa ali, e nunca em duas vezes seguidas.
   Para proibir, escreva "não reaja" nas instruções do agente.

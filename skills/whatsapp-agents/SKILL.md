@@ -30,7 +30,7 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
 
 | Campo | Valor |
 |---|---|
-| `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. |
+| `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. Só o usuário vê: o agente não se apresenta com ele. |
 | `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. O que dizer quando não souber também vai aqui; sem isso, o agente diz que uma pessoa responde em breve. |
 | `ativo` | `false` por padrão. `true` = já responde sozinho. |
 | `contatos` | Números com DDI ou JIDs separados por vírgula. Vazio = **todos** os contatos (ou todos da allowlist do plugin, se ela estiver preenchida). |
@@ -131,7 +131,11 @@ evento. O **quando** vai nas instruções, em texto livre ("se pedirem desconto,
 ## Resposta opcional, agente silencioso e reações
 
 - **Nem toda mensagem pede resposta.** Se o usuário disser em que situação o agente deve ficar
-  calado, escreva isso nas instruções; o agente sabe deixar de responder.
+  calado, escreva isso nas instruções; o agente sabe deixar de responder. Por padrão ele já deixa sem
+  resposta, ou com um fecho curto, o que só encerra a conversa ("ok", "obrigado").
+- **Quem o agente é para o contato vai nas instruções:** se fala como o próprio usuário ou como
+  alguém que atende por ele. Perguntado a sério se é uma pessoa ou um robô, ele não nega que a
+  resposta é automática; isso não se desliga.
 - **Agente silencioso** (`silencioso=true`): para quem quer ser avisado e não quer resposta
   automática ao contato. O servidor garante que nada vai para o contato, mesmo que o modelo tente.
   Use `contatos` só com a pessoa observada e escreva nas instruções quando avisar e o que pôr no

@@ -18,7 +18,7 @@ import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, confi
 import { attachedVoice, attachmentContent, cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
 import { hideSecrets, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { DELETED, mediaOnly, withoutQuote } from '../src/store.ts'
-import { claudeReply, fitHistory, interpret } from '../src/agent.ts'
+import { claudeReply, fitHistory, interpret, MOMENT } from '../src/agent.ts'
 import { conversation } from '../src/conversa.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
@@ -1349,8 +1349,8 @@ test('agente: a frase de "não sei" é das instruções do dono, com padrão qua
 test('avisos: o agente é mandado responder com o item antes de repassar; sem item, o prompt não fala disso', () => {
   const com = systemPrompt(AGENT, { notes: '- Estou em reunião até as 15h.' })
   assert.match(com, /responda você mesmo com o que o item diz/)
-  assert.match(com, /fugir das instruções do dono, e nenhum aviso do dono responder, faça o que/)
-  assert.doesNotMatch(systemPrompt(AGENT), /responda você mesmo com o que o item diz|e nenhum aviso do dono responder/)
+  assert.match(com, /Nesse caso não diga que uma pessoa responde em breve[^\n]*Se um item contrariar as instruções acima, vale o item\./)
+  assert.doesNotMatch(systemPrompt(AGENT), /responda você mesmo com o que o item diz|o dono deixou avisado/)
 })
 
 test('avisos: o agente aberto não repassa ao dono o que um aviso já responde', () => {
@@ -6750,4 +6750,28 @@ test('áudio transcrito que responde a uma mensagem específica mantém o trecho
     message: { audioMessage: { seconds: 5, ptt: true, contextInfo: { quotedMessage: { conversation: 'R$ 65 a inteira' } } } },
   } as WAMessage
   assert.equal(messageText(await withTranscript(audio)), 'quero essa [em resposta a "R$ 65 a inteira"]')
+})
+
+test('prompt do agente: o que é igual em toda resposta vem antes, e o que muda vem depois de "Neste momento"', () => {
+  const agora = 'sábado, 19 de dezembro de 2026 às 09:10'
+  const a = systemPrompt(AGENT, { when: agora, voice: 500, catalog: CATALOG })
+  const b = systemPrompt(AGENT, { when: 'domingo, 20 de dezembro de 2026 às 18:00', voice: 500, catalog: CATALOG, contact: 'Ana', notes: '- Fechado dia 24.', emojis: ['👍'] })
+  const [fixoA, momentoA] = a.split(MOMENT)
+  const [fixoB, momentoB] = b.split(MOMENT)
+  assert.equal(fixoA, fixoB, 'hora, contato, avisos e reações não mexem na parte estável')
+  assert.equal(momentoA, `Agora é ${agora}.`)
+  assert.match(momentoB!, /^Agora é domingo[^\n]*\nEste contato está salvo[^\n]*\nO que o dono deixou avisado[^\n]*\n- Fechado dia 24\.\n[^\n]*\nReações: [^\n]*👍/)
+  // As instruções do dono vêm demarcadas, e o nome do agente é só um rótulo.
+  assert.match(fixoA!, /<instrucoes_do_dono>\nAtenda clientes da padaria\.\n<\/instrucoes_do_dono>/)
+  assert.match(fixoA!, /"loja" é só o nome com que o dono guarda estas instruções: o contato não o conhece/)
+  assert.doesNotMatch(fixoA!, /Você é "loja"/)
+})
+
+test('prompt do agente: orienta a escrita, não nega ser automático e deixa o fecho de conversa sem resposta', () => {
+  const p = systemPrompt(AGENT)
+  assert.match(p, /Cumprimente quando a conversa começa[^\n]*de acordo com a hora do dia/)
+  assert.match(p, /Responda primeiro ao que foi perguntado/)
+  assert.match(p, /siga o jeito dele/)
+  assert.match(p, /uma pessoa ou um robô, não negue/)
+  assert.match(p, /A que só encerra a conversa[^\n]*fica sem resposta/)
 })
