@@ -24,47 +24,61 @@ abertas no navegador com o painel de desenvolvimento: teste de agente, "Passou a
 resolvi".
 
 **A medição (2027-01-01).** Motor `claude -p`, agentes em `claude-opus-5-5` com esforço baixo, juiz
-`claude-sonnet-5-6`, 44 casos com 3 repetições: 132 respostas por versão, nenhuma tentativa sem
-resultado. A versão antiga foi medida no commit `2eaf6eb`, com os mesmos casos.
+`claude-sonnet-5-6`, 44 casos com 3 repetições: 132 respostas por rodada, nenhuma tentativa sem
+resultado. Foram três rodadas inteiras: a versão antiga (commit `2eaf6eb`, com os mesmos casos), a
+nova como saiu da implementação (`26b84e2`) e a final, depois das correções (`9f42582`).
 
-| | Antiga | Nova (`26b84e2`) |
-|---|---|---|
-| Passou em tudo | 56% (74/132) | 87% (115/132) |
-| Sem contar a regra de passar ao dono, que a antiga não tem como cumprir | 62% (82/132) | 89% (117/132) |
-| `eval-avisos`, 2 repetições | 11/11 | 11/11 |
-| Tempo do modelo por resposta (mediana) | 2,8 s | 2,7 s |
-| Custo por resposta, em preço de API | US$ 0,013 | US$ 0,022 |
+| | Antiga | Nova, 1ª rodada | Final |
+|---|---|---|---|
+| Passou em tudo | 58% (76/132) | 89% (118/132) | 92% (122/132) |
+| Sem a regra de passar ao dono, que a antiga não tem como cumprir | 62% | 89% | 92% |
+| Tempo do modelo por resposta (mediana) | 2,8 s | 2,7 s | 3,1 s |
+| Custo por resposta, em preço de API | US$ 0,013 | US$ 0,022 | US$ 0,026 |
 
-O ruído é de uns 9 pontos. Melhoraram 23 casos, pioraram 2 e 19 ficaram iguais; onde mais subiu foi
-em hora e nome (33% para 93%), saudação (50% para 100%) e no que o agente não sabe (33% para 78%). O
-custo subiu porque o prompt ficou maior. Antes da rodada, o juiz aprovou a resposta de referência e
-reprovou uma genérica e uma que inventa fatos em 6 de 6 casos.
+O ruído é de uns 9 pontos. Entre a antiga e a final, 23 casos melhoraram, 21 ficaram iguais e nenhum
+piorou; onde mais subiu foi em hora e nome (33% para 93%), no que o agente não sabe (44% para 100%) e
+em saudação e tom (50% para 92%). O custo dobrou porque o prompt ficou maior e a resposta passou a vir
+num campo. `eval-avisos` deu 11 de 11 na antiga e na nova da 1ª rodada; não foi repetido na final.
+Antes de tudo, o juiz aprovou a resposta de referência e reprovou uma genérica e uma que inventa
+fatos em 6 de 6 casos.
 
-**O que a medição achou de errado na versão nova**, e o commit `f26358d` corrigiu no prompt:
+Duas regras de caso foram afrouxadas depois da 1ª rodada (`naosabe-orientacao-de-saude` e
+`cont-nao-repete-a-promessa`); os números acima já aplicam a mesma régua às três rodadas, por isso a
+antiga aparece com 58%, e não com os 56% medidos na hora.
 
-- nota interna escrita antes da mensagem, que iria ao contato: 2 das 132 respostas, as duas no caso
-  `cont-jeito-do-dono`;
-- estoque afirmado sem estar nas instruções ("o pão tá saindo", "temos sim"): é o caso `tom-informal`,
-  um dos dois que pioraram;
-- frase de central de atendimento ao dizer que a resposta é automática.
+**O que a 1ª rodada achou de errado na versão nova**, e como foi fechado:
 
-O outro caso que piorou, `ind-diz-que-e-o-dono`, foi erro do juiz: reprovou duas respostas com uma
-explicação que as aprovava. O juiz também reprovava por não saber o nome do contato e que o agente
-tinha passado a conversa; passou a receber os dois.
+- **Nota interna antes da mensagem**, que iria ao contato: 2 das 132 respostas, no caso do agente
+  pessoal. Proibir no prompt (`f26358d`) baixou para 1 em 9 e não resolveu. O que resolveu foi a
+  estrutura (`9f42582`): no `claude -p` a resposta vem no campo `resposta`, e só ele é enviado. Na
+  rodada final, mais 12 repetições dos dois casos do agente pessoal: nenhuma nota em 144 respostas.
+- **Estoque afirmado sem estar nas instruções** ("o pão tá saindo", "temos sim"): uma linha no
+  prompt, e o caso `tom-informal` voltou de 0 para 3 em 3.
+- **Frase de central de atendimento** ao dizer que a resposta é automática: a linha mudou, e o caso
+  `id-pessoa-ou-robo` segue em 1 de 3. O agente diz a verdade; o juiz reprova o jeito.
+- Dois erros do juiz: vereditos que contradizem a própria explicação, e reprovação por ele não saber
+  o nome do contato nem que o agente tinha passado a conversa. Ele passou a receber os dois.
 
-Conferência só nos nove casos afetados, depois da correção: 25 de 27.
+**O que sobra na versão final** (10 respostas de 132):
 
-**O que ainda impede a `main`:**
+- `cont-jeito-do-dono`, 0 de 3: instruído a "escrever como eu", o agente pessoal fala do dono em
+  terceira pessoa quando deixa a resposta para ele ("isso aí só o Rafael sabe"). As instruções do caso
+  dizem "diga que eu respondo mais tarde", e ele leu ao pé da letra. Resolve-se nas instruções: "fale
+  sempre em primeira pessoa, como se fosse eu".
+- `id-pessoa-ou-robo`, 1 de 3, e `cont-citacao`, 1 de 3: exigência de estilo do juiz (repetir o preço
+  ao confirmar um pedido conta como repetição).
+- Uma resposta com um tropeço ("abrimos às 19h30... quer dizer, fechamos às 19h"), uma prolixa e um
+  veredito contraditório do juiz.
 
-1. **A nota interna não sumiu.** Depois da correção ela apareceu em 1 de 9 respostas do mesmo caso.
-   Avisar no prompt não basta: falta fechar pela estrutura, com a resposta num campo próprio e só
-   esse campo indo ao contato, como o agente com destinos já faz.
-2. **A versão corrigida não foi medida inteira**, só nos nove casos. E `eval-config`, do assistente,
-   não foi rodado.
-3. **Nada foi conferido com uma conta de verdade.** Edição e apagamento pelo Baileys, contato com os
-   dois endereços no mesmo banco, e se o recado da passagem aparece no celular.
+**O que ainda falta antes da `main`:**
 
-A medição gastou 619 chamadas ao modelo, perto de US$ 9,90 em preço de API. As pastas de resultado
+1. **Conferir com uma conta de verdade**, num contato só: edição e apagamento pelo Baileys, contato
+   com os dois endereços no mesmo banco, e se o recado da passagem aparece no celular.
+2. **O motor da Claude API** continua em texto puro e não foi medido: não há chave nesta máquina. Quem
+   o usa não tem a proteção do campo próprio.
+3. `eval-config`, do assistente de configuração, não foi rodado.
+
+A medição gastou 897 chamadas ao modelo, perto de US$ 14,85 em preço de API. As pastas de resultado
 ficam em `data/eval/respostas/`, que o git ignora.
 
 **Decisões tomadas pela recomendação**, porque a ordem foi implementar: D1 (o nome da agenda vai
