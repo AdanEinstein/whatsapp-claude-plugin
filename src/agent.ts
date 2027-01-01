@@ -384,6 +384,69 @@ export function unseenLast(history: StoredMessage[], unseen: ReadonlySet<string>
   return [...history.filter((m) => !late(m)), ...history.filter(late)]
 }
 
+/** O que o modelo respondeu, já separado em texto e marcadores. */
+export type Reading = {
+  text: string
+  image?: string
+  emoji?: string
+  /** `true` pede mensagem de voz, `false` pede escrita; ausente = o padrão de quem chama. */
+  voice?: boolean
+  /** O modelo decidiu não responder (`[sem resposta]` sozinho). */
+  calado: boolean
+}
+
+/**
+ * Lê a resposta do modelo: tira os rótulos que ele pode ter copiado do histórico e separa reação, formato, imagem e
+ * silêncio. `quiet` = agente silencioso: nada disto chega ao contato, então texto, imagem e reação ficam vazios.
+ */
+export function interpret(texto: string, catalog: CatalogEntry[] = [], emojis: string[] = [], quiet = false): Reading {
+  const reacted = splitReaction(stripAttachmentLabels(stripReactionLabels(texto)), emojis)
+  const voiced = splitVoice(reacted.text)
+  const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(voiced.text), catalog)
+  return {
+    text,
+    image,
+    emoji: quiet ? undefined : reacted.emoji,
+    ...(voiced.voice === undefined ? {} : { voice: voiced.voice }),
+    calado: !text && texto.toLowerCase().includes(NO_REPLY.toLowerCase()),
+  }
+}
+
+/** O que o servidor sabe agora e vale para esta resposta, além do agente e da conversa. */
+export type Situation = {
+  /** Imagens que o agente pode mandar. */
+  catalog?: CatalogEntry[]
+  /** Avisos e lembranças do dono para este agente e este contato, já em texto. */
+  notes?: string
+  /** "Agora", como o modelo lê. */
+  when?: string
+  /** Emojis com que o agente pode reagir nesta conversa; vazio = não reage. */
+  emojis?: string[]
+  /** Maior resposta, em caracteres, que vira mensagem de voz; 0 = sem voz. */
+  voice?: number
+  /** Presente = o dono mandou o agente escrever primeiro: o que ele quer que seja dito. */
+  pedido?: string
+  /** Agente silencioso. */
+  quiet?: boolean
+}
+
+/**
+ * Uma resposta, do prompt à leitura: monta as instruções, pergunta ao motor e separa o texto dos marcadores. É o
+ * caminho de toda resposta (a uma mensagem, a pedido do dono, de teste e de medição). Não envia nada, e não confere
+ * destino nem anexo: isso depende do servidor e fica com quem chama.
+ */
+export async function decide(
+  ask: Deps['ask'],
+  agent: Agent,
+  history: StoredMessage[],
+  s: Situation = {},
+): Promise<{ answer: AgentReply; read: Reading; system: string }> {
+  const system = systemPrompt(agent, s.catalog, s.notes, s.when, s.emojis, s.voice) + (s.pedido === undefined ? '' : orderPrompt(s.pedido))
+  const raw = await ask(system, history, agent)
+  const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
+  return { answer, read: interpret(answer.texto, s.catalog, s.emojis, s.quiet), system }
+}
+
 export function makeAgentRunner(d: Deps) {
   const now = d.now ?? Date.now
   const perChat = makeRateLimit(d.perChatHour, 3_600_000, now)
@@ -664,20 +727,14 @@ export function makeAgentRunner(d: Deps) {
           logger.error(e) // aquecer é só adiantamento: a falha aparece no envio
         }
       }
-      const prompt = systemPrompt(agent, catalog, notes, agora(now()), emojis, speaks)
       const asked = now()
       // O relógio do cliente vem em segundos e pode estar adiantado: a espera nunca é negativa.
       const times: ActivityTimes = { msWait: oldest === undefined ? undefined : Math.max(0, asked - oldest) }
-      const raw = await d.ask(prompt, history, agent)
+      const { answer, read } = await decide(d.ask, agent, history, { catalog, notes, when: agora(now()), emojis, voice: speaks, quiet })
       times.msModel = now() - asked
-      const answer: AgentReply = typeof raw === 'string' || !raw ? { texto: raw ?? '' } : raw
-      const reacted = splitReaction(stripAttachmentLabels(stripReactionLabels(answer.texto)), emojis)
-      const voiced = splitVoice(reacted.text)
-      const { text, image } = quiet ? { text: '', image: undefined } : splitImage(splitSilence(voiced.text), catalog)
-      const emoji = quiet ? undefined : reacted.emoji
+      const { text, image, emoji, calado } = read
       // O silencioso não escreve para o contato nem como "destino": vale para os dois endereços dele.
       const extras = extraSends(agent, answer.enviar, targets()).filter((e) => !quiet || (e.jid !== chat && e.jid !== alts.get(chat)))
-      const calado = !text && answer.texto.toLowerCase().includes(NO_REPLY.toLowerCase())
       // Quem decidiu não responder também não entrega arquivo.
       const anexos = calado ? [] : sendable(agent, answer)
       const recusados = calado ? 0 : (answer.anexos?.length ?? 0) - anexos.length
@@ -725,7 +782,7 @@ export function makeAgentRunner(d: Deps) {
         return
       }
       // Em voz quando as instruções do dono mandaram; sem marcador, áudio recebe áudio e texto recebe texto.
-      const voice = !!speaks && (voiced.voice ?? voz!.wasAudio(lastId))
+      const voice = !!speaks && (read.voice ?? voz!.wasAudio(lastId))
       let semVoz: string | undefined
       // Só imagem ou emoji (texto vazio, ou indo como legenda) não é voz que falhou, embora `deliver` avise.
       const noVoice = (why: string): void => {
@@ -802,19 +859,17 @@ export function makeAgentRunner(d: Deps) {
         const catalog = agent.imagens && d.images ? d.images.list().map(({ nome, descricao }) => ({ nome, descricao })) : []
         // O motor exige que a conversa termine em mensagem recebida; o que o dono pediu vai no prompt, nunca aqui.
         const order: StoredMessage = { id: 'pedido-do-dono', deMim: 0, remetente: chat, nome: null, ts: Math.floor(now() / 1000), texto: OWNER_ORDER }
-        const raw = await d.ask(systemPrompt(agent, catalog, d.notes?.(agent, known), agora(now()), [], speaking()?.maxChars ?? 0) + orderPrompt(pedido), [...history, order], agent)
+        const situation = { catalog, notes: d.notes?.(agent, known), when: agora(now()), voice: speaking()?.maxChars ?? 0, pedido }
+        const { answer: asked, read } = await decide(d.ask, agent, [...history, order], situation)
         // Avisos em outros destinos ficam para as respostas do agente: este envio é só para o contato.
-        if (typeof raw === 'object' && raw.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
-        const answer = typeof raw === 'string' ? raw : (raw?.texto ?? '')
-        const voiced = splitVoice(splitReaction(stripAttachmentLabels(stripReactionLabels(answer)), []).text)
-        const { text, image } = splitImage(splitSilence(voiced.text), catalog)
-        const asked: AgentReply = typeof raw === 'object' ? raw : { texto: answer }
+        if (asked.enviar?.length) logger.warn({ agent: agent.nome }, 'agente: mensagem extra ignorada no envio a pedido do dono')
+        const { text, image } = read
         const anexos = sendable(agent, asked)
         if (!text && !image && !anexos.length) return { erro: `O agente "${agent.nome}" não escreveu nada.` }
         markSeen() // o que o contato tinha mandado e estava sem resposta entrou neste envio
         // Não há áudio a responder: só vai em voz se o dono pediu (no pedido ou nas instruções do agente).
         // Sem `halted`: foi o dono quem mandou escrever agora, mesmo com a conversa em pausa.
-        await deliver(chat, agent, text, { image, voice: voiced.voice === true, noVoice: (why) => (semVoz = why), attachments: anexos, files }, mensagens)
+        await deliver(chat, agent, text, { image, voice: read.voice === true, noVoice: (why) => (semVoz = why), attachments: anexos, files }, mensagens)
         const recusados = (asked.anexos?.length ?? 0) - anexos.length
         if (mensagens.length) note(chat, agent.nome, 'respondida', 'pedido_do_dono', filesDetail(files, recusados))
         const faltou = filesDetail({ saiu: [], falhou: files.falhou }, recusados)
