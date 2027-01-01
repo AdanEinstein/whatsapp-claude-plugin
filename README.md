@@ -1217,6 +1217,20 @@ npm test            # unidade: sem rede
 npm run check       # smoke: sobe o servidor e pede um QR real (precisa de internet)
 ```
 
+As medições chamam o modelo de verdade, custam uso e não entram no `npm test`. Rode antes e depois de
+mexer num prompt, no que o agente recebe de contexto ou no modelo:
+
+```bash
+node test/eval-respostas.ts --conferir   # confere as regras dos casos, sem chamar o modelo
+node test/eval-respostas.ts              # respostas dos agentes: conversas de exemplo, julgadas por código e por um modelo juiz
+node test/eval-avisos.ts                 # o agente usa o aviso do dono em vez de repassar a pergunta
+node test/eval-config.ts                 # o assistente de configuração faz o que o dono pediu
+```
+
+Cada rodada de `eval-respostas` fica numa pasta de `data/eval/respostas/` (`--variante baseline`, `v1`, ...),
+com uma linha por resposta e a conversa inteira de cada uma, para comparar antes e depois. Caso tirado de
+conversa de verdade vai em `data/eval-respostas.local.json`, que o git ignora.
+
 ```
 src/
   server.ts       ponto de entrada: abre a porta e sobe o servidor HTTP; com `--stdio`, o modo antigo
