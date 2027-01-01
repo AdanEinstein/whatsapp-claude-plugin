@@ -5642,8 +5642,9 @@ test('claude -p: a ferramenta passa pela ponte; o token só existe no arquivo 06
 
     // Sem portão, sem nada liberado ou sem ferramenta no agente: responde, e nenhum MCP entra.
     bridge.allow('drive', 'buscar', false)
+    // A resposta vem do campo "resposta": o que o modelo escreve fora dele ("texto", no motor falso) não vai ao contato.
     for (const [a, b] of [[agente, undefined], [agente, agentBridge], [AGENT, agentBridge]] as const) {
-      assert.equal(await ask(a, b), 'texto')
+      assert.equal(await ask(a, b), 'achei')
       assert.equal(visto().path, '')
     }
     assert.equal(calls.length, 2)
@@ -7128,4 +7129,41 @@ test('agente: mensagens que chegam velhas demais viram um recado só ao dono, co
   assert.equal(h.sent.length, 0, 'ao contato, nada: mensagem antiga não é respondida')
   t.mock.timers.tick(60_000)
   assert.deepEqual(recados, [2], 'sem leva nova, sem recado novo')
+})
+
+// ---- A resposta do agente vem num campo próprio: nota escrita fora dele não vai ao contato ----
+
+test('claude -p: o agente que só responde devolve o campo "resposta", e o texto solto fica de fora', semWindows, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-campo-'))
+  const bin = join(dir, 'claude')
+  const visto = join(dir, 'args.json')
+  // O motor falso escreve uma nota em `result`, como o modelo fez na medição, e a mensagem no campo.
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(visto)}, JSON.stringify(process.argv.slice(2)))
+process.stdin.resume().on('end', () => console.log(JSON.stringify({ result: 'Confirming attendance is for the owner, so I hand off.', structured_output: JSON.parse(process.env.CAMPO_TESTE_SAIDA) })))
+`,
+    { mode: 0o755 },
+  )
+  const antes = config.claudeBin
+  const mutavel = config as { claudeBin: string }
+  mutavel.claudeBin = bin
+  t.after(() => {
+    mutavel.claudeBin = antes
+    delete process.env.CAMPO_TESTE_SAIDA
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const historia = [fala('1', em(20, 9, 0), 'vc vai no fut quinta?')]
+  process.env.CAMPO_TESTE_SAIDA = JSON.stringify({ resposta: ' ainda não sei, te falo mais tarde\n[passar ao dono: pergunta do futebol] ' })
+  assert.equal(await cliReply('sys', historia, AGENT, [], undefined, 0), 'ainda não sei, te falo mais tarde\n[passar ao dono: pergunta do futebol]')
+  const args = JSON.parse(readFileSync(visto, 'utf8')) as string[]
+  const esquema = JSON.parse(args[args.indexOf('--json-schema') + 1]!) as { properties: object; required: string[] }
+  assert.deepEqual([Object.keys(esquema.properties), esquema.required], [['resposta'], ['resposta']])
+  assert.match(args[args.indexOf('--system-prompt') + 1]!, /Só o que estiver nesse campo chega ao contato\.$/)
+  // Campo vazio ou saída fora do formato: nada é enviado.
+  process.env.CAMPO_TESTE_SAIDA = JSON.stringify({ resposta: '  ' })
+  assert.equal(await cliReply('sys', historia, AGENT, [], undefined, 0), undefined)
+  process.env.CAMPO_TESTE_SAIDA = JSON.stringify({ outra: 'coisa' })
+  assert.equal(await cliReply('sys', historia, AGENT, [], undefined, 0), undefined)
 })

@@ -53,7 +53,7 @@ import {
   type Turn,
 } from './config-chat.ts'
 import { config } from './config.ts'
-import { conversation, escapeTags, HOW_TO_READ, NO_PREFIX, PHOTOS_NOTE, transcript } from './conversa.ts'
+import { conversation, escapeTags, HOW_TO_READ, IN_FIELD, PHOTOS_NOTE, transcript } from './conversa.ts'
 import { COMO, MAX_ATTACHMENTS, toJid, type Como } from './guard.ts'
 import { ASSISTANT_PATH, openAssistantSession } from './http.ts'
 import { logger } from './logger.ts'
@@ -175,6 +175,14 @@ const openOutput = z.object({
     .default([])
     .describe('Mensagens para os destinos permitidos; vazio na maioria das vezes'),
 })
+/**
+ * A resposta do agente que só responde, sem destinos nem ferramentas. Também vem num campo: o texto que o modelo
+ * escrever fora dele (uma nota sobre o que decidiu, antes da mensagem) não vai ao contato. A medição de respostas
+ * mostrou essa nota saindo como mensagem quando a resposta era texto puro.
+ */
+const closedOutput = z.object({
+  resposta: z.string().describe('O texto da sua próxima mensagem ao contato, com as linhas de marcador no fim. Para não responder, exatamente [sem resposta]'),
+})
 /** Os anexos no esquema mandado ao `claude`: sem o formato da etiqueta, o modelo devolvia o nome do arquivo (docs/ponte-mcp.md, E4). */
 const withAttachments = (entregas: Como[]) =>
   openOutput.extend({
@@ -288,15 +296,13 @@ async function cliAnswer(
     const anexos = entregas.length ? pickAttachments(agent!.nome, out.data.anexos, files!.take) : []
     return { texto: out.data.resposta.trim(), enviar: out.data.enviar, ...(anexos.length ? { anexos } : {}) }
   }
-  const reply = await runClaude(
-    `${system}\n\n${HOW_TO_READ}${NO_PREFIX}${seen}`,
-    conversa,
-    undefined,
-    undefined,
-    agent,
-    attached,
-  )
-  return typeof reply === 'string' && reply.trim() ? reply.trim() : undefined
+  const { $schema: _, ...schema } = z.toJSONSchema(closedOutput) // o `claude` não resolve a URL do rascunho
+  const out = closedOutput.safeParse(await runClaude(`${system}\n\n${HOW_TO_READ}${IN_FIELD}${seen}`, conversa, schema, undefined, agent, attached))
+  if (!out.success) {
+    logger.warn({ issues: out.error.issues }, 'agente: saída inválida do claude -p, nada enviado')
+    return undefined
+  }
+  return out.data.resposta.trim() || undefined
 }
 
 /** Troca as etiquetas pedidas pelos arquivos da bandeja. A que não é desta execução, malformada ou repetida cai sozinha. */
