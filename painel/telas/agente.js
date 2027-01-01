@@ -5,7 +5,7 @@ import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, f
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { SUGESTOES } from './ajustes-lib.js'
-import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, ROTEIRO, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 
@@ -211,16 +211,26 @@ export const tela = {
       const contar = () => (conta.textContent = `${f.instrucoes.length.toLocaleString('pt-BR')} de ${MAX_INSTRUCOES.toLocaleString('pt-BR')} caracteres`)
       const c = campo({
         rotulo: 'Instruções',
-        ajuda: 'Escreva como explicaria a um atendente novo: o que ele sabe, como fala e o que não pode prometer (preço, prazo, desconto).',
+        ajuda: 'Escreva como explicaria a um atendente novo: quem ele é para o contato, como fala, o que sabe e o que não pode prometer (preço, prazo, desconto). No roteiro, troque o que está entre parênteses.',
         controle: el('textarea', {
           rows: 8,
           value: f.instrucoes,
           oninput(e) {
             mudar({ instrucoes: e.target.value }, 'instrucoes')
             contar()
+            comecar.hidden = !!e.target.value.trim()
           },
         }),
       })
+      // Só com o campo vazio: quem não sabe por onde começar ganha as partes que um bom agente precisa ter.
+      const comecar = botao('Começar por um roteiro', () => {
+        c.controle.value = ROTEIRO
+        mudar({ instrucoes: ROTEIRO }, 'instrucoes')
+        contar()
+        comecar.hidden = true
+        c.controle.focus()
+      }, { discreto: true })
+      comecar.hidden = !!f.instrucoes.trim()
       conta.id = `${c.controle.id}-conta`
       c.controle.setAttribute('aria-describedby', `${c.controle.getAttribute('aria-describedby')} ${conta.id}`)
       contar()
@@ -232,7 +242,7 @@ export const tela = {
         campos: ['instrucoes', 'silencioso', 'imagens'],
         resumo: () => `${f.silencioso ? 'Só observa e avisa. ' : ''}${f.imagens ? 'Envia imagens. ' : ''}${f.instrucoes.trim().slice(0, 160)}`,
         filhos: [
-          el('div', {}, c.no, conta),
+          el('div', {}, c.no, conta, comecar),
           el('div', { role: 'radiogroup', 'aria-label': 'O que ele faz com cada conversa' },
             opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Responde ao contato', marcada: !f.silencioso, aoMudar: () => mudar({ silencioso: false }, 'silencioso') }).no,
             opcao({ tipo: 'radio', nome: 'modo', rotulo: 'Só observa e avisa você', texto: 'Lê as conversas e avisa nos lugares marcados em "Para onde ele avisa". Enquanto ele observa uma pessoa, nenhum agente responde a ela.', marcada: f.silencioso, aoMudar: () => mudar({ silencioso: true }, 'silencioso') }).no,

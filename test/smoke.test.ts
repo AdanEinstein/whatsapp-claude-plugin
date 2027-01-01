@@ -20,6 +20,7 @@ const TOOLS = [
   'find_contacts',
   'find_groups',
   'list_activity',
+  'list_agent_replies',
   'list_agents',
   'list_avisos',
   'list_images',

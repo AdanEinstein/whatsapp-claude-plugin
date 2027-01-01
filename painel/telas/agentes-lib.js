@@ -113,6 +113,28 @@ export const paraEnvio = (f) => ({
   esforco: f.esforco,
 })
 
+/**
+ * Um começo para as instruções de quem não sabe por onde começar: as seis partes que o assistente de configuração
+ * também segue. O que está entre parênteses é para o dono trocar.
+ */
+export const ROTEIRO = `Quem você é para o contato:
+(fala como eu mesmo, ou como alguém que atende por mim? como se apresenta?)
+
+Como fala:
+(o tom: simpático e direto, mais formal, do meu jeito...)
+
+O que você sabe:
+(preços, endereço, horários, regras)
+
+O que você não pode prometer:
+(desconto, prazo, o que não está na lista acima)
+
+Quando não souber:
+(o que dizer ao contato; a conversa passa para mim)
+
+Quando ficar calado:
+(em que situações não responder)`
+
 export const MAX_FALAS_DE_TESTE = 20 // o teto do servidor
 export const MAX_TEXTO_DE_TESTE = 2000
 

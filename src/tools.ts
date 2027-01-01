@@ -223,6 +223,40 @@ export function buildServer(): McpServer {
   )
 
   server.registerTool(
+    'list_agent_replies',
+    {
+      description:
+        'As conversas em que um agente autônomo respondeu ou passou a conversa ao usuário, da mais recente para a ' +
+        'mais antiga, cada uma com as mensagens em volta da resposta e o que veio depois (`deMim` 1 = saiu da conta ' +
+        'do usuário: o agente ou o próprio usuário). Serve para rever como um agente anda respondendo. Não marca ' +
+        'nada como lido. Uma linha por conversa.',
+      inputSchema: {
+        agente: z.string().optional().describe('Nome exato do agente; vazio = todos'),
+        limite: z.number().int().min(1).max(20).default(8).describe('Quantas conversas'),
+      },
+    },
+    async ({ agente, limite }) => {
+      const seen = new Set<string>()
+      const rows = store
+        .activity(1_000)
+        .filter((a) => (a.outcome === 'respondida' || a.outcome === 'passou_ao_dono') && (!agente || a.agent === agente))
+        // Uma linha por conversa: a decisão mais recente, e a conversa em volta já mostra as anteriores.
+        .filter((a) => !seen.has(a.chat) && seen.add(a.chat))
+        .slice(0, limite)
+      return untrusted(
+        rows.map((a) => ({
+          quando: new Date(a.ts).toISOString(),
+          agente: a.agent,
+          situacao: a.outcome,
+          chat: a.chat,
+          nome: store.contactOf(a.chat).nome,
+          conversa: store.around(a.chat, Math.floor(a.ts / 1000) + 1, 12, 4).map((m) => ({ deMim: m.deMim, quando: new Date(m.ts * 1000).toISOString(), texto: m.texto })),
+        })),
+      )
+    },
+  )
+
+  server.registerTool(
     'read_messages',
     {
       description:

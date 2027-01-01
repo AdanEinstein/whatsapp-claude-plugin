@@ -449,6 +449,13 @@ por 30 dias.
 **Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo, mas
 pode escrever num grupo que você liberar, por exemplo para avisar a equipe de um pedido.
 
+**As respostas do atendente não estão boas. O que eu faço?** Quase sempre falta algo nas instruções
+dele. Três caminhos: no chat com você mesmo, diga o que ele errou ("agente, o loja andou oferecendo
+entrega e a gente não entrega") e o assistente põe a regra nas instruções; numa sessão do Claude com
+o plugin, peça "revisa as respostas do atendente loja", e ele lê as conversas recentes, aponta o que
+não serviu e propõe a mudança para você aprovar; ou edite as instruções no painel. Nos três, teste
+antes de confiar: o teste mostra a resposta nova sem enviar nada.
+
 **E quando o atendente não sabe responder?** Ele passa a conversa a você. Ao contato ele diz o que
 as suas instruções mandam para esse caso (sem isso, que a resposta fica com você, sem prometer
 prazo). A conversa entra em "esperam você", no painel e em `list_unread_chats`, e você recebe um
@@ -1035,6 +1042,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
 | `list_unread_chats` | Conversas que esperam você: com mensagens não lidas, ou que um agente passou a você. |
 | `read_messages` | Últimas mensagens de uma conversa. |
+| `list_agent_replies` | As conversas em que um agente respondeu, com o que veio antes e depois, para rever como ele responde. |
 | `list_activity` | O que os agentes fizeram com cada conversa e por quê, sem texto de mensagem. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |
 | `send_image` | Envia imagem com legenda; mesmas travas do texto. |
@@ -1295,7 +1303,7 @@ painel/          telas do painel: HTML, CSS e JavaScript de módulo, sem build
 hooks/           hook que liga o servidor quando uma sessão do Claude começa
 site/            página de divulgação
 test/            unit.test.ts, painel*.test.js, smoke.test.ts; painel-dev.ts abre o painel com dados de exemplo
-skills/          skills whatsapp-reply, whatsapp-agents e whatsapp-config
+skills/          skills whatsapp-reply, whatsapp-agents, whatsapp-config e whatsapp-review
 assets/logo/     logo, ícone e guia de uso (assets/logo/README.md)
 docs/            plano, desenho da ponte MCP e histórico de decisões
 ```

@@ -133,7 +133,7 @@ export type PainelDeps = {
 export type PainelDados = {
   // De quem espera o dono só a conversa e quem a passou: a última mensagem, que vem junto, não é para esta porta.
   // Nada que leia texto de mensagem chega aqui.
-  store: Omit<ReturnType<typeof openStore>, 'peek' | 'peekAll' | 'read' | 'unreadChats' | 'waitingChats' | 'close'> & {
+  store: Omit<ReturnType<typeof openStore>, 'peek' | 'peekAll' | 'around' | 'read' | 'unreadChats' | 'waitingChats' | 'close'> & {
     waitingChats: () => { chat: string; passadaPor?: string }[]
   }
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */

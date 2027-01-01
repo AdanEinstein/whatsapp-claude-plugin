@@ -7023,3 +7023,12 @@ test('chat de configuração: testar um agente mostra a resposta só ao dono, e 
   assert.deepEqual(aplicado.shown, ['Teste do agente "loja" (nada foi enviado). Ele responderia:\nre: oi\n\nPassaria a conversa a você: quer desconto. As ferramentas do agente não rodam no teste.'])
   assert.equal(previewText(SEM_NADA), '(ficaria calado: para ele, esta mensagem não pede resposta)')
 })
+
+test('store: a conversa em volta de um instante vem em ordem, com o que veio antes e depois, sem marcar como lida', () => {
+  const s = openStore(':memory:')
+  for (let i = 1; i <= 10; i++) s.save(msg(`m${i}`, i * 10, `fala ${i}`, i % 3 === 0), true)
+  assert.deepEqual(s.around(CHAT, 50, 3, 2).map((m) => m.texto), ['fala 3', 'fala 4', 'fala 5', 'fala 6', 'fala 7'])
+  assert.deepEqual(s.around(CHAT, 5, 3, 1).map((m) => m.texto), ['fala 1'])
+  assert.deepEqual(s.around('outro@s.whatsapp.net', 50, 3, 2), [])
+  assert.equal(s.unreadChats()[0]!.naoLidas, 1, 'a última mensagem recebida continua não lida')
+})

@@ -16,9 +16,15 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
      autônomo, e que dá para cadastrar agentes mesmo assim. Vale na hora: `set_autonomous_mode`, a pedido
      dele, se o servidor permitir; se não, ele liga no painel, em "Modo autônomo".
 2. **Levantar o que falta**, só o que o usuário não disse:
-   - o que o agente atende e o que ele sabe (preços, endereço, horário da loja);
+   - quem o agente é para o contato: fala como o próprio usuário ou como alguém que atende por ele;
+   - o tom;
+   - o que ele atende e o que ele sabe (preços, endereço, horário da loja);
    - o que ele **não** pode prometer;
+   - o que dizer quando não souber, e em que casos ficar calado;
    - para quem responde (`contatos`) e em que horas (`horario`).
+
+   As instruções saem nessa ordem, escritas para o agente em segunda pessoa. Só entra fato que o
+   usuário disse: não invente preço, endereço nem horário.
    - **Contato citado pelo nome** ("minha mãe", "o Alan"): chame `find_contacts` com o nome em vez
      de pedir o número. Veja "Achar o número pelo nome" abaixo.
 3. **Mostrar o rascunho**: nome, instruções completas, contatos, horário, imagens e se nasce

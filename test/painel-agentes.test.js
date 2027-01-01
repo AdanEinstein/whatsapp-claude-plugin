@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, MAX_FALAS_DE_TESTE, mostrarEndereco, mudancas, notaDoHorario, notasDoTeste, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, pedidoDeTeste, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, MAX_FALAS_DE_TESTE, mostrarEndereco, mudancas, notaDoHorario, notasDoTeste, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, pedidoDeTeste, ROTEIRO, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -178,4 +178,10 @@ test('testar: o que mais aconteceria, em frases', () => {
     'Mandaria 2 avisos aos lugares em que ele avisa.',
     'As ferramentas dele não rodam no teste.',
   ])
+})
+
+test('roteiro das instruções: as seis partes, e o servidor o aceita como instruções', () => {
+  for (const parte of ['Quem você é para o contato:', 'Como fala:', 'O que você sabe:', 'O que você não pode prometer:', 'Quando não souber:', 'Quando ficar calado:']) assert.ok(ROTEIRO.includes(parte), parte)
+  assert.equal(agentInput.safeParse(agente({ instrucoes: ROTEIRO })).success, true)
+  assert.equal(validar({ ...paraFormulario(agente()), instrucoes: ROTEIRO }, false).instrucoes, undefined)
 })

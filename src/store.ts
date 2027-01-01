@@ -194,6 +194,14 @@ export function openStore(path: string) {
   const pruneReactions = db.prepare('DELETE FROM reactions WHERE ts < ?')
   const insert = db.prepare('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?)')
   const setText = db.prepare('UPDATE messages SET text = ? WHERE chat = ? AND id = ?')
+  const upTo = db.prepare(
+    `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
+     FROM messages WHERE chat = ? AND ts <= ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+  )
+  const after = db.prepare(
+    `SELECT id, from_me AS deMim, sender AS remetente, name AS nome, ts, text AS texto
+     FROM messages WHERE chat = ? AND ts > ? ORDER BY ts, rowid LIMIT ?`,
+  )
   const markRead = db.prepare('UPDATE messages SET unread = 0 WHERE chat = ? AND unread = 1')
   // Colunas soltas com MAX(): o SQLite devolve as da linha mais recente.
   const unread = db.prepare(
@@ -391,6 +399,14 @@ export function openStore(path: string) {
     /** Como `read`, sem marcar como lida: quem só consulta (o agente) não tira a conversa das pendentes. */
     peek: (chat: string, limit: number): StoredMessage[] =>
       latest.all(chat, limit).map((r) => ({ ...r }) as StoredMessage).reverse(),
+    /**
+     * A conversa em volta de um instante (`ts`, em segundos): as `before` mensagens até ele e as `later` seguintes, da
+     * mais antiga para a mais nova. Para rever o que um agente respondeu e o que veio depois. Não marca como lida.
+     */
+    around(chat: string, ts: number, before: number, later: number): StoredMessage[] {
+      const past = upTo.all(chat, ts, before).map((r) => ({ ...r }) as StoredMessage).reverse()
+      return [...past, ...after.all(chat, ts, later).map((r) => ({ ...r }) as StoredMessage)]
+    },
     /**
      * As últimas `limit` mensagens da conversa com um contato, juntando os endereços dele (número e LID): o WhatsApp
      * entrega a mesma conversa por qualquer um. Da mais antiga para a mais nova, sem marcar como lida.

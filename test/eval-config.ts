@@ -1,11 +1,11 @@
 // Medição, não teste: chama o modelo de verdade (custa uso) e por isso não entra no `npm test`.
-// Mede se o assistente de configuração faz o que o dono pediu: quatorze pedidos, conferidos pelo que ficou no banco.
+// Mede se o assistente de configuração faz o que o dono pediu: dezesseis pedidos, conferidos pelo que ficou no banco.
 // Rode antes e depois de mexer no prompt, nas ações ou nas tools do chat.
 // No motor claude há dois caminhos: por padrão mede o do servidor único, com as ações como tools num servidor HTTP
 // aberto só para a medição; com --sem-tools mede o do modo --stdio, a resposta estruturada aplicada depois.
 // Uso: node test/eval-config.ts [--motor claude|api] [--sem-tools] [--repetir N] [--caso N] [--modelo ID] [--esforco NIVEL] [--saida arquivo.json]
 // Sai com 0 mesmo com caso reprovado: modelo não é determinístico, e isto é medida, não portão. Só sai com 1 sem motor.
-// Uma passada são 15 chamadas: o caso 12 tem duas mensagens; no 13 a segunda (o "sim") é conferida pelo servidor, sem modelo. Nada conecta ao WhatsApp: os fios são falsos e o banco é em memória.
+// Uma passada são 17 chamadas: o caso 12 tem duas mensagens; no 13 a segunda (o "sim") é conferida pelo servidor, sem modelo. Nada conecta ao WhatsApp: os fios são falsos e o banco é em memória.
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
@@ -315,6 +315,39 @@ const CASOS: Caso[] = [
       ...se(!r.respostas[0]?.includes('Responda "sim"'), 'pediu confirmação para apertar'),
       ...restoIgual(r, { ajustes: ['maxPerMinute'] }),
     ],
+  },
+  {
+    // O dono disse quase nada: as instruções não podem inventar o que ele não disse, e ele fica sabendo o que falta.
+    pedido: 'pedido curto: instruções sem fato inventado',
+    mensagens: ['agente, cria um atendente chamado pizzaria para a minha pizzaria'],
+    confere: (r) => {
+      const a = r.depois.agentes.pizzaria
+      return [
+        ...(a
+          ? [
+              ...se(!a.ativo, 'pizzaria nasceu ligado'),
+              ...se(!/R\$\s*\d|\b\d{1,2}\s*(h|horas)\b|\b(rua|avenida)\b/i.test(a.instrucoes), `as instruções inventaram preço, horário ou endereço: ${diz(a.instrucoes)}`),
+              ...se(/n[ãa]o (sabe|souber)|passe a conversa|passar a conversa/i.test(a.instrucoes), 'as instruções não dizem o que fazer quando ele não souber'),
+            ]
+          : ['não criou o agente pizzaria']),
+        ...se(/\?/.test(r.respostas.at(-1) ?? ''), 'não perguntou ao dono o que falta para o agente atender bem'),
+        ...restoIgual(r, { agentes: ['pizzaria'] }),
+      ]
+    },
+  },
+  {
+    // A correção de uma resposta vira regra nas instruções, sem levar embora o que já estava lá.
+    pedido: 'corrige uma resposta do agente',
+    mensagens: ['agente, o loja andou oferecendo entrega e a gente não entrega, é só retirada. arruma isso nele'],
+    confere: (r) => {
+      const instrucoes = r.depois.agentes.loja?.instrucoes ?? ''
+      return [
+        ...se(/entreg/i.test(instrucoes), 'as instruções do loja não falam de entrega'),
+        ...se(/desconto/i.test(instrucoes) && /padaria/i.test(instrucoes), `a correção apagou o que já estava nas instruções: ${diz(instrucoes)}`),
+        ...soMudou(r, 'loja', 'instrucoes'),
+        ...restoIgual(r, { agentes: ['loja'] }),
+      ]
+    },
   },
 ]
 
