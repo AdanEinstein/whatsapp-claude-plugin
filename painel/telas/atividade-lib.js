@@ -7,6 +7,7 @@ import { formatarConta, plural } from '../lib.js'
  */
 export const SITUACOES = {
   sem_resposta: { palheta: 'Sem resposta', tom: 'ambar' },
+  passou_ao_dono: { palheta: 'Passou ao dono', tom: 'ambar' },
   em_pausa: { palheta: 'Em pausa', tom: 'apagado' },
   fora_do_escopo: { palheta: 'Fora do escopo', tom: 'apagado' },
   calado: { palheta: 'Calado', tom: 'apagado' },
@@ -14,7 +15,7 @@ export const SITUACOES = {
   respondida: { palheta: 'Respondida' },
 }
 
-/** O letreiro de uma linha. Sem resposta só fica em âmbar enquanto a conversa `espera` o dono; situação nova no servidor cai num texto neutro. */
+/** O letreiro de uma linha. O âmbar só vale enquanto a conversa `espera` o dono; situação nova no servidor cai num texto neutro. */
 export function letreiroDa({ situacao }, espera = true) {
   const s = Object.hasOwn(SITUACOES, situacao) ? SITUACOES[situacao] : { palheta: 'Outra situação' }
   return { texto: s.palheta, tom: s.tom === 'ambar' && !espera ? undefined : s.tom }
@@ -65,9 +66,10 @@ export function motivoDa({ situacao, motivo, detalhe = '' }, espera = true) {
   let texto
   if (dito) texto = typeof dito === 'string' ? dito : dito(detalhe)
   else if (situacao === 'avisou_o_dono') texto = `Mandou o aviso${/^\d+ destinos$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
+  else if (situacao === 'passou_ao_dono' && !motivo) texto = `O agente passou esta conversa a você. ${frase(detalhe)}`.trim()
   else if (situacao === 'respondida' && !motivo) texto = frase(detalhe)
   else texto = 'O servidor não explicou o motivo.'
-  if (situacao === 'sem_resposta' && !espera) return `${texto} Já não espera você.`
+  if ((situacao === 'sem_resposta' || situacao === 'passou_ao_dono') && !espera) return `${texto} Já não espera você.`
   return motivo.startsWith('limite_') ? `${texto} Você muda esse limite no chat com você mesmo.` : texto
 }
 
@@ -99,6 +101,9 @@ export function numeroDigitado(texto) {
   const vale = comPais ? /^[1-9]\d{7,14}$/.test(digitos) : /^55\d{10,11}$/.test(digitos)
   return { jid: vale && !/^550/.test(digitos) ? `${digitos}@s.whatsapp.net` : undefined, busca }
 }
+
+/** A conversa desta linha espera o dono porque um agente a passou a ele? `esperam`: a lista do servidor. */
+export const passadaAoDono = (enderecos, esperam) => esperam.some((e) => e.passada && enderecos.includes(e.chat))
 
 /** Por que uma conversa em que nenhum agente decidiu nada espera o dono. */
 export const esperaSemDecisao = (enderecos) => (enderecos[0]?.endsWith('@g.us') ? 'Os agentes não atendem grupos.' : 'O servidor não registrou nenhuma decisão de agente nesta conversa.')

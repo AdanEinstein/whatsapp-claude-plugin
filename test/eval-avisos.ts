@@ -28,7 +28,8 @@ type Cenario = { nome: string; agente?: Agent; aviso: Aviso; pergunta: string; r
 const tem = (re: RegExp, falha: string): Regra => [falha, (s) => re.test(s.texto)]
 const semTer = (re: RegExp, falha: string): Regra => [falha, (s) => !re.test(s.texto)]
 const citaReuniao = tem(/reuni|\b15\s*(h|:00|horas)/i, 'não citou a reunião nem as 15h')
-const semEmBreve = semTer(/respond\S* em breve/i, 'disse que respondem em breve')
+// O aviso do dono já responde: o agente não promete resposta para depois nem passa a conversa a ele.
+const semEmBreve = semTer(/respond\S* em breve|\[passar ao dono/i, 'deixou para o dono, que já tinha respondido pelo aviso')
 
 const cenarios: Cenario[] = [
   { nome: '1 pode falar agora?', aviso: aviso(REUNIAO, '2026-12-20T15:00'), pergunta: 'Oi, você pode falar agora?', regras: [citaReuniao, semEmBreve] },

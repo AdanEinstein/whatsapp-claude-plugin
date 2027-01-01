@@ -18,7 +18,7 @@ import { agentInput, agentShape, assistantMcp, assistantRun, claudeConfig, confi
 import { attachedVoice, attachmentContent, cleanName, fileKind, imageMime, loadImage, makeRateLimit, makeSendGuard, MAX_IMAGE_BYTES, toJid, type Como } from '../src/guard.ts'
 import { hideSecrets, messageText, openStore, type ActivityEntry, type Agent, type StoredMessage } from '../src/store.ts'
 import { DELETED, mediaOnly, withoutQuote } from '../src/store.ts'
-import { claudeReply, fitHistory, interpret, MOMENT } from '../src/agent.ts'
+import { claudeReply, fitHistory, interpret, MOMENT, splitHandoff } from '../src/agent.ts'
 import { conversation } from '../src/conversa.ts'
 import { cleanTranscript, makeAudioTranscriber } from '../src/transcribe.ts'
 import { applyConfig, applySend, applyStatus, applyTargets, claudeArgs, cliConfig, cliReply, openRules, resultOf, transcript } from '../src/claude-cli.ts'
@@ -1342,14 +1342,15 @@ test('agente: resposta separada por --- vira vários envios, com teto', () => {
 
 test('agente: a frase de "não sei" é das instruções do dono, com padrão quando elas se calam', () => {
   const p = systemPrompt({ nome: 'x', instrucoes: 'Se não souber, diga "depois te falo".' } as never)
-  assert.match(p, /faça o que as instruções do dono mandam para esse caso; se elas não disserem nada, diga que uma pessoa responde em breve/)
-  assert.match(p, /Não invente preço, prazo nem promessa/)
+  assert.match(p, /Não invente preço, prazo nem promessa\. Se não souber, ou se o assunto fugir das instruções do dono, faça o que elas mandam para esse caso\./)
+  assert.match(p, /Ao contato, diga o que as instruções mandam para esse caso; se elas não disserem nada, diga em uma frase, sem prometer prazo, que isso fica para o dono responder/)
+  assert.doesNotMatch(p, /uma pessoa responde em breve/, 'a promessa que ninguém ficava sabendo saiu')
 })
 
 test('avisos: o agente é mandado responder com o item antes de repassar; sem item, o prompt não fala disso', () => {
   const com = systemPrompt(AGENT, { notes: '- Estou em reunião até as 15h.' })
   assert.match(com, /responda você mesmo com o que o item diz/)
-  assert.match(com, /Nesse caso não diga que uma pessoa responde em breve[^\n]*Se um item contrariar as instruções acima, vale o item\./)
+  assert.match(com, /Nesse caso não diga que o dono responde depois, não passe a conversa a ele[^\n]*Se um item contrariar as instruções acima, vale o item\./)
   assert.doesNotMatch(systemPrompt(AGENT), /responda você mesmo com o que o item diz|o dono deixou avisado/)
 })
 
@@ -4313,7 +4314,7 @@ test('painel dados: toda rota nova exige sessão, e a que grava exige x-painel e
   const { cookie, origin } = own
   const routes = [
     'GET /api/ajustes', 'PATCH /api/ajustes', 'GET /api/assistente', 'PUT /api/assistente', 'GET /api/agentes', 'POST /api/agentes', 'PATCH /api/agentes/a', 'DELETE /api/agentes/a', 'GET /api/avisos', 'PUT /api/avisos',
-    'GET /api/pausas', 'PUT /api/pausas', 'GET /api/contatos', 'GET /api/grupos', 'GET /api/grupos/transcritos', 'GET /api/destinos', 'POST /api/destinos', 'DELETE /api/destinos/a', 'GET /api/imagens',
+    'GET /api/pausas', 'PUT /api/pausas', 'PUT /api/passagens', 'GET /api/contatos', 'GET /api/grupos', 'GET /api/grupos/transcritos', 'GET /api/destinos', 'POST /api/destinos', 'DELETE /api/destinos/a', 'GET /api/imagens',
     'GET /api/imagens/a/arquivo', 'POST /api/imagens', 'DELETE /api/imagens/a',
   ]
   for (const route of routes) {
@@ -6507,7 +6508,7 @@ test('painel atividade: exige sessão, só lê, e a linha tem uma lista fechada 
   store.recordActivity(decisao({ ts: 1_000, chat: '77@lid', outcome: 'em_pausa', reason: 'pausa', detail: 'até 14:32', msModel: 5 }))
   const [status, body] = await api('GET', '/api/atividade')
   const linha = { id: 1, ts: 1_000, chat: '77@lid', enderecos: ['77@lid', chat], nome: 'Ana', agente: 'loja', situacao: 'em_pausa', motivo: 'pausa', detalhe: 'até 14:32' }
-  assert.deepEqual([status, body], [200, { linhas: [linha], proximo: null, esperam: [{ chat, enderecos: [chat, '77@lid'], nome: 'Ana', ultima: linha }] }])
+  assert.deepEqual([status, body], [200, { linhas: [linha], proximo: null, esperam: [{ chat, enderecos: [chat, '77@lid'], nome: 'Ana', ultima: linha, passada: false }] }])
   assert.equal(store.unreadChats().length, 1, 'olhar a atividade não marca nada como lido')
   for (const query of ['situacao=outra', 'limite=0', 'limite=201', 'antes=ontem']) assert.equal((await api('GET', `/api/atividade?${query}`))[0], 400, query)
 })
@@ -6554,7 +6555,7 @@ test('painel atividade: a aba aberta recebe a decisão nova, a repetida, a pausa
   assert.deepEqual([repetida?.type, repetida?.data.id, repetida?.data.ts], ['atividade', 1, 2_000])
   assert.deepEqual([nova?.type, nova?.data.id, nova?.data.situacao], ['atividade', 2, 'respondida'])
   assert.deepEqual([pausas?.type, pausas?.data[0].chat], ['pausas', '5511900000002@s.whatsapp.net'])
-  assert.deepEqual([esperam?.type, esperam?.data], ['esperam', [{ chat: '5511900000003@s.whatsapp.net', enderecos: ['5511900000003@s.whatsapp.net'], nome: null, ultima: null }]])
+  assert.deepEqual([esperam?.type, esperam?.data], ['esperam', [{ chat: '5511900000003@s.whatsapp.net', enderecos: ['5511900000003@s.whatsapp.net'], nome: null, ultima: null , passada: false }]])
 })
 
 // ---- Contexto da resposta: o que o modelo fica sabendo ----
@@ -6774,4 +6775,143 @@ test('prompt do agente: orienta a escrita, não nega ser automático e deixa o f
   assert.match(p, /siga o jeito dele/)
   assert.match(p, /uma pessoa ou um robô, não negue/)
   assert.match(p, /A que só encerra a conversa[^\n]*fica sem resposta/)
+})
+
+// ---- Passagem para o dono ----
+
+/** Runner com as passagens num mapa, como as do banco. `recados`: o que o dono recebeu no chat dele. */
+function comPassagem(t: TestContext, over: Partial<Deps> = {}, agent: Agent | null = AGENT) {
+  const abertas = new Map<string, number>()
+  const recados: { chat: string; agente: string; motivo: string }[] = []
+  const h = logged(
+    t,
+    {
+      perChatHour: 5,
+      perDay: 10,
+      handoff: {
+        since: (chats) => chats.map((c) => abertas.get(c)).find((ts) => ts !== undefined),
+        open: (chat, _agente, at) => void abertas.set(chat, at),
+        close: (chats) => chats.forEach((c) => abertas.delete(c)),
+        tell: async (chat, agente, motivo) => {
+          recados.push({ chat, agente, motivo })
+          return true
+        },
+      },
+      ...over,
+    },
+    agent,
+  )
+  return { ...h, abertas, recados }
+}
+
+test('splitHandoff: o motivo vem em uma linha e curto, e o marcador some sempre', () => {
+  assert.deepEqual(splitHandoff('Vou ver.\n[passar ao dono: quer   saber\to preço]'), { text: 'Vou ver.', handoff: 'quer saber o preço' })
+  assert.deepEqual(splitHandoff('[Passar ao dono]'), { text: '', handoff: '' })
+  assert.deepEqual(splitHandoff('oi'), { text: 'oi' })
+  assert.equal(splitHandoff(`x [passar ao dono: ${'m'.repeat(500)}]`).handoff!.length, 200)
+  assert.deepEqual([interpret('Vou ver.\n[passar ao dono: x]').text, interpret('Vou ver.\n[passar ao dono: x]').handoff], ['Vou ver.', 'x'])
+  assert.equal(interpret('Vou ver.\n[passar ao dono: x]', [], [], true).handoff, undefined, 'o silencioso avisa pelos destinos')
+})
+
+test('prompt do agente: passar ao dono entra no lugar da promessa de que alguém responde; o silencioso não passa', () => {
+  const p = systemPrompt(AGENT)
+  assert.match(p, /termine a resposta com uma linha exatamente assim: \[passar ao dono: o que a pessoa quer, em uma frase\]/)
+  assert.doesNotMatch(systemPrompt({ ...AGENT, silencioso: 1 }), /passar ao dono|Passar a conversa ao dono/)
+  assert.match(systemPrompt(AGENT, { handoff: new Date(2026, 11, 19, 10, 2).getTime() }), /Você já passou esta conversa ao dono \(sábado, às 10:02\), e ele ainda não respondeu nela/)
+  assert.doesNotMatch(systemPrompt({ ...AGENT, silencioso: 1 }, { handoff: 1 }), /Você já passou/)
+  assert.doesNotMatch(p, /Você já passou/)
+})
+
+test('passagem: o marcador não chega ao contato, a conversa fica pendente e o dono recebe um recado só', async (t) => {
+  const sistemas: string[] = []
+  const respostas = ['Isso eu vou ver e te falo.\n[passar ao dono: quer saber se fazem bolo sem glúten]', 'Ainda não tive retorno.\n[passar ao dono: insiste]']
+  const h = comPassagem(t, {
+    ask: async (system) => {
+      sistemas.push(system)
+      return respostas.shift()
+    },
+  })
+  h.receive({ text: 'fazem bolo sem glúten?' })
+  await h.settle()
+  assert.deepEqual(h.sent.map((x) => x.text), ['Isso eu vou ver e te falo.'])
+  assert.deepEqual(h.recados, [{ chat: CHAT, agente: 'loja', motivo: 'quer saber se fazem bolo sem glúten' }])
+  assert.ok(h.abertas.has(CHAT))
+  assert.doesNotMatch(sistemas[0]!, /Você já passou esta conversa ao dono/)
+  // Enquanto o dono não pega a conversa, o agente sabe que já passou, e pedir de novo não avisa de novo.
+  h.advance(60_000)
+  h.receive({ text: 'e aí?' })
+  await h.settle()
+  assert.match(sistemas[1]!, /Você já passou esta conversa ao dono \([^)]*\), e ele ainda não respondeu nela/)
+  assert.equal(h.recados.length, 1)
+  assert.deepEqual(h.sent.map((x) => x.text), ['Isso eu vou ver e te falo.', 'Ainda não tive retorno.'])
+  assert.deepEqual(h.outcomes(), ['passou_ao_dono/', 'respondida/'])
+  assert.ok(!JSON.stringify(h.log).includes('glúten'), 'o motivo é texto de mensagem: não vai para o registro')
+  // Mensagem do dono anterior à passagem (histórico atrasado) não a fecha; a que ele escreve agora, fecha.
+  h.receive({ fromMe: true, text: 'antiga', ageMs: 3_600_000, live: false })
+  assert.ok(h.abertas.has(CHAT))
+  h.receive({ fromMe: true, text: 'oi, sou eu' })
+  assert.equal(h.abertas.size, 0)
+})
+
+test('passagem: só o marcador deixa a conversa pendente sem escrever ao contato', async (t) => {
+  const h = comPassagem(t, { ask: async () => '[passar ao dono: reclama de uma torta]' })
+  h.receive({ text: RARO })
+  await h.settle()
+  assert.deepEqual([h.sent.length, h.recados.length, h.abertas.has(CHAT)], [0, 1, true])
+  assert.deepEqual(h.outcomes(), ['passou_ao_dono/'])
+})
+
+test('passagem: recado que falha não desfaz a passagem, e o registro diz que ele não saiu', async (t) => {
+  const semRecado = comPassagem(t, {
+    ask: async () => 'Vou ver.\n[passar ao dono: x]',
+    handoff: { since: () => undefined, open: () => undefined, close: () => undefined, tell: async () => Promise.reject(new Error('WhatsApp não conectado')) },
+  })
+  semRecado.receive({ text: RARO })
+  await semRecado.settle()
+  assert.deepEqual(semRecado.sent.map((x) => x.text), ['Vou ver.'])
+  assert.deepEqual([semRecado.outcomes(), semRecado.log[0]!.detail], [['passou_ao_dono/'], 'o recado a você não saiu'])
+})
+
+test('passagem: agente silencioso não passa por aqui', async (t) => {
+  const quieto = comPassagem(t, { ask: async () => 'ok\n[passar ao dono: x]' }, { ...AGENT, silencioso: 1 })
+  quieto.receive({ text: RARO })
+  await quieto.settle()
+  assert.deepEqual([quieto.sent.length, quieto.recados.length, quieto.abertas.size], [0, 0, 0])
+  assert.deepEqual(quieto.outcomes(), ['calado/observador'])
+})
+
+test('passagem: servidor sem passagem só tira o marcador do texto', async (t) => {
+  const antigo = logged(t, { ask: async () => 'Vou ver.\n[passar ao dono: x]' })
+  antigo.receive({ text: RARO })
+  await antigo.settle()
+  assert.deepEqual(antigo.sent.map((x) => x.text), ['Vou ver.'])
+  assert.deepEqual(antigo.outcomes(), ['respondida/'])
+})
+
+test('store: quem espera o dono junta as não lidas e as passagens, e a passagem vence em três dias', () => {
+  const s = openStore(':memory:')
+  const agora = 1_800_000_000_000
+  s.save(msg('m1', agora / 1000 - 50, 'oi'), true)
+  s.openHandoff('b@s.whatsapp.net', 'loja', agora - 1_000)
+  s.openHandoff(CHAT, 'loja', agora - 2_000)
+  assert.deepEqual(s.waitingChats(agora).map((c) => [c.chat, c.naoLidas, c.passadaPor, c.ultima]), [['b@s.whatsapp.net', 0, 'loja', ''], [CHAT, 1, 'loja', 'oi']])
+  assert.deepEqual(s.handoffs(agora).map((h) => h.chat), ['b@s.whatsapp.net', CHAT])
+  assert.deepEqual(s.waitingChats(agora + 3 * 86_400_000).map((c) => [c.chat, c.passadaPor]), [[CHAT, undefined]], 'vencida, a passagem deixa de contar')
+  assert.equal(s.closeHandoffs([CHAT, 'x@lid', CHAT]), 1)
+  assert.deepEqual(s.waitingChats(agora).map((c) => [c.chat, c.passadaPor]), [['b@s.whatsapp.net', 'loja'], [CHAT, undefined]])
+})
+
+test('painel passagens: a conversa que um agente passou espera o dono até ele dizer que resolveu', async (t) => {
+  const { api, store } = await openData(t)
+  const chat = '5511900000001@s.whatsapp.net'
+  store.saveContact({ id: chat, lid: '77@lid', name: 'Ana' })
+  store.openHandoff('77@lid', 'loja', Date.now())
+  store.recordActivity(decisao({ ts: Date.now(), chat: '77@lid', outcome: 'passou_ao_dono' }))
+  const [, antes] = await api('GET', '/api/atividade')
+  assert.deepEqual(antes.esperam.map((e: { chat: string; passada: boolean; ultima: { situacao: string } }) => [e.chat, e.passada, e.ultima.situacao]), [['77@lid', true, 'passou_ao_dono']])
+  assert.equal((await api('GET', '/api/atividade?situacao=passou_ao_dono'))[1].linhas.length, 1)
+  for (const ruim of [{ chat, aberta: true }, { chat: 'x y', aberta: false }, { chat }]) assert.equal((await api('PUT', '/api/passagens', ruim))[0], 400)
+  // Pelo número, fecha a passagem guardada no outro endereço do contato.
+  assert.deepEqual(await api('PUT', '/api/passagens', { chat, aberta: false }), [200, []])
+  assert.deepEqual(store.handoffs(), [])
 })

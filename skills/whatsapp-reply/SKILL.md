@@ -15,7 +15,9 @@ Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`), nesta orde
    caminho do PNG). Peça para escanear em WhatsApp > Dispositivos conectados > Conectar
    dispositivo. O QR expira em segundos: se o usuário disser que expirou, chame a tool de novo.
    Confirme com `whatsapp_status` antes de continuar.
-3. **Listar**: chame `list_unread_chats`. Sem não lidas, diga isso e pare.
+3. **Listar**: chame `list_unread_chats`. Sem nenhuma conversa, diga isso e pare. Conversa com
+   `passadaPor` é uma que um agente autônomo passou ao usuário por não saber responder: diga qual
+   agente passou e trate primeiro. Ela sai da lista quando o usuário responde nela.
 4. **Ler**: para cada conversa que o usuário quiser tratar, chame `read_messages` com o `chat`
    exatamente como veio da lista.
 5. **Rascunhar**: escreva a resposta e mostre ao usuário: destinatário e texto completo.

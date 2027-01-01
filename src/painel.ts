@@ -124,8 +124,11 @@ export type PainelDeps = {
 }
 
 export type PainelDados = {
-  // De `unreadChats` só a conversa: a última mensagem, que vem junto, não é para esta porta.
-  store: Omit<ReturnType<typeof openStore>, 'peek' | 'read' | 'unreadChats' | 'close'> & { unreadChats: () => { chat: string }[] }
+  // De quem espera o dono só a conversa e quem a passou: a última mensagem, que vem junto, não é para esta porta.
+  // Nada que leia texto de mensagem chega aqui.
+  store: Omit<ReturnType<typeof openStore>, 'peek' | 'peekAll' | 'read' | 'unreadChats' | 'waitingChats' | 'close'> & {
+    waitingChats: () => { chat: string; passadaPor?: string }[]
+  }
   /** Fala com o WhatsApp para listar grupos e liberar destino (manda a mensagem de teste). */
   targets: TargetWire
   catalog: CatalogDeps
@@ -265,7 +268,8 @@ const targetBody = z.strictObject({ destino: z.string().min(1).max(100), agente:
 const imageBody = z.strictObject({ nome: imageShape.nome, descricao: imageShape.descricao, base64: z.string().min(1) })
 const settingsBody = z.record(z.string(), z.unknown())
 const assistantBody = z.strictObject({ nome: z.preprocess((v) => (v === '' ? null : v), assistantNameShape.nullable()) })
-const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1, passou_ao_dono: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const handoffBody = z.strictObject({ chat: z.string().min(1).max(100), aberta: z.literal(false) })
 const activityQuery = z.strictObject({
   situacao: z.enum(OUTCOMES).optional(),
   limite: z.coerce.number().int().min(1).max(200).default(50),
@@ -351,14 +355,17 @@ function changeSettings(store: PainelDados['store'], changes: Record<string, unk
   return undefined
 }
 
-/** As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do que foi escrito. */
+/**
+ * As conversas que esperam o dono, as mesmas que `pedemODono` conta: quem é e a última decisão do agente nela, e nada do
+ * que foi escrito. `passada`: um agente passou a conversa ao dono, e ela espera até ele escrever nela ou dizer que resolveu.
+ */
 function waitingView(store: PainelDados['store']) {
   const last = new Map<string, StoredActivity>()
   for (const a of store.activity(RECENT_ACTIVITY)) if (a.ts > (last.get(a.chat)?.ts ?? -1)) last.set(a.chat, a)
-  return store.unreadChats().map(({ chat }) => {
+  return store.waitingChats().map(({ chat, passadaPor }) => {
     const { nome, jids } = store.contactOf(chat)
     const found = jids.flatMap((jid) => last.get(jid) ?? []).sort((a, b) => b.ts - a.ts)[0]
-    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null }
+    return { chat, enderecos: jids, nome, ultima: found ? activityView(store, found) : null, passada: !!passadaPor }
   })
 }
 /** As pausas em curso. `enderecos`: os endereços do contato (número e LID), que podem estar em pausa cada um por si. */
@@ -500,6 +507,20 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
           proximo: last && rest.length > page.length ? `${last.ts}.${last.id}` : null,
           esperam: waitingView(store),
         })
+      },
+    },
+
+    {
+      // O dono resolveu por fora (ligou, encontrou a pessoa): a conversa que um agente lhe passou deixa de esperar.
+      method: 'PUT',
+      path: /^\/api\/passagens$/,
+      async run({ req, res }) {
+        const { chat } = await body(req, handoffBody)
+        const jid = toJid(chat)
+        if (!/^[^\s@]{1,60}@[a-z.]{1,20}$/.test(jid)) throw new HttpError(400, 'Campo "chat": informe o número com DDI ou o identificador da conversa.')
+        // A passagem pode estar em qualquer endereço do contato (número ou LID).
+        store.closeHandoffs(store.contactOf(jid).jids)
+        sendJson(res, 200, waitingView(store))
       },
     },
 
@@ -828,7 +849,7 @@ export function makePainel(d: PainelDeps) {
       const news = seen ? rows.filter((a) => seen!.get(a.id) !== a.ts && (seen!.has(a.id) || a.id > Math.max(0, ...seen!.keys()))) : []
       seen = new Map(rows.map((a) => [a.id, a.ts]))
       for (const a of news.sort((x, y) => x.ts - y.ts)) res.write(event('atividade', activityView(store, a)))
-      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.unreadChats().map((c) => c.chat).sort())]
+      const lists = [JSON.stringify(listPauses(store, now())), JSON.stringify(store.waitingChats().map((c) => `${c.chat} ${c.passadaPor ?? ''}`).sort())]
       if (lastLists && lists[0] !== lastLists[0]) res.write(event('pausas', pausesView(store, now())))
       if (lastLists && lists[1] !== lastLists[1]) res.write(event('esperam', waitingView(store)))
       lastLists = lists

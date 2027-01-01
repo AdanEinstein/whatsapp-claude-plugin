@@ -3,6 +3,10 @@ import { DatabaseSync } from 'node:sqlite'
 import type { WAMessage } from 'baileys'
 
 export type UnreadChat = { chat: string; naoLidas: number; ts: number; nome: string | null; ultima: string }
+/** Uma conversa que espera o dono. `passadaPor`: o agente que a passou a ele, quando foi isso. */
+export type WaitingChat = UnreadChat & { passadaPor?: string }
+/** Uma passagem de conversa ao dono vale até ele escrever nela, dizer que resolveu, ou passar este tempo. */
+export const HANDOFF_MS = 3 * 86_400_000
 export type StoredMessage = {
   id: string
   deMim: number
@@ -163,7 +167,7 @@ export type McpToolRow = {
 export const mcpToolName = (servidor: string, ferramenta: string): string =>
   `mcp__${servidor.replace(/[^\w-]/g, '_')}__${ferramenta.replace(/[^\w-]/g, '_')}`
 
-export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono'
+export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono' | 'passou_ao_dono'
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
 /** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
 export type ActivityTimes = { msWait?: number | null; msModel?: number | null; msVoice?: number | null; msSend?: number | null }
@@ -233,6 +237,13 @@ export function openStore(path: string) {
     `SELECT m.text AS text FROM messages m JOIN reactions r ON r.chat = m.chat AND r.id = m.id
      WHERE m.chat = ? AND m.from_me = 1 AND m.text LIKE '${REACTED}%' ORDER BY m.ts, m.rowid`,
   )
+  // Conversas que um agente passou ao dono e que ele ainda não pegou. Sem o motivo: ele resume o que o contato escreveu,
+  // e texto de mensagem não mora aqui; vai só no recado do WhatsApp.
+  db.exec('CREATE TABLE IF NOT EXISTS handoffs(chat TEXT PRIMARY KEY, ts INTEGER NOT NULL, agent TEXT NOT NULL)')
+  const putHandoff = db.prepare('INSERT INTO handoffs VALUES (?,?,?) ON CONFLICT(chat) DO UPDATE SET ts = excluded.ts, agent = excluded.agent')
+  const dropHandoff = db.prepare('DELETE FROM handoffs WHERE chat = ?')
+  const openHandoffs = db.prepare('SELECT chat, ts, agent FROM handoffs WHERE ts > ? ORDER BY ts DESC')
+  const pruneHandoffs = db.prepare('DELETE FROM handoffs WHERE ts <= ?')
   db.exec('CREATE TABLE IF NOT EXISTS images(name TEXT PRIMARY KEY, description TEXT NOT NULL, file TEXT NOT NULL)')
   const putImage = db.prepare(
     'INSERT INTO images VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET description = excluded.description, file = excluded.file',
@@ -356,6 +367,25 @@ export function openStore(path: string) {
     },
     // node:sqlite devolve linhas sem protótipo; o spread as torna objetos comuns.
     unreadChats: (): UnreadChat[] => unread.all().map((r) => ({ ...r }) as UnreadChat),
+    /** Um agente passou esta conversa ao dono. `ts` em milissegundos. */
+    openHandoff: (chat: string, agent: string, ts: number): void => void putHandoff.run(chat, ts, agent),
+    /** O dono pegou a conversa (passe os endereços do contato). Devolve quantas passagens fecharam. */
+    closeHandoffs: (chats: string[]): number => [...new Set(chats)].reduce((n, chat) => n + Number(dropHandoff.run(chat).changes), 0),
+    /** As passagens que ainda valem, da mais nova para a mais antiga. */
+    handoffs: (now = Date.now()): { chat: string; ts: number; agent: string }[] =>
+      openHandoffs.all(now - HANDOFF_MS).map((r) => ({ ...r }) as { chat: string; ts: number; agent: string }),
+    /**
+     * As conversas que esperam o dono: as que têm mensagem não lida e as que um agente passou a ele. É a lista que o
+     * painel conta em "pedem o dono" e que `list_unread_chats` devolve.
+     */
+    waitingChats(now = Date.now()): WaitingChat[] {
+      const passed = new Map(openHandoffs.all(now - HANDOFF_MS).map((r) => [String(r.chat), { ts: Number(r.ts), agent: String(r.agent) }]))
+      const unreadNow = unread.all().map((r) => ({ ...r }) as UnreadChat)
+      const both = unreadNow.map((c): WaitingChat => (passed.has(c.chat) ? { ...c, passadaPor: passed.get(c.chat)!.agent } : c))
+      const known = new Set(unreadNow.map((c) => c.chat))
+      const only = [...passed].filter(([chat]) => !known.has(chat)).map(([chat, h]): WaitingChat => ({ chat, naoLidas: 0, ts: Math.floor(h.ts / 1000), nome: null, ultima: '', passadaPor: h.agent }))
+      return [...both, ...only].sort((a, b) => b.ts - a.ts)
+    },
     /** Troca o texto de uma mensagem já guardada (o remetente a editou ou apagou). Devolve se ela existia. */
     edit: (chat: string, id: string, text: string): boolean => Number(setText.run(text, chat, id).changes) > 0,
     /** Como `read`, sem marcar como lida: quem só consulta (o agente) não tira a conversa das pendentes. */
@@ -470,12 +500,13 @@ export function openStore(path: string) {
     prune(beforeSeconds: number): number {
       pruneReactions.run(beforeSeconds)
       pruneActivity.run(beforeSeconds * 1000)
+      pruneHandoffs.run(Date.now() - HANDOFF_MS)
       return Number(pruneOld.run(beforeSeconds).changes)
     },
     recordActivity(e: ActivityEntry): void {
       // ponytail: junta repetições por 10 min; contador de repetições se o dono pedir.
       // Resposta e aviso são fatos distintos: cada um fica na própria linha.
-      if (e.outcome !== 'respondida' && e.outcome !== 'avisou_o_dono') {
+      if (e.outcome !== 'respondida' && e.outcome !== 'avisou_o_dono' && e.outcome !== 'passou_ao_dono') {
         const last = lastActivity.get(e.chat) as { id: number; ts: number; outcome: string; reason: string } | undefined
         if (last && last.outcome === e.outcome && last.reason === e.reason && e.ts - last.ts < SAME_ACTIVITY_MS)
           return void repeatActivity.run(e.ts, e.detail, last.id)

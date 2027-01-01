@@ -442,7 +442,16 @@ por 30 dias.
 **Funciona em grupos?** O Claude consegue ler. O atendente automático não responde em grupo, mas
 pode escrever num grupo que você liberar, por exemplo para avisar a equipe de um pedido.
 
-**O atendente me avisa quando precisa de mim?** Sim. No chat com você mesmo, peça "agente, faz o
+**E quando o atendente não sabe responder?** Ele passa a conversa a você. Ao contato ele diz o que
+as suas instruções mandam para esse caso (sem isso, que a resposta fica com você, sem prometer
+prazo). A conversa entra em "esperam você", no painel e em `list_unread_chats`, e você recebe um
+recado no chat com você mesmo: `🤖 atendente: Fulano (+55...) precisa de você. <o que ele quer>`.
+O recado sai da sua própria conta, então o celular não toca: é um bilhete, não um alerta. A
+conversa espera até você escrever nela, tocar em "Já resolvi" na Atividade, ou passarem três dias.
+Enquanto isso o atendente segue respondendo o que sabe, sem repetir a promessa. Vale nos dois
+motores e não precisa de destino liberado.
+
+**O atendente me avisa de outras coisas?** Sim. No chat com você mesmo, peça "agente, faz o
 atendente loja me avisar no grupo Pedidos": ele acha o grupo pelo nome, confirma com você, manda
 uma mensagem de teste e libera. Diga nas instruções em que situação avisar. Veja
 [agente aberto](#agente-aberto-tools-e-outros-destinos).
@@ -634,6 +643,9 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
 - Nem toda mensagem pede resposta: a que só encerra a conversa ("ok", "obrigado") fica sem resposta
   ou leva um fecho de poucas palavras, e se as instruções disserem em que situação ficar calado, o
   agente não responde. Reação do contato (um ❤️ numa mensagem) fica no histórico e não gera resposta.
+- Quando só você pode resolver (ele não sabe, a decisão é sua, ou as instruções mandam chamar
+  você), o agente passa a conversa: ela fica em "esperam você" e sai um recado no seu chat com você
+  mesmo. O motivo vai só nesse recado; o registro de atividade e o painel não o guardam.
 - O nome do agente é só seu: ele não se apresenta com esse nome. Como ele se identifica ao contato
   (como você, ou como alguém que atende por você) vai nas instruções. Perguntado a sério se é uma
   pessoa ou um robô, ele não nega que a resposta é automática.
@@ -1014,7 +1026,7 @@ Nada na pasta de dados cresce sem teto. A faxina roda na subida do servidor e um
 | `set_chat_pause` | Tira o agente de uma conversa por um tempo, ou devolve antes da hora. |
 | `set_assistant_name` | Troca a palavra que chama o assistente de configuração (padrão `agente`). |
 | `whatsapp_login_qr` | Devolve o QR de pareamento como PNG. |
-| `list_unread_chats` | Conversas com mensagens não lidas. |
+| `list_unread_chats` | Conversas que esperam você: com mensagens não lidas, ou que um agente passou a você. |
 | `read_messages` | Últimas mensagens de uma conversa. |
 | `list_activity` | O que os agentes fizeram com cada conversa e por quê, sem texto de mensagem. |
 | `send_message` | Envia texto; só para a allowlist, com limite por minuto e log. |

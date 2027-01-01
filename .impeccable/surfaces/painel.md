@@ -40,7 +40,7 @@ estrutura escolhida é "Lista de tarefas"; a atividade mostra só situação e m
   quando o estado muda. Em nenhum outro lugar há palheta.
 - **Estrutura (escolhida pelo dono): lista de tarefas.** A primeira tela tem, de cima para baixo:
   faixa de situação (conexão e modo autônomo); a linha que pede o dono, quando existe ("2 conversas
-  sem resposta"), em âmbar; e a lista "O que você quer fazer?", em que cada item abre um fluxo de
+  esperam você"), em âmbar; e a lista "O que você quer fazer?", em que cada item abre um fluxo de
   uma tela só. Os ajustes completos ficam numa segunda área.
 - **Navegação:** três áreas, Início, Atividade e Ajustes. No celular, barra embaixo; a partir de
   56rem, trilho lateral. Agentes, Avisos, Voz, Ferramentas e Catálogo são telas alcançadas pela

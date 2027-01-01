@@ -183,10 +183,11 @@ export function buildServer(): McpServer {
     'list_unread_chats',
     {
       description:
-        'Conversas com mensagens recebidas ainda não lidas, da mais recente para a mais antiga. ' +
-        'Só enxerga mensagens que chegaram com o servidor ligado.',
+        'Conversas que esperam o usuário, da mais recente para a mais antiga: as que têm mensagens recebidas ainda ' +
+        'não lidas e as que um agente autônomo passou a ele por não saber responder (`passadaPor` traz o nome do ' +
+        'agente; essas podem vir com `naoLidas` 0). Só enxerga mensagens que chegaram com o servidor ligado.',
     },
-    async () => untrusted(store.unreadChats()),
+    async () => untrusted(store.waitingChats()),
   )
 
   server.registerTool(
@@ -194,7 +195,7 @@ export function buildServer(): McpServer {
     {
       description:
         'O que os agentes autônomos fizeram com as mensagens recebidas, da mais recente para a mais antiga: hora, ' +
-        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono) e ' +
+        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono, passou_ao_dono) e ' +
         'motivo. Use para responder "por que o agente não respondeu". Não traz texto de mensagem.',
       inputSchema: {
         limite: z.number().int().min(1).max(200).default(50),

@@ -4,7 +4,7 @@ import { api } from '../api.js'
 import { arrumar, botao, campo, confirmacao, el, esqueleto, falha, focar, fraseDoErro, icone, recado, trocar, vazio } from '../componentes.js'
 import { formatarConta, plural } from '../lib.js'
 import { linhaDePalhetas } from '../palheta.js'
-import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
+import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, horaDe, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, passadaAoDono, ondePausar, pausadaAte, porDia, quemE, SITUACOES, UNIDADES, voltaDaPausa } from './atividade-lib.js'
 
 const COLUNAS = 14 // "FORA DO ESCOPO"
 const BUSCA_MS = 250
@@ -413,7 +413,8 @@ export const tela = {
       esperam = quem
       explicarFiltro()
       if (linhas && !linhas.length && !antes !== !outros().length) desenhar()
-      for (const l of linhas ?? []) if (l.situacao === 'sem_resposta') nos.get(l.id)?.mostrarEspera()
+      for (const l of linhas ?? []) if (l.situacao === 'sem_resposta' || l.situacao === 'passou_ao_dono') nos.get(l.id)?.mostrarEspera()
+      for (const feita of deQuem) feita.mostrarEspera()
     }
     const espera = (l) => esperam.some((e) => l.enderecos.includes(e.chat))
 
@@ -595,9 +596,12 @@ export const tela = {
       const motivo = el('p', { className: 'nota motivo' })
       const lugar = el('div', { className: 'quadro-da-linha' })
       const acao = el('button', { type: 'button', className: 'botao discreto', 'aria-expanded': 'false', onclick: agir })
+      // Só na conversa que um agente passou ao dono, enquanto ela espera: ele resolveu por fora e tira a pendência daqui.
+      const resolver = botao('Já resolvi', resolverPassagem, { discreto: true, ocupado: 'Marcando…' })
+      const passagem = el('div', { className: 'passagem', hidden: true }, resolver)
       let palhetas = linhaDePalhetas(COLUNAS)
       const situacao = el('div', { className: 'situacao' }, palhetas.no)
-      const no = el('li', { className: 'decisao', tabIndex: -1 }, quando, el('div', { className: 'quem' }, nome, agente), acao, situacao, motivo, lugar)
+      const no = el('li', { className: 'decisao', tabIndex: -1 }, quando, el('div', { className: 'quem' }, nome, agente), acao, situacao, motivo, passagem, lugar)
 
       const virar = () => {
         const { texto, tom } = letreiroDa(l, espera(l))
@@ -607,6 +611,19 @@ export const tela = {
         virar()
         motivo.textContent = motivoDa(l, espera(l))
         motivo.hidden = !motivo.textContent
+        passagem.hidden = !(l.situacao === 'passou_ao_dono' && passadaAoDono(l.enderecos, esperam))
+      }
+      async function resolverPassagem() {
+        if (!resposta) no.append((resposta = recado()).no)
+        resposta.limpar()
+        try {
+          const tinhaFoco = passagem.contains(document.activeElement)
+          receberEsperam(await api('/api/passagens', { metodo: 'PUT', corpo: { chat: l.chat, aberta: false } }))
+          resposta.certo('Esta conversa já não espera você.')
+          if (tinhaFoco) no.focus() // o botão some com a pendência: o foco fica na linha
+        } catch (e) {
+          resposta.erro(e)
+        }
       }
       const aVista = () => {
         const { top, bottom } = no.getBoundingClientRect()

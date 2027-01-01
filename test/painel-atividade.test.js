@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
+import { conversasEmPausa, diaCurto, duracao, enderecoDoFiltro, esperaSemDecisao, juntar, lerFiltro, lerMinutos, letreiroDa, minutosAteAmanhaCedo, motivoDa, numeroDigitado, ondePausar, passadaAoDono, pausadaAte, porDia, quemE, SITUACOES, voltaDaPausa } from '../painel/telas/atividade-lib.js'
 
 const FUSO = 'America/Sao_Paulo'
 const em = (iso) => Date.parse(iso)
@@ -129,4 +129,14 @@ test('lista: linha nova entra na ordem; a mesma linha com outra situação ou ho
   assert.deepEqual([virou.length, virou[0].situacao], [2, 'respondida'])
   assert.deepEqual(juntar(lista, { id: 1, ts: 40, situacao: 'calado' }).map((l) => l.id), [1, 3], 'repetida sobe')
   assert.equal(lista[0].situacao, 'sem_resposta', 'a lista de antes não muda')
+})
+
+test('atividade: a conversa que o agente passou ao dono fica em âmbar só enquanto espera, e diz se o recado saiu', () => {
+  assert.deepEqual([letreiroDa({ situacao: 'passou_ao_dono' }), letreiroDa({ situacao: 'passou_ao_dono' }, false)], [{ texto: 'Passou ao dono', tom: 'ambar' }, { texto: 'Passou ao dono', tom: undefined }])
+  assert.equal(motivoDa({ situacao: 'passou_ao_dono', motivo: '' }), 'O agente passou esta conversa a você.')
+  assert.equal(motivoDa({ situacao: 'passou_ao_dono', motivo: '', detalhe: 'o recado a você não saiu' }), 'O agente passou esta conversa a você. O recado a você não saiu.')
+  assert.equal(motivoDa({ situacao: 'passou_ao_dono', motivo: '' }, false), 'O agente passou esta conversa a você. Já não espera você.')
+  const esperam = [{ chat: '77@lid', passada: true }, { chat: '5511900000002@s.whatsapp.net', passada: false }]
+  assert.equal(passadaAoDono(['5511900000001@s.whatsapp.net', '77@lid'], esperam), true)
+  assert.equal(passadaAoDono(['5511900000002@s.whatsapp.net'], esperam), false, 'espera por mensagem não lida, e não por passagem')
 })

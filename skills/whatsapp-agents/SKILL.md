@@ -31,7 +31,7 @@ seu escopo. Use as tools do servidor MCP deste plugin (`WhatsApp Claude Plugin`)
 | Campo | Valor |
 |---|---|
 | `nome` | Até 60 caracteres. É a chave: mesmo nome substitui o agente. Só o usuário vê: o agente não se apresenta com ele. |
-| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. O que dizer quando não souber também vai aqui; sem isso, o agente diz que uma pessoa responde em breve. |
+| `instrucoes` | Até 8000 caracteres. O que faz, o que sabe, o que não pode prometer. Para responder em vários envios (até 10), peça isso aqui em texto livre. O que dizer quando não souber também vai aqui; sem isso, o agente diz que a resposta fica com o dono e passa a conversa a ele. |
 | `ativo` | `false` por padrão. `true` = já responde sozinho. |
 | `contatos` | Números com DDI ou JIDs separados por vírgula. Vazio = **todos** os contatos (ou todos da allowlist do plugin, se ela estiver preenchida). |
 | `horario` | Faixa de horas no fuso do servidor: `8-18` (até 17h59), `22-6` atravessa a meia-noite. Vazio = sempre. |
@@ -129,6 +129,13 @@ evento. O **quando** vai nas instruções, em texto livre ("se pedirem desconto,
   se omitidos.
 
 ## Resposta opcional, agente silencioso e reações
+
+- **Quando o agente não sabe, ele passa a conversa ao usuário.** A conversa entra em
+  `list_unread_chats` com `passadaPor`, e sai um recado no chat do usuário consigo mesmo. Não há o
+  que configurar, e vale nos dois motores. O que dizer ao contato nesse caso vai nas instruções
+  ("diga que eu retorno ainda hoje"); sem isso, o agente diz só que a resposta fica com o dono.
+  Se o usuário quiser ser chamado em outras situações (pedido de desconto, reclamação), escreva
+  nas instruções "nesse caso, passe a conversa a mim".
 
 - **Nem toda mensagem pede resposta.** Se o usuário disser em que situação o agente deve ficar
   calado, escreva isso nas instruções; o agente sabe deixar de responder. Por padrão ele já deixa sem

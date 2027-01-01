@@ -75,6 +75,20 @@ function lastVoiceFailure(): VoiceFailure | null {
   }
 }
 
+/**
+ * O recado de uma passagem, no chat do dono consigo mesmo. Sai com o prefixo 🤖, como tudo o que o servidor escreve ali:
+ * é por ele que o chat de configuração não o lê como comando. `motivo` é texto do modelo, resumindo o que o contato pediu.
+ */
+async function tellOwner(chat: string, agente: string, motivo: string): Promise<boolean> {
+  const me = selfJid()
+  if (!me) return false
+  const { nome, jids } = store.contactOf(chat)
+  const numero = jids.find((jid) => jid.endsWith('@s.whatsapp.net'))?.split('@')[0]
+  const quem = nome ? `${nome}${numero ? ` (+${numero})` : ''}` : numero ? `+${numero}` : 'Um contato sem nome na agenda'
+  await sendText(me, `${BOT_PREFIX}${agente}: ${quem} precisa de você.${motivo ? ` ${motivo}` : ''}`, agente)
+  return true
+}
+
 const fileServers = () => readMcpFile(config.agentMcpConfig)
 /** O portão MCP, um por processo. Só atende depois que server.ts o liga à porta. */
 export const bridge = makeBridge({ fileServers, store, connect: makeConnect({ fileServers, store }) })
@@ -93,7 +107,7 @@ export const buildPainel = (port: () => number, bearerOk: (authorization: string
       drop: store.dropPanelSession,
     },
     state: getState,
-    summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.unreadChats().length }),
+    summary: () => ({ modoAutonomo: autonomousOn(store), pedemODono: store.waitingChats().length }),
     autonomo: (ligado) => setAutonomous(store, ligado, true),
     pair: connect,
     resume: ensureConnected,
@@ -177,6 +191,13 @@ export async function start({ painel, assistantPort }: StartOptions): Promise<vo
     pauses: {
       get: (chat) => Number(store.setting(pauseKey(chat)) ?? 0),
       set: (chat, until) => store.setSetting(pauseKey(chat), String(until)),
+    },
+    // A passagem ao dono fica no banco: sobrevive a reinício, e o painel e list_unread_chats a contam.
+    handoff: {
+      since: (chats) => store.handoffs().find((h) => chats.includes(h.chat))?.ts,
+      open: store.openHandoff,
+      close: (chats) => void store.closeHandoffs(chats),
+      tell: tellOwner,
     },
     // Só os itens que valem para este agente e este contato; os dois endereços do contato vêm da agenda.
     notes: (agent, chats) => avisosText(avisosFor(avisos(store), agent.nome, chats.flatMap((c) => store.contactOf(c).jids))),
