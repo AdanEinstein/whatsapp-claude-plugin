@@ -7032,3 +7032,60 @@ test('store: a conversa em volta de um instante vem em ordem, com o que veio ant
   assert.deepEqual(s.around('outro@s.whatsapp.net', 50, 3, 2), [])
   assert.equal(s.unreadChats()[0]!.naoLidas, 1, 'a última mensagem recebida continua não lida')
 })
+
+// ---- Sinal de qualidade: o dono assumiu logo depois da resposta ----
+
+test('atividade: o dono que escreve logo depois da resposta do agente fica registrado, uma vez por resposta', async (t) => {
+  const h = logged(t)
+  h.receive({ text: RARO })
+  await h.settle()
+  h.advance(3 * 60_000)
+  h.receive({ fromMe: true, text: 'deixa comigo' })
+  h.receive({ fromMe: true, text: 'já te ligo' })
+  assert.deepEqual(h.outcomes(), ['respondida/', 'dono_assumiu/'])
+  assert.deepEqual([h.log[1]!.agent, h.log[1]!.chat, h.log[1]!.detail], ['loja', CHAT, '3 minutos'])
+})
+
+test('atividade: o dono que escreve bem depois, ou cuja mensagem é anterior à resposta, não conta como quem assumiu', async (t) => {
+  const h = logged(t)
+  h.receive({ text: RARO })
+  await h.settle()
+  h.receive({ fromMe: true, text: 'mensagem antiga, do histórico', ageMs: 3_600_000, live: false })
+  assert.deepEqual(h.outcomes(), ['respondida/'])
+  // A mensagem antiga não gastou o sinal: mas, passado o prazo, escrever já não é assumir a resposta.
+  h.receive({ text: 'outra' })
+  h.advance(40 * 60_000) // a pausa da mensagem antiga já venceu
+  await h.settle()
+  h.advance(16 * 60_000)
+  h.receive({ fromMe: true, text: 'oi' })
+  assert.ok(!h.outcomes().includes('dono_assumiu/'), h.outcomes().join())
+})
+
+test('store: a qualidade de cada agente conta respostas, passagens e vezes em que o dono assumiu, só na janela', () => {
+  const s = openStore(':memory:')
+  const agora = 1_800_000_000_000
+  const linha = (outcome: ActivityEntry['outcome'], chat: string, agent = 'loja', ts = agora - 1_000): ActivityEntry => ({ ts, chat, agent, outcome, reason: '', detail: '' })
+  for (const e of [
+    linha('respondida', 'a@s.whatsapp.net'),
+    linha('respondida', 'a@s.whatsapp.net'),
+    linha('respondida', 'b@s.whatsapp.net'),
+    linha('passou_ao_dono', 'c@s.whatsapp.net'),
+    linha('dono_assumiu', 'a@s.whatsapp.net'),
+    linha('dono_assumiu', 'b@s.whatsapp.net'),
+    linha('calado', 'd@s.whatsapp.net'),
+    linha('respondida', 'e@s.whatsapp.net', 'suporte'),
+    linha('respondida', 'f@s.whatsapp.net', 'loja', agora - 8 * 86_400_000),
+  ])
+    s.recordActivity(e)
+  assert.deepEqual(s.agentQuality(agora - 7 * 86_400_000), { loja: { respostas: 4, assumidas: 2, passadas: 1 }, suporte: { respostas: 1, assumidas: 0, passadas: 0 } })
+})
+
+test('painel agentes: cada agente vem com os números dos últimos 7 dias, e nenhum texto', async (t) => {
+  const { api, store } = await openData(t)
+  store.setAgent(AGENT)
+  store.recordActivity({ ts: Date.now() - 1_000, chat: CHAT, agent: 'loja', outcome: 'respondida', reason: '', detail: '' })
+  store.recordActivity({ ts: Date.now() - 500, chat: CHAT, agent: 'loja', outcome: 'dono_assumiu', reason: '', detail: '2 minutos' })
+  const [, lista] = await api('GET', '/api/agentes')
+  assert.deepEqual(lista.agentes[0].qualidade, { respostas: 1, assumidas: 1, passadas: 0 })
+  assert.equal((await api('GET', '/api/atividade?situacao=dono_assumiu'))[1].linhas.length, 1)
+})

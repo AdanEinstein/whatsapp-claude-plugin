@@ -1,7 +1,7 @@
 // A lógica das telas de agentes do painel. As regras que o servidor também tem são conferidas contra as dele.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, MAX_FALAS_DE_TESTE, mostrarEndereco, mudancas, notaDoHorario, notasDoTeste, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, pedidoDeTeste, ROTEIRO, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
+import { avisoCurto, calados, campoDoAviso, conflitos, erroDoServidor, fraseDaQualidade, fraseDaSobreposicao, fraseDoCalado, horasDe, juntar, lerAviso, MAX_FALAS_DE_TESTE, mostrarEndereco, mudancas, notaDoHorario, notasDoTeste, numerosDigitados, paraEnvio, paraFormulario, paraJid, pedeConfirmacao, pedidoDeTeste, ROTEIRO, porPessoa, resumo, sobreposicoes, validar } from '../painel/telas/agentes-lib.js'
 import { inHours, pickAgent } from '../src/agent.ts'
 import { agentInput, agentWarnings } from '../src/config-chat.ts'
 import { toJid } from '../src/guard.ts'
@@ -184,4 +184,14 @@ test('roteiro das instruções: as seis partes, e o servidor o aceita como instr
   for (const parte of ['Quem você é para o contato:', 'Como fala:', 'O que você sabe:', 'O que você não pode prometer:', 'Quando não souber:', 'Quando ficar calado:']) assert.ok(ROTEIRO.includes(parte), parte)
   assert.equal(agentInput.safeParse(agente({ instrucoes: ROTEIRO })).success, true)
   assert.equal(validar({ ...paraFormulario(agente()), instrucoes: ROTEIRO }, false).instrucoes, undefined)
+})
+
+test('como o agente anda: só fala com volume, e sugere rever as instruções', () => {
+  const q = (respostas, assumidas, passadas = 0) => fraseDaQualidade({ respostas, assumidas, passadas })
+  assert.equal(q(4, 4), '', 'com poucas respostas, nada a dizer')
+  assert.equal(q(20, 4), '', 'abaixo de um quarto')
+  assert.equal(q(20, 6), 'Nos últimos 7 dias você assumiu a conversa depois de 6 das 20 respostas dele. Vale rever as instruções.')
+  assert.equal(q(20, 0, 8), 'Nos últimos 7 dias ele passou a você 8 das 20 conversas que atendeu. Pode faltar informação nas instruções.')
+  assert.equal(q(20, 0, 7), '')
+  assert.equal(fraseDaQualidade(undefined), '', 'servidor antigo, sem os números')
 })

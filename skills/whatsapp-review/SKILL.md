@@ -12,7 +12,9 @@ falta lendo o que ele respondeu de verdade. Use as tools do servidor MCP deste p
 
 ## Passos
 
-1. **Escolher o agente**: chame `list_agents`. Se o usuário não disse qual, pergunte. Leia as
+1. **Escolher o agente**: chame `list_agents`. Se o usuário não disse qual, pergunte; na dúvida,
+   comece pelo que tem mais `assumidas` ou `passadas` em `ultimos7Dias` (em quantas respostas o
+   usuário assumiu a conversa logo depois, e quantas conversas o agente passou a ele). Leia as
    `instrucoes` dele: é contra elas que as respostas são julgadas.
 2. **Ler as respostas**: chame `list_agent_replies` com o nome do agente. Cada item é uma conversa:
    as mensagens até a resposta dele e o que veio depois. `deMim: 1` é o que saiu da conta do

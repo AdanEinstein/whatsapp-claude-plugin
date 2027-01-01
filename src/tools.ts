@@ -198,7 +198,7 @@ export function buildServer(): McpServer {
     {
       description:
         'O que os agentes autônomos fizeram com as mensagens recebidas, da mais recente para a mais antiga: hora, ' +
-        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono, passou_ao_dono) e ' +
+        'conversa, agente, situação (respondida, sem_resposta, calado, em_pausa, fora_do_escopo, avisou_o_dono, passou_ao_dono, dono_assumiu) e ' +
         'motivo. Use para responder "por que o agente não respondeu". Não traz texto de mensagem.',
       inputSchema: {
         limite: z.number().int().min(1).max(200).default(50),
@@ -425,18 +425,22 @@ export function buildServer(): McpServer {
     {
       description:
         'Agentes autônomos cadastrados e se o modo autônomo está ligado neste servidor (WHATSAPP_AGENT=on). ' +
-        'Um agente ativo responde sozinho, sem aprovação, às conversas individuais do seu escopo.',
+        'Um agente ativo responde sozinho, sem aprovação, às conversas individuais do seu escopo. `ultimos7Dias` ' +
+        'diz como cada um anda: quantas vezes respondeu, em quantas o usuário assumiu a conversa logo depois, e ' +
+        'quantas conversas o agente passou a ele por não saber responder.',
     },
-    async () =>
-      text(
+    async () => {
+      const quality = store.agentQuality(Date.now() - 7 * 86_400_000)
+      return text(
         JSON.stringify({
           modoAutonomoLigado: autonomousOn(store),
           motor: config.agentEngine,
           mcpDosAgentesConfigurado: !!config.agentMcpConfig,
           destinosPermitidosNoServidor: serverTargets(store).map((s) => s.trim()).filter(Boolean),
-          agentes: store.agents(),
+          agentes: store.agents().map((a) => ({ ...a, ultimos7Dias: quality[a.nome] ?? { respostas: 0, assumidas: 0, passadas: 0 } })),
         }),
-      ),
+      )
+    },
   )
 
   server.registerTool(

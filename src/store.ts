@@ -167,7 +167,9 @@ export type McpToolRow = {
 export const mcpToolName = (servidor: string, ferramenta: string): string =>
   `mcp__${servidor.replace(/[^\w-]/g, '_')}__${ferramenta.replace(/[^\w-]/g, '_')}`
 
-export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono' | 'passou_ao_dono'
+export type Outcome = 'respondida' | 'sem_resposta' | 'calado' | 'em_pausa' | 'fora_do_escopo' | 'avisou_o_dono' | 'passou_ao_dono' | 'dono_assumiu'
+/** Como um agente anda: quantas vezes respondeu, em quantas o dono assumiu logo depois, e quantas conversas passou a ele. */
+export type AgentQuality = { respostas: number; assumidas: number; passadas: number }
 /** Uma decisão do agente sobre uma conversa. `ts` em milissegundos. */
 /** Quanto cada etapa de uma resposta demorou, em ms. Ausente ou nulo = a etapa não aconteceu ou não foi medida. */
 export type ActivityTimes = { msWait?: number | null; msModel?: number | null; msVoice?: number | null; msSend?: number | null }
@@ -306,6 +308,10 @@ export function openStore(path: string) {
      ORDER BY id DESC LIMIT ?3`,
   )
   const pruneActivity = db.prepare('DELETE FROM activity WHERE ts < ?')
+  const qualityRows = db.prepare(
+    `SELECT agent, outcome, COUNT(*) AS n FROM activity
+     WHERE ts >= ? AND outcome IN ('respondida', 'passou_ao_dono', 'dono_assumiu') GROUP BY agent, outcome`,
+  )
   // Ponte MCP: os dois níveis do lado do servidor (servidor ligado, ferramenta liberada). O terceiro é a lista do agente.
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(
     name TEXT PRIMARY KEY, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0)`)
@@ -528,6 +534,21 @@ export function openStore(path: string) {
           return void repeatActivity.run(e.ts, e.detail, last.id)
       }
       addActivity.run(e.ts, e.chat, e.agent, e.outcome, e.reason, e.detail, e.msWait ?? null, e.msModel ?? null, e.msVoice ?? null, e.msSend ?? null)
+    },
+    /**
+     * Por agente, desde `sinceMs`: as respostas (inclusive as que passaram a conversa ao dono), quantas o dono assumiu
+     * logo em seguida e quantas conversas o agente passou. Só contagem: nenhum texto de mensagem mora no registro.
+     */
+    agentQuality(sinceMs: number): Record<string, AgentQuality> {
+      const out: Record<string, AgentQuality> = {}
+      for (const row of qualityRows.all(sinceMs)) {
+        const q = (out[String(row.agent)] ??= { respostas: 0, assumidas: 0, passadas: 0 })
+        const n = Number(row.n)
+        if (row.outcome === 'dono_assumiu') q.assumidas += n
+        else q.respostas += n
+        if (row.outcome === 'passou_ao_dono') q.passadas += n
+      }
+      return out
     },
     /** As mais recentes primeiro. `before`: só linhas com `id` menor (paginação); `chats`: só esses endereços. */
     activity: (limit = 50, before?: number, chats?: string[]): StoredActivity[] =>

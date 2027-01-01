@@ -5,7 +5,7 @@ import { aviso, avisoDeRisco, botao, campo, confirmacao, el, esqueleto, falha, f
 import { plural } from '../lib.js'
 import { agendaDaTela, POUCOS, seletorDeContatos } from './agente-contatos.js'
 import { SUGESTOES } from './ajustes-lib.js'
-import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, ROTEIRO, sobreposicoes, validar } from './agentes-lib.js'
+import { calados, campoDoAviso, conflitos, ENTREGAS, erroDoServidor, estaFora, fraseDaQualidade, fraseDaSobreposicao, fraseDeQuemCala, fraseDoCalado, horarioPorExtenso, horasDe, itens, juntar, lerAviso, MAX_FALAS_DE_TESTE, MAX_INSTRUCOES, MAX_NOME, MAX_TEXTO_DE_TESTE, mostrarEndereco, mudancas, notasDoTeste, notaDoHorario, paraEnvio, pedidoDeTeste, paraFormulario, paraJid, pedeConfirmacao, porPessoa, ROTEIRO, sobreposicoes, validar } from './agentes-lib.js'
 import { bloco, chaveDoAgente, confirmarExposicao, enderecoDoAgente, horaDoServidor, lerAgente, relogio, rotaDoAgente } from './agentes-pecas.js'
 import { aumentaRisco, emRisco, filtrar, fraseDoRiscoNoAgente, mostrarTexto, opcoesDeFerramenta } from './ferramentas-lib.js'
 
@@ -529,6 +529,9 @@ export const tela = {
       const vale = (c) => !(c in mexidos) && !(c === 'silencioso' && 'destinos' in mexidos)
       const porLugar = new Map([blocos.silencioso, blocos.destinos, blocos.ferramentas].filter(Boolean).map((b) => [b.lugar, []]))
       if (f.silencioso && !f.destinos.length) porLugar.get(blocos.silencioso?.lugar)?.push('Sem um lugar marcado em "Para onde ele avisa", ele não responde ao contato nem avisa ninguém.')
+      // Como ele anda, junto das instruções: é nelas que se conserta. Com as instruções mexidas, a frase já não vale.
+      const anda = !('instrucoes' in mexidos) && fraseDaQualidade(agente?.qualidade)
+      if (anda) porLugar.get(blocos.silencioso?.lugar)?.push(anda)
       for (const texto of agente?.avisos ?? []) {
         const c = campoDoAviso(texto)
         if (c === 'silencioso' && !f.destinos.length) continue // já dito acima, com as palavras da tela

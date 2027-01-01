@@ -260,6 +260,19 @@ export const fraseDoCalado = ({ cala, contatos }, nomes = contatos.map(mostrarEn
 /** A mesma coisa, dita na tela de quem ficou calado. */
 export const fraseDeQuemCala = ({ nome, contatos }, nomes = contatos.map(mostrarEndereco)) => `Enquanto "${nome}" observa, este agente não responde a ${chamar(contatos, nomes)}.`
 
+// ---- Como o agente anda ----
+
+/**
+ * Quando vale o dono rever as instruções, em uma frase; '' = nada a dizer. `q`: os últimos 7 dias do agente, como o
+ * servidor os conta. Assumir uma conversa não prova que a resposta foi ruim: por isso a frase sugere, e só com volume.
+ */
+export function fraseDaQualidade(q) {
+  if (!q || q.respostas < 5) return ''
+  if (q.assumidas / q.respostas >= 0.25) return `Nos últimos 7 dias você assumiu a conversa depois de ${q.assumidas} das ${q.respostas} respostas dele. Vale rever as instruções.`
+  if (q.passadas / q.respostas >= 0.4) return `Nos últimos 7 dias ele passou a você ${q.passadas} das ${q.respostas} conversas que atendeu. Pode faltar informação nas instruções.`
+  return ''
+}
+
 // ---- Avisos do servidor ----
 
 /** O campo do formulário a que cada aviso de `agentWarnings` (src/config-chat.ts) se refere. */

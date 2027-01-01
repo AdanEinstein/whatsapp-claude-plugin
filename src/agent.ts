@@ -40,6 +40,14 @@ const MINUTE_RETRY_MS = 15_000
 const MAX_INCOMING_WAIT_MS = 6 * 60_000
 // O agente só reage numa conversa em que o dono já reagiu pelo menos isto: uma reação solta não é hábito.
 const MIN_OWNER_REACTIONS = 2
+// O dono que escreve até isto depois de uma resposta do agente assumiu a conversa: fica no registro, como sinal para
+// rever as instruções. Assumir não prova que a resposta foi ruim; por isso é só um sinal.
+const TAKEOVER_MS = 15 * 60_000
+/** "menos de 1 minuto", "3 minutos": quanto depois da resposta do agente o dono escreveu. */
+const afterText = (ms: number): string => {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000)
+  return minutes < 1 ? 'menos de 1 minuto' : minutes === 1 ? '1 minuto' : `${minutes} minutos`
+}
 /** O que o modelo escreve para não responder a uma mensagem. */
 export const NO_REPLY = '[sem resposta]'
 /** O que o modelo escreve para a resposta sair como mensagem de voz, ou escrita, quando o padrão não serve. */
@@ -637,6 +645,8 @@ export function makeAgentRunner(d: Deps) {
   const answered = new Set<string>() // ids que já entraram numa resposta: reentrega do WhatsApp não vira mensagem nova
   const busy = new Set<string>() // uma resposta em andamento por chat
   const changed = new Set<string>() // o contato editou ou apagou uma mensagem enquanto a resposta a ela era gerada
+  // ponytail: a última resposta de cada conversa, em memória; zera no restart, e o dono que assume logo depois de um não conta.
+  const lastReply = new Map<string, { at: number; agent: string }>()
   const sending = new Set<string>() // eco que chega antes de `send` devolver o id
   const ownIds = new Set<string>() // eco que chega depois
 
@@ -999,6 +1009,8 @@ export function makeAgentRunner(d: Deps) {
         return paused(chat) ? note(chat, agent.nome, 'em_pausa', 'pausa', pauseDetail(chat)) : note(chat, agent.nome, 'sem_resposta', 'anexo_nao_entregue', parou, times)
       }
       const detalhe = [semVoz, arquivos, avisados.size ? `avisou em ${destinos}` : '', recado].filter(Boolean).join(' e ')
+      if (lastReply.size > 1000) lastReply.clear()
+      lastReply.set(chat, { at: now(), agent: agent.nome })
       note(chat, agent.nome, passa ? 'passou_ao_dono' : 'respondida', semVoz ? 'sem_voz' : '', detalhe, times)
     } catch (e) {
       logger.error(e) // API fora do ar ou envio falhou: o cliente fica sem resposta, o dono vê o log
@@ -1119,6 +1131,11 @@ export function makeAgentRunner(d: Deps) {
         const twins = [chat, alts.get(chat) ?? chat]
         const passedAt = d.handoff?.since(twins)
         if (passedAt !== undefined && ts + 1000 > passedAt) d.handoff!.close(twins)
+        // O dono escreveu logo depois de o agente responder: assumiu a conversa. Uma linha por resposta.
+        const replied = twins.map((c) => lastReply.get(c)).find(Boolean)
+        for (const c of twins) lastReply.delete(c)
+        const after = replied ? ts + 1000 - replied.at : -1
+        if (replied && after > 0 && after < TAKEOVER_MS) note(chat, replied.agent, 'dono_assumiu', '', afterText(ts - replied.at))
         // O dono respondeu (celular ou send_message aprovado): o agente sai da conversa por um tempo.
         // O dono escreveu: o que o cliente mandou até aquele horário é com ele. O que veio depois continua pendente.
         const pending = unseen.get(chat)

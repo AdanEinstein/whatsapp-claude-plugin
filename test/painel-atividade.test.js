@@ -140,3 +140,9 @@ test('atividade: a conversa que o agente passou ao dono fica em âmbar só enqua
   assert.equal(passadaAoDono(['5511900000001@s.whatsapp.net', '77@lid'], esperam), true)
   assert.equal(passadaAoDono(['5511900000002@s.whatsapp.net'], esperam), false, 'espera por mensagem não lida, e não por passagem')
 })
+
+test('atividade: o dono que assumiu logo depois da resposta aparece sem cor de alarme, com o tempo', () => {
+  assert.deepEqual(letreiroDa({ situacao: 'dono_assumiu' }), { texto: 'Dono assumiu', tom: undefined })
+  assert.equal(motivoDa({ situacao: 'dono_assumiu', motivo: '', detalhe: '3 minutos' }), 'Você escreveu nesta conversa 3 minutos depois de o agente responder.')
+  assert.equal(motivoDa({ situacao: 'dono_assumiu', motivo: '' }), 'Você escreveu nesta conversa logo depois de o agente responder.')
+})

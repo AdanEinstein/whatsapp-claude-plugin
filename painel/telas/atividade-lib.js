@@ -13,6 +13,7 @@ export const SITUACOES = {
   calado: { palheta: 'Calado', tom: 'apagado' },
   avisou_o_dono: { palheta: 'Avisou o dono' },
   respondida: { palheta: 'Respondida' },
+  dono_assumiu: { palheta: 'Dono assumiu' },
 }
 
 /** O letreiro de uma linha. O âmbar só vale enquanto a conversa `espera` o dono; situação nova no servidor cai num texto neutro. */
@@ -66,6 +67,7 @@ export function motivoDa({ situacao, motivo, detalhe = '' }, espera = true) {
   let texto
   if (dito) texto = typeof dito === 'string' ? dito : dito(detalhe)
   else if (situacao === 'avisou_o_dono') texto = `Mandou o aviso${/^\d+ destinos$/.test(detalhe) ? ` para ${detalhe}` : ''} e não escreveu ao contato.`
+  else if (situacao === 'dono_assumiu') texto = `Você escreveu nesta conversa ${detalhe || 'logo'} depois de o agente responder.`
   else if (situacao === 'passou_ao_dono' && !motivo) texto = `O agente passou esta conversa a você. ${frase(detalhe)}`.trim()
   else if (situacao === 'respondida' && !motivo) texto = frase(detalhe)
   else texto = 'O servidor não explicou o motivo.'

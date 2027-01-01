@@ -280,7 +280,7 @@ const targetBody = z.strictObject({ destino: z.string().min(1).max(100), agente:
 const imageBody = z.strictObject({ nome: imageShape.nome, descricao: imageShape.descricao, base64: z.string().min(1) })
 const settingsBody = z.record(z.string(), z.unknown())
 const assistantBody = z.strictObject({ nome: z.preprocess((v) => (v === '' ? null : v), assistantNameShape.nullable()) })
-const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1, passou_ao_dono: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
+const OUTCOMES = Object.keys({ respondida: 1, sem_resposta: 1, calado: 1, em_pausa: 1, fora_do_escopo: 1, avisou_o_dono: 1, passou_ao_dono: 1, dono_assumiu: 1 } satisfies Record<Outcome, 1>) as [Outcome, ...Outcome[]]
 const handoffBody = z.strictObject({ chat: z.string().min(1).max(100), aberta: z.literal(false) })
 const activityQuery = z.strictObject({
   situacao: z.enum(OUTCOMES).optional(),
@@ -292,6 +292,7 @@ const activityQuery = z.strictObject({
 const MAX_ACTIVITY_ROWS = 20_000
 const MAX_SUGGESTED_GROUPS = 8 // o mesmo teto de `matchGroups`
 const RECENT_ACTIVITY = 1_000 // onde se procura a última decisão de quem espera
+const QUALITY_MS = 7 * 86_400_000 // a janela do sinal de qualidade de cada agente
 const WATCHED_ACTIVITY = 100 // linhas em que /api/eventos procura novidade a cada passada
 
 /**
@@ -400,7 +401,9 @@ function dataRoutes({ store, targets, catalog }: PainelDados, now: () => number)
       return { chave, rotulo, tipo: kindOf(chave), valor: shown(valor), padrao: shown(padrao), definido, origem: ORIGINS[origem], env: env ?? null, trava, risco: risco ?? null, segredo, caminho }
     })
   }
-  const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)) })
+  // Os últimos 7 dias de cada agente, só em números: o painel diz quando vale rever as instruções.
+  const quality = (nome: string) => store.agentQuality(now() - QUALITY_MS)[nome] ?? { respostas: 0, assumidas: 0, passadas: 0 }
+  const agentView = (a: Agent) => ({ ...a, ativo: !!a.ativo, imagens: !!a.imagens, silencioso: !!a.silencioso, avisos: agentWarnings(a, serverLimits(store)), qualidade: quality(a.nome) })
   const agentNamed = (nome: string) => {
     const agent = store.agents().find((a) => a.nome === nome)
     if (!agent) throw new HttpError(404, 'Não existe agente com esse nome.')

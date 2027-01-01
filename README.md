@@ -660,6 +660,10 @@ aparecem, pela mediana dos últimos 7 dias, em "como está a configuração do W
 - Quando só você pode resolver (ele não sabe, a decisão é sua, ou as instruções mandam chamar
   você), o agente passa a conversa: ela fica em "esperam você" e sai um recado no seu chat com você
   mesmo. O motivo vai só nesse recado; o registro de atividade e o painel não o guardam.
+- Quando você escreve numa conversa até 15 minutos depois de o agente responder, a Atividade
+  registra "Dono assumiu". Isso não prova que a resposta foi ruim, mas com volume é sinal: se em
+  sete dias você assumiu um quarto das respostas de um agente, ou ele passou a você quatro em cada
+  dez conversas, o painel sugere rever as instruções dele, na lista de agentes e na tela do agente.
 - O nome do agente é só seu: ele não se apresenta com esse nome. Como ele se identifica ao contato
   (como você, ou como alguém que atende por você) vai nas instruções. Perguntado a sério se é uma
   pessoa ou um robô, ele não nega que a resposta é automática.
