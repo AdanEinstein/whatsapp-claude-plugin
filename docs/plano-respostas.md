@@ -86,7 +86,8 @@ sempre), D2 (o motor da API recebe a transcrição única), D3, D4, D5 (o recado
 configurado), D7 (juiz padrão `claude-sonnet-5-6`, trocável por `--juiz`) e D8. Qualquer uma se
 desfaz num commit pequeno.
 
-A versão não foi mudada: continua 0.3.4. A página de divulgação (`site/`) também não.
+A versão passou a 0.4.0 num commit próprio, depois da mesclagem na `main`. A página de divulgação
+(`site/`) não foi mudada.
 
 ## Objetivo
 
